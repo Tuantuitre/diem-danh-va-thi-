@@ -1,0 +1,72 @@
+:root {
+  --el-color-primary: var(--c-primary);
+  --el-color-primary-light-3: #7CB8EE;
+  --el-color-primary-light-5: #A2CCF3;
+  --el-color-primary-light-7: #C7E0F8;
+  --el-color-primary-light-8: #DAEBFB;
+  --el-color-primary-light-9: #ECF4FD;
+  --el-color-primary-dark-2: #367AB9;
+
+  --el-color-success: var(--c-success);
+  --el-color-success-light-9: var(--c-success-soft);
+  --el-color-warning: var(--c-warning);
+  --el-color-warning-light-9: var(--c-warning-soft);
+  --el-color-danger:  var(--c-danger);
+  --el-color-danger-light-9:  var(--c-danger-soft);
+  --el-color-info:    var(--c-info);
+  --el-color-info-light-9:    var(--c-info-soft);
+
+  --el-bg-color: var(--c-surface);
+  --el-bg-color-page: var(--c-bg);
+  --el-text-color-primary: var(--c-text);
+  --el-text-color-regular: var(--c-text);
+  --el-text-color-secondary: var(--c-text-2);
+  --el-text-color-placeholder: var(--c-text-3);
+  --el-border-color: var(--c-border-strong);
+  --el-border-color-light: var(--c-border);
+  --el-border-color-lighter: var(--c-divider);
+  --el-fill-color-light: var(--c-surface-2);
+
+  --el-font-family: var(--font-body);
+  --el-font-size-base: 14px;
+  --el-border-radius-base: var(--r-sm);
+  --el-border-radius-small: var(--r-xs);
+  --el-border-radius-round: var(--r-pill);
+  --el-component-size: 40px;
+  --el-component-size-small: 32px;
+  --el-component-size-large: 48px;
+  --el-box-shadow: var(--sh-pop);
+  --el-box-shadow-light: var(--sh-card);
+  --el-box-shadow-dark: var(--sh-dialog);
+  --el-table-header-bg-color: var(--c-surface-2);
+  --el-table-row-hover-bg-color: var(--c-primary-soft);
+  --el-mask-color: rgba(20, 30, 60, .45);
+}
+
+.el-button {
+  font-weight: 500;
+}
+
+.el-button--success {
+  --el-button-bg-color: var(--c-success);
+}
+
+.el-card, .el-dialog {
+  border-radius: var(--r-md);
+}
+
+.el-dialog {
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-dialog);
+}
+
+.el-table th.el-table__cell {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--c-text-2);
+}
+
+.el-input__wrapper:focus-within,
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--c-primary) inset, var(--ring);
+}

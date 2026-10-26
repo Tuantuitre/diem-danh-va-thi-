@@ -1,0 +1,4 @@
+backend/target/
+*.jar
+frontend/node_modules/
+frontend/dist/

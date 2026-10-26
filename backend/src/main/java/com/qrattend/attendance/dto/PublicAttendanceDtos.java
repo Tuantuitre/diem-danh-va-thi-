@@ -1,0 +1,101 @@
+package com.qrattend.attendance.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import lombok.*;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+public class PublicAttendanceDtos {
+
+    @Getter
+    @Setter
+    public static class CheckInRequest {
+        @NotBlank(message = "Mã sinh viên không được để trống")
+        private String studentCode;
+        private String fullName;
+        private String deviceId;
+        private BigDecimal lat;
+        private BigDecimal lng;
+        private Integer accuracyM;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class CheckInResponse {
+        private String status; // PRESENT | LATE | UNEXCUSED | PENDING
+        private LocalDateTime checkedInAt;
+        private String studentCode;
+        private String fullName;
+        private String locationStatus; // OK | OUT_OF_RANGE | MISSING | INACCURATE
+        private Integer distanceM;
+        private String warning;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class SessionQrResponse {
+        private String joinUrl;
+        private String joinCode;
+        private String qrToken;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class PublicSessionInfoResponse {
+        private String courseName;
+        private String className;
+        private Integer sessionNo;
+        private String title;
+        private String status;
+        private Boolean geoRequired;
+        private Integer geoRadiusM;
+        private LocalDateTime serverNow;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class AttendanceSummaryResponse {
+        private Long courseSectionId;
+        private Integer totalSessions;
+        private BigDecimal maxAbsentPercent;
+        private Boolean countExcusedInBan;
+        private BigDecimal attendanceBaseScore;
+        private int finalizedSessionCount;
+        private List<StudentAttendanceSummaryDto> students;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class StudentAttendanceSummaryDto {
+        private Long studentId;
+        private String studentCode;
+        private String fullName;
+        private boolean isGuest;
+        private int presentCount;
+        private int lateCount;
+        private int excusedCount;
+        private int unexcusedCount;
+        private BigDecimal penaltyTotal;
+        private BigDecimal attendanceScore;
+        private String warningLevel; // GREEN | YELLOW | RED
+        private boolean examBanned;
+        private String banOverrideReason;
+    }
+}

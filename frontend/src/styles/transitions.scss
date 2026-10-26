@@ -1,0 +1,263 @@
+/* =====================================================================
+   HỆ THỐNG CHUYỂN ĐỘNG (motion system)
+   Nguyên tắc: chỉ animate `opacity` và `transform` (GPU, không giật layout);
+   vào chậm - ra nhanh; mọi thứ cùng một bộ easing/độ dài để cảm giác đồng nhất.
+   ===================================================================== */
+
+/* ---------- 1. Đổi layout (đăng nhập ↔ khu làm việc) ---------- */
+.route-fade-enter-active { transition: opacity 260ms var(--ease-out); }
+.route-fade-leave-active { transition: opacity 120ms var(--ease-in); }
+.route-fade-enter-from,
+.route-fade-leave-to { opacity: 0; }
+
+/* ---------- 2. Đổi trang trong cùng layout ----------
+   Trang cũ tan nhanh (90ms) rồi trang mới trượt lên + hiện rõ dần, từng khối nối đuôi nhau.
+   Vue Router tải xong trang mới TRƯỚC khi đổi nên không có khoảng trắng chờ tải. */
+.page-leave-active { transition: opacity 90ms var(--ease-in), transform 90ms var(--ease-in); }
+.page-leave-to { opacity: 0; transform: translateY(-4px); }
+
+.page-enter-active { transition: opacity var(--dur-enter) var(--ease-out); }
+.page-enter-from { opacity: 0; }
+
+@keyframes reveal-up {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: none; }
+}
+
+@keyframes reveal-scale {
+  from { opacity: 0; transform: translateY(10px) scale(.985); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* Các khối con trực tiếp của trang (PageHeader, thân trang...) và con trực tiếp của thân trang
+   lần lượt hiện lên cách nhau 55ms (tối đa 8 khối, sau đó cùng một nhịp). */
+.page-enter-active > *,
+.page-enter-active > .content-body > *,
+.page-enter-active .stat-grid > *,
+.page-enter-active .stat-row > *,
+.page-enter-active .kpi-grid > * {
+  animation: reveal-up 520ms var(--ease-out) both;
+}
+
+.page-enter-active > :nth-child(1) { animation-delay: 0ms; }
+.page-enter-active > :nth-child(2) { animation-delay: 55ms; }
+.page-enter-active > :nth-child(3) { animation-delay: 110ms; }
+.page-enter-active > :nth-child(4) { animation-delay: 165ms; }
+.page-enter-active > :nth-child(5) { animation-delay: 220ms; }
+.page-enter-active > :nth-child(n+6) { animation-delay: 275ms; }
+
+.page-enter-active > .content-body > :nth-child(1) { animation-delay: 70ms; }
+.page-enter-active > .content-body > :nth-child(2) { animation-delay: 125ms; }
+.page-enter-active > .content-body > :nth-child(3) { animation-delay: 180ms; }
+.page-enter-active > .content-body > :nth-child(4) { animation-delay: 235ms; }
+.page-enter-active > .content-body > :nth-child(n+5) { animation-delay: 290ms; }
+
+.page-enter-active .stat-grid > :nth-child(1),
+.page-enter-active .stat-row > :nth-child(1),
+.page-enter-active .kpi-grid > :nth-child(1) { animation-delay: 90ms; }
+.page-enter-active .stat-grid > :nth-child(2),
+.page-enter-active .stat-row > :nth-child(2),
+.page-enter-active .kpi-grid > :nth-child(2) { animation-delay: 145ms; }
+.page-enter-active .stat-grid > :nth-child(3),
+.page-enter-active .stat-row > :nth-child(3),
+.page-enter-active .kpi-grid > :nth-child(3) { animation-delay: 200ms; }
+.page-enter-active .stat-grid > :nth-child(4),
+.page-enter-active .stat-row > :nth-child(4),
+.page-enter-active .kpi-grid > :nth-child(4) { animation-delay: 255ms; }
+.page-enter-active .stat-grid > :nth-child(n+5),
+.page-enter-active .stat-row > :nth-child(n+5),
+.page-enter-active .kpi-grid > :nth-child(n+5) { animation-delay: 300ms; }
+
+/* ---------- 3. Hàng trong bảng: hiện lần lượt khi dữ liệu về ----------
+   Chỉ hàng MỚI được tạo mới chạy (hàng đã có giữ nguyên) nên bảng realtime không nhấp nháy. */
+@keyframes row-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.el-table__body-wrapper tbody tr.el-table__row {
+  animation: row-in 320ms var(--ease-out) both;
+}
+.el-table__body-wrapper tbody tr.el-table__row:nth-child(1) { animation-delay: 0ms; }
+.el-table__body-wrapper tbody tr.el-table__row:nth-child(2) { animation-delay: 28ms; }
+.el-table__body-wrapper tbody tr.el-table__row:nth-child(3) { animation-delay: 56ms; }
+.el-table__body-wrapper tbody tr.el-table__row:nth-child(4) { animation-delay: 84ms; }
+.el-table__body-wrapper tbody tr.el-table__row:nth-child(5) { animation-delay: 112ms; }
+.el-table__body-wrapper tbody tr.el-table__row:nth-child(6) { animation-delay: 140ms; }
+.el-table__body-wrapper tbody tr.el-table__row:nth-child(7) { animation-delay: 168ms; }
+.el-table__body-wrapper tbody tr.el-table__row:nth-child(8) { animation-delay: 196ms; }
+.el-table__body-wrapper tbody tr.el-table__row:nth-child(n+9) { animation-delay: 224ms; }
+
+.el-table__row { transition: background-color var(--dur-fast) var(--ease); }
+
+/* ---------- 4. Danh sách (TransitionGroup) ---------- */
+.list-move { transition: transform var(--dur-slow) var(--ease-out); }
+.list-enter-active { transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out); }
+.list-leave-active { transition: opacity var(--dur) var(--ease-in), transform var(--dur) var(--ease-in); }
+.list-enter-from { opacity: 0; transform: translateY(-10px); }
+.list-leave-to { opacity: 0; transform: translateX(14px); }
+
+/* ---------- 5. Hộp thoại / ngăn kéo / thông báo (Element Plus) ---------- */
+/* Lớp phủ phía sau hộp thoại: xanh đêm nhạt + mờ nhẹ (thay cho xám đen 50% mặc định) */
+.el-overlay {
+  --el-overlay-color-lighter: rgba(24, 34, 62, .34);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+
+/* Bỏ kiểu "rơi từ trên xuống" mặc định, thay bằng nảy nhẹ từ giữa */
+.dialog-fade-enter-active .el-overlay-dialog,
+.dialog-fade-leave-active .el-overlay-dialog {
+  animation: none !important;
+}
+
+@keyframes dialog-in {
+  0%   { opacity: 0; transform: translateY(18px) scale(.95); }
+  100% { opacity: 1; transform: none; }
+}
+
+@keyframes dialog-out {
+  0%   { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(8px) scale(.97); }
+}
+
+.dialog-fade-enter-active .el-dialog { animation: dialog-in 380ms var(--ease-spring) both; }
+.dialog-fade-leave-active .el-dialog { animation: dialog-out 160ms var(--ease-in) both; }
+
+.el-message {
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-pop);
+}
+.el-message-fade-enter-active { transition: opacity 260ms var(--ease-out), transform 360ms var(--ease-spring); }
+.el-message-fade-leave-active { transition: opacity 180ms var(--ease-in), transform 180ms var(--ease-in); }
+.el-message-fade-enter-from { opacity: 0; transform: translateY(-16px) scale(.96); }
+.el-message-fade-leave-to { opacity: 0; transform: translateY(-8px) scale(.98); }
+
+/* ---------- 5b. Hiệu ứng tải / làm mới (v-loading) ----------
+   Thay lớp phủ xám đục mặc định bằng lớp trắng mờ trong suốt + vòng xoay thương hiệu,
+   nội dung phía sau vẫn đọc được nên cảm giác "làm mới" nhẹ và sạch. */
+.el-loading-mask {
+  --el-mask-color: rgba(255, 255, 255, .6);
+  -webkit-backdrop-filter: blur(1.5px);
+  backdrop-filter: blur(1.5px);
+  border-radius: inherit;
+  z-index: 5;
+}
+
+.el-loading-fade-enter-active { transition: opacity 220ms var(--ease-out); }
+.el-loading-fade-leave-active { transition: opacity 160ms var(--ease-in); }
+
+.el-loading-spinner {
+  top: 50%;
+  left: 50%;
+  width: 54px;
+  height: 54px;
+  margin: -27px 0 0 -27px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 6px 20px rgba(24, 34, 62, .16);
+
+  .circular {
+    width: 30px;
+    height: 30px;
+    margin: 0;
+  }
+
+  .path {
+    stroke: var(--c-primary);
+    stroke-width: 4;
+    stroke-linecap: round;
+  }
+
+  .el-loading-text {
+    display: none;
+  }
+}
+
+/* ---------- 6. Vi tương tác (nút, thẻ, ô nhập) ---------- */
+.el-button {
+  transition: transform var(--dur-fast) var(--ease-out),
+              box-shadow var(--dur) var(--ease-out),
+              background-color var(--dur-fast) var(--ease),
+              border-color var(--dur-fast) var(--ease),
+              color var(--dur-fast) var(--ease),
+              filter var(--dur-fast) var(--ease);
+}
+.el-button:not(.is-disabled):not(.is-link):not(.is-text):hover { transform: translateY(-1px); }
+.el-button:not(.is-disabled):active { transform: translateY(0) scale(.97); transition-duration: 60ms; }
+
+.el-input__wrapper,
+.el-select__wrapper,
+.el-textarea__inner {
+  transition: box-shadow var(--dur) var(--ease-out), background-color var(--dur) var(--ease);
+}
+
+.el-tag { transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease); }
+
+/* ---------- 7. Trạng thái: nhịp thở, nháy, tải ---------- */
+@keyframes status-pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(76, 191, 136, .55); }
+  70%  { box-shadow: 0 0 0 8px rgba(76, 191, 136, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(76, 191, 136, 0); }
+}
+
+.pulse { animation: status-pulse 1.8s var(--ease-out) infinite; border-radius: 50%; }
+
+@keyframes shimmer {
+  0%   { background-position: 160% 0; }
+  100% { background-position: -60% 0; }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(100deg, #EEF1F6 30%, #F9FAFD 50%, #EEF1F6 70%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+  border-radius: var(--r-sm);
+}
+
+/* Dòng mới (điểm danh realtime): trượt vào + nền xanh nhạt tan dần */
+@keyframes flash-highlight {
+  0%   { background-color: var(--c-primary-soft); box-shadow: inset 3px 0 0 var(--c-primary); }
+  100% { background-color: transparent; box-shadow: inset 3px 0 0 transparent; }
+}
+
+.row-new { animation: flash-highlight 1.6s var(--ease-out); }
+
+/* Vi phạm: nhịp đỏ nhẹ 2 lần (thay cho nháy gắt) */
+@keyframes violation-blink {
+  0%, 100% { background-color: var(--c-danger-soft); }
+  50%      { background-color: #F8C9D4; }
+}
+
+.row--violation { animation: violation-blink 0.9s 2 var(--ease); }
+
+/* Thanh tiến trình đổi route (xem components/ui/RouteProgress.vue) */
+.route-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 100%;
+  z-index: 4000;
+  pointer-events: none;
+  transform-origin: left center;
+  background: linear-gradient(90deg, var(--c-teal), var(--c-primary), var(--c-indigo));
+  box-shadow: 0 0 10px rgba(68, 153, 231, .55);
+  transition: transform 300ms var(--ease-out), opacity 260ms var(--ease);
+}
+
+/* ---------- 8. Giảm chuyển động theo cài đặt hệ điều hành ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
