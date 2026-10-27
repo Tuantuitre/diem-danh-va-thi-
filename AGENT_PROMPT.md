@@ -1,5 +1,7 @@
 # AGENT PROMPT — QR Attend & Exam
 
+> **⚠️ Đợt R (2026-10-27)**: file này có **phụ lục** `AGENT_PROMPT_PHU_LUC_R.md` **ghi đè** một số mục ở đây: §1 "Ngoài phạm vi" (internet nay được phép qua Cloudflare Quick Tunnel; khuôn mặt được phép như biện pháp răn đe), §3.12 "Không QR xoay" (điểm danh nay xoay; thi cố định) và mã 6 số (nay dùng để nhập tay). Khi làm task `R#.#` phải đọc phụ lục; **không làm R9 cho tới khi chủ dự án gõ đúng "KÍCH HOẠT R9"**. Prompt khởi động cho Đợt R nằm ở §0 của phụ lục.
+
 ## 0. Prompt khởi động (dán vào MỖI phiên mới)
 ```
 Đọc AGENT_PROMPT.md, ARCHITECTURE.md và 30 dòng đầu CHANGELOG.md.

@@ -36,3 +36,11 @@ qr-attend-exam/
 - `[AGENT-ADDED]` — chức năng agent tự thêm, không có trong yêu cầu gốc (phải ghi lý do ở `ARCHITECTURE.md`).
 - `[ASSUMPTION]` — giả định thiết kế, chờ chủ dự án xác nhận.
 - `FR-xx` / `NFR-xx` — mã yêu cầu; `P#.#` — mã task trong kế hoạch.
+- `R#.#` / `T#` / `B#` / `D#` / `A#` — Đợt R: task / kịch bản kiểm thử / luật bất biến / quyết định chủ dự án / giả định (`ARCHITECTURE.md` §5, §7, §9).
+
+## Đợt R (đang `PLANNED` — mới tài liệu hoá, chưa có code)
+Chủ dự án đã chốt: chạy thật cho sinh viên qua **Cloudflare Quick Tunnel**, điểm danh **QR xoay**, **mã phòng 6 số** nhập tay, định danh **MSSV + họ tên**, **vùng đệm GPS**, **xác minh khuôn mặt** (biện pháp răn đe, không ai xem được ảnh).
+- Nguồn chuẩn + prompt khởi động cho phiên agent: `AGENT_PROMPT_PHU_LUC_R.md` (§0). Phụ lục ghi đè một phần `AGENT_PROMPT.md`.
+- Trạng thái hiện tại, rủi ro, câu hỏi mở (**đã chốt hết 2026-10-27**; chỉ còn chờ số đo thật ở R11.10 và T10): `ARCHITECTURE.md` §9–§18. Task: `docs/08-development-plan.md` (Phase R).
+- `docs/09` §6–§8: chạy qua tunnel, kịch bản T1–T18, bảng kết quả đo (để trống). `docs/10-tunnel-setup.md`: hướng dẫn cài `cloudflared` — **mục lục rỗng, chờ hướng dẫn riêng**.
+- **R9 (bảo mật go-live) bị khoá** tới khi gõ đúng "KÍCH HOẠT R9"; trước đó chỉ thử tunnel với người tin cậy, không điểm danh/thi thật (`ARCHITECTURE.md` §15).

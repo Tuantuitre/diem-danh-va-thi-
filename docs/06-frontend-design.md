@@ -127,3 +127,140 @@ frontend/src/
 - JWT GV: `sessionStorage` (xoá khi đóng tab) — axios interceptor gắn header; 401 → về `/login`.
 - SV: `attemptToken` + `deviceId` (UUID, `localStorage`) + hàng đợi sự kiện chưa gửi (`sessionStorage`).
 - Đồng hồ: `useCountdown(expiresAt, serverNow)` tính `offset = serverNow − Date.now()` lúc nhận dữ liệu; đồng bộ lại khi nhận `TIME_SYNC` (mỗi 60 s).
+- **[Đợt R]** `attemptToken`/`deviceId`/bản nháp đáp án chuyển sang `localStorage` (bảng khoá ở §9.5); đồng hồ dùng `useServerClock` (§9.2). JWT GV vẫn `sessionStorage`.
+
+---
+
+## 9. Đợt R — Frontend (`PLANNED`)
+> Nguồn: `AGENT_PROMPT_PHU_LUC_R.md`; luật `02` §7; API `04` §10; task `08` Phase R. UI tiếng Việt, identifier tiếng Anh (§3.8). Chuỗi hiển thị dưới đây là **bản nháp copy**, phải kiểm lại trên thiết bị thật (T9).
+
+### 9.1 Route mới / thay đổi
+| Path | View | Quyền | Ghi chú |
+|---|---|---|---|
+| `/join` | `public/Join` | public | 2 tab: **Quét/Mở link** · **Nhập mã 6 số**; tab quét dùng webcam trên laptop (R3.6) |
+| `/j/:code` | `public/Join` (tự điền mã) | public | link ngắn ≡ nhập mã; **không** chứa token |
+| `/diag` | `public/Diag` | public | chẩn đoán, không lộ dữ liệu (R7.7) |
+| `/a/:qrToken`, `/e/:joinToken` | giữ nguyên | public | thêm bước **xác nhận Môn – Lớp – Ca/Phòng** trước khi nhập MSSV (B4) |
+| `/face` | `teacher/face/FaceManagement` | TEACHER | màn "Khuôn mặt" (R11.9) — **không ảnh** |
+| `/attendance/:id`, `/exams/:id/room` | mở rộng | TEACHER | `RoomBadge`, QR xoay, banner localhost, cảnh báo thiết bị/mặt, thống kê GPS |
+SPA fallback phải phục vụ `/join`, `/j/**`, `/diag`, `/exam/**` (`SpaWebMvcConfig`, R7.4). Thứ tự luồng SV: **`/join` (mã) hoặc quét QR → xác nhận ca/phòng → `DeviceGate` → nhập MSSV + họ tên → GPS → quét mặt → kết quả**.
+
+### 9.2 Composable & component mới
+| Tên | Vai trò | Task |
+|---|---|---|
+| `useDeviceProfile` | phát hiện `os`, `formFactor`, `browser`, `inAppBrowser`, `isSecureContext`, `hasGeolocation`, `fullscreenSupported`, `hasCamera`, trạng thái quyền vị trí/camera; **chỉ để chọn màn hình**, server mới quyết `device_class` | R3.1 |
+| `useAnswerOutbox` | outbox đáp án + backoff + flush (§9.5) | R6 |
+| `useServerClock` | `serverTime` + hiệu chỉnh lệch (không dùng `Date.now()` trực tiếp để đếm ngược); dùng chung cho `/diag` | R7.8 |
+| `useFaceCapture` | `getUserMedia` camera trước, chụp ~3 khung/~2 s, nén JPEG ~480 px, **`track.stop()` ngay**, không ghi video | R11.4 |
+| `useJoinFlow` | state machine luồng SV (§9.3), tự thử lại khi 503/429 | R2, R11 |
+| `DeviceGate.vue` | màn chặn trước form (HTTPS, trình duyệt nhúng, quyền vị trí, quyền camera) | R3.2 |
+| `RoomBadge.vue` | tên ca/phòng **lớn** cạnh QR/mã (GV) và trên màn xác nhận (SV) | R2.3 |
+| `RotatingQrCard.vue` | QR tự đổi + vòng đếm ngược; poll `GET …/qr` tại `validUntil` | R2.5 |
+| `FaceCaptureDialog.vue` | khung xem trước camera + hướng dẫn + "đang xử lý…" | R11.8 |
+| `DeviceApprovalList.vue` | thiết bị mới chờ GV duyệt (chỉ hiện khi `cross-session-enforce=true`, D7) | R11.7 |
+| `GeoStatsChart.vue` | phân bố `accuracy_m`/`distance_m` (ECharts) | R7.11 |
+
+### 9.3 State machine luồng SV
+```mermaid
+stateDiagram-v2
+  [*] --> Resolve: nhập mã /join /j/{code}
+  [*] --> Info: quét QR /a/{token} /e/{token}
+  Resolve --> Confirm: 200 resolve
+  Resolve --> Resolve: 404 JOIN_CODE_INVALID (thông báo chung)
+  Info --> Confirm: 200 thông tin + checkInTicket + captureNonce
+  Info --> Info: 401 TOKEN_INVALID (QR đã đổi) → yêu cầu quét lại
+  Confirm --> Gate: SV xác nhận Môn – Lớp – Ca/Phòng
+  Gate --> Form: đủ HTTPS + không phải trình duyệt nhúng + quyền OK
+  Gate --> Gate: chặn (hướng dẫn theo OS)
+  Form --> Geo: nhập MSSV + họ tên
+  Geo --> Face: lấy GPS (watchPosition ≤ 15 s)
+  Face --> Submit: chụp ~3 khung (hoặc bỏ qua nếu miễn/tắt)
+  Submit --> Done: 200 (PRESENT/LATE/PENDING/UNEXCUSED, faceStatus)
+  Submit --> Form: 422 IDENTITY_MISMATCH (lỗi chung)
+  Submit --> Submit: 503/429/mất mạng → tự thử lại (idempotent)
+  Done --> [*]
+```
+Mất mạng khi gửi điểm danh → nút **Thử lại** (đã idempotent ở server, R4.5). Camera/GPS không lấy được **không** chặn gửi: server ghi `PENDING`/`FACE_MISSING` và SV thấy thông báo chờ GV xác nhận.
+
+### 9.4 Chuỗi hiển thị cố định cho SV (bản nháp)
+| Tình huống | Nội dung |
+|---|---|
+| `IDENTITY_MISMATCH` | "Thông tin không khớp danh sách lớp. Hãy kiểm tra lại MSSV và họ tên." *(không nêu trường nào sai)* |
+| `JOIN_CODE_INVALID` | "Mã không đúng hoặc phòng đã đóng. Hãy kiểm tra lại với giảng viên." |
+| QR xoay hết hạn | "Mã QR đã đổi. Hãy quét lại mã đang hiển thị trên màn hình lớp." |
+| Không HTTPS | "Trang này chưa dùng kết nối an toàn (https) nên không thể lấy vị trí/camera. Hãy mở đúng đường dẫn https mà giảng viên cung cấp." |
+| Trình duyệt nhúng | "Bạn đang mở trong ứng dụng (Zalo/Facebook/…). Ứng dụng này thường chặn vị trí và camera. Hãy sao chép link rồi mở bằng Chrome hoặc Safari." + nút **Sao chép link** (Android: link `intent://` mở Chrome) |
+| Quyền vị trí bị từ chối | hướng dẫn theo OS: **Android Chrome** — biểu tượng cài đặt cạnh thanh địa chỉ → Quyền → Vị trí → Cho phép (và bật Vị trí trong Cài đặt máy); **iPhone Safari** — Cài đặt → Quyền riêng tư & Bảo mật → Dịch vụ định vị → bật, rồi Safari (Website) → Cho phép; **Windows** — Cài đặt → Quyền riêng tư → Vị trí → bật + biểu tượng ổ khóa trên thanh địa chỉ → Cho phép vị trí; **macOS** — Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Dịch vụ định vị → bật cho trình duyệt |
+| Quyền camera bị từ chối | hướng dẫn tương tự theo OS (mục Camera); nút **Thử lại**; nếu không được: "Không quét được khuôn mặt. Điểm danh của bạn sẽ chờ giảng viên xác nhận." |
+| Hướng dẫn trước khi quét | "Đủ sáng, nhìn thẳng vào camera, bỏ khẩu trang/kính râm." |
+| **Dòng cố định khi quét mặt** | "Việc quét mặt do hệ thống tự động xác nhận; giảng viên không xem được ảnh của bạn." |
+| `FACE_FAILED` | "Hệ thống chưa nhận ra bạn. Hãy báo giảng viên để xác nhận trực tiếp." |
+| `OUT_OF_RANGE_NEAR` | "Bạn hơi xa vị trí lớp ({d} m, cho phép {r} m); điểm danh đang chờ giảng viên xác nhận." |
+| `OUT_OF_RANGE` | "Bạn cách lớp {d} m (cho phép {r} m) nên bị ghi vắng. Nếu đang trong lớp, hãy bật GPS chính xác cao và điểm danh lại." |
+| `NEW_DEVICE` (`enforce=true`) | "Đây là thiết bị mới của bạn. Cần quét khuôn mặt và giảng viên xác nhận thiết bị." |
+| `NEW_DEVICE` (`enforce=false`, Quick Tunnel — D7) | "Bạn đang dùng thiết bị hoặc địa chỉ mới. Hãy quét lại khuôn mặt để tiếp tục; giảng viên sẽ được thông báo." |
+| Đổi thiết bị khi đang được miễn quét | "Bạn đang được miễn quét mặt nên cần giảng viên xác nhận khi đổi thiết bị." + (thi) nút **Yêu cầu giáo viên mở khoá thiết bị** / (điểm danh) màn chờ GV |
+| `DEVICE_MISMATCH` (thi) | "Lượt thi này đang gắn với thiết bị khác." + nút **Yêu cầu giáo viên mở khoá thiết bị** |
+| `DEVICE_NOT_ALLOWED` | "Buổi này yêu cầu dùng điện thoại." |
+| `NOT_ADMITTED` (thi, đề đã kết thúc) | "Bạn chưa được vào thi vì chưa được giảng viên xác nhận. Hãy liên hệ giảng viên." (không dùng chữ "bị từ chối") |
+| 429 | "Bạn thao tác quá nhanh. Thử lại sau mm:ss." (đếm ngược từ `Retry-After`) |
+| 503 | "Hệ thống đang bận, đang tự thử lại…" |
+| Đã khôi phục bài | banner "Đã khôi phục bài làm" |
+| Chỉ báo lưu | `Đã lưu lúc hh:mm:ss` · `Đang lưu…` · `Mất kết nối — bài được lưu tạm trên máy, đừng đóng trang` |
+
+### 9.5 Outbox đáp án & khoá `localStorage` (R6)
+| Khoá | Nội dung | Vòng đời |
+|---|---|---|
+| `qae:attempt:{examId}` | `{attemptToken, deviceId, studentCode, fullName, expiresAt}` | hết hạn `expiresAt + 10 phút`; xoá khi đã nộp |
+| `qae:draft:{attemptId}` | `{ [questionId]: { value, seq, ts, synced } }` | xoá sau khi nộp thành công |
+| `deviceId` | UUID (giữ nguyên khoá hiện có) | lâu dài; **chỉ là tín hiệu** |
+Mọi thao tác `localStorage` bọc `try/catch` (Safari chế độ riêng tư, quota); lỗi → chỉ báo "không lưu tạm được trên máy" và vẫn gửi server.
+
+```
+onAnswerChange(q, value):
+  seq[q] = (seq[q] ?? 0) + 1
+  draft[q] = { value, seq: seq[q], ts: now, synced: false }   // ghi local ĐỒNG BỘ ngay (essay throttle ~300 ms)
+  schedule send(q)
+send(q):
+  PUT /answers/{q} { value, clientSeq: draft[q].seq }
+    200 (kể cả stale:true)      → nếu draft[q].seq == seq gửi đi: synced = true
+    mạng/5xx/503/408/429        → backoff 1→2→4… ≤ 15 s, thử lại (tôn trọng Retry-After)
+    4xx khác                   → không thử lại, báo lỗi
+flush(): gửi mọi draft có synced=false   // gọi khi: online, visibilitychange→visible, pagehide, beforeunload (fetch keepalive + X-Attempt-Token, KHÔNG sendBeacon), mỗi 10 s, trước đổi câu/nộp
+submit(): flush ≤ 10 s; còn unsynced → POST /submit kèm toàn bộ answers[] + seq
+restore(): gộp draft local unsynced với GET /attempts/me theo seq; bản local mới hơn → gửi lại
+```
+Trạng thái chỉ báo: `saved` (tất cả synced) · `saving` (có unsynced + đang gửi) · `offline` (unsynced + mạng lỗi). `beforeunload` cảnh báo khi còn unsynced.
+
+### 9.6 WebSocket phía client (R7.5)
+- URL **tương đối** `/ws`; scheme suy từ `location.protocol` (https → wss). Không hard-code host/port.
+- STOMP heartbeat ≤ 25 s mỗi chiều (cần cấu hình `TaskScheduler` ở server); reconnect backoff **có jitter** 1→10 s; **resync REST sau mỗi lần nối lại** (`monitor`, `records`, `attempts/me`).
+- Giữ SockJS fallback. **Dự phòng (A31)**: nếu T9 cho thấy WS/SockJS hỏng qua Quick Tunnel → SV poll `GET attempts/me` 3 s, GV poll `/monitor` 3 s (công tắc cấu hình, không phải mặc định).
+
+### 9.7 Màn hình Giảng viên thay đổi
+- **Hộp thoại *Mở điểm danh* / *Xuất bản*** thêm: **Tên ca/phòng** (≤ 80 ký tự) · **QR xoay** (`0` = tắt; mặc định 30 s; chỉ điểm danh) · **Cho phép nhập mã 6 số** (mặc định bật; lưu ý "mã không xoay") · **Máy tính/laptop** (`PENDING`/`RELAXED`/`BLOCK`) · **Sai số GPS tối đa** (gợi ý = 2× bán kính, tự đổi khi đổi bán kính, sửa tay được 5–500) · (thi) **Quét lại mặt giữa giờ** 0–5.
+- **Panel "Vào phòng" / chế độ chiếu**: `RoomBadge` lớn + **địa chỉ (host)** + QR + **mã 6 số** rất lớn (SV dùng laptop phải gõ tay địa chỉ Quick Tunnel) + nút **Sao chép địa chỉ**; `RotatingQrCard` có vòng đếm ngược. **Banner đỏ + chặn nút "Hiện QR cho sinh viên"** khi `warnings` có `QR_BASE_URL_LOCALHOST` (có công tắc dev).
+- **Thống kê GPS** (sau buổi): histogram `accuracy_m` và `distance_m`, vạch dọc tại `r`, `2r` và `A`; dòng gợi ý bán kính (chỉ gợi ý).
+- **Thiết bị & mặt trong bảng live**: huy hiệu `Thiết bị mới`, `Thiết bị trùng`, `Thiếu quét mặt`, `Mặt không khớp`, `Hơi xa`; cột `Thiết bị` (`phone/tablet/desktop`); ô `PENDING` do mặt/GPS tô vàng + nhãn lý do ("Thiếu quét khuôn mặt" / "Khuôn mặt không khớp" / "Chờ xác nhận vị trí"). Banner `ROSTER_CHANGED` ("SV này đã bị xoá khỏi danh sách lớp"). Banner `face-service` không chạy ("Quét mặt tạm không khả dụng — mọi SV sẽ ghi *Thiếu quét khuôn mặt*").
+- **Màn "Khuôn mặt" (`/face`)** — **không avatar, không xem trước ảnh ở bất kỳ đâu**: 3 tab *Sinh viên* (Chưa đăng ký / Đã đăng ký / Đang được miễn) · *Cần xử lý* (`FACE_MISSING`/`FACE_FAILED` + **điểm số** + nút đặt trạng thái thủ công, lý do bắt buộc) · *Miễn quét* (danh sách + **Bỏ miễn**). Menu từng dòng: **Reset ảnh** (hộp thoại xác nhận: "Xóa ảnh và dữ liệu khuôn mặt đã đăng ký của {tên}? Sinh viên sẽ đăng ký lại ở lần điểm danh/vào thi tiếp theo.") · **Miễn quét** (phạm vi `Đến khi bỏ miễn` / `Chỉ buổi này` / `Chỉ đề này`, lý do, hạn tùy chọn; **chọn sẵn `Chỉ buổi này`/`Chỉ đề này` theo ngữ cảnh đang mở, `Đến khi bỏ miễn` phải chọn tay; mở từ danh sách SV không có buổi/đề hiện tại thì GV phải chọn tường minh** — A36) · **Đặt trạng thái**. Thao tác cũng có ngay từ dòng SV ở bảng điểm danh/lượt thi. Cập nhật realtime qua `/topic/teacher/{id}/face` (§3.2). Banner trạng thái `face-service`.
+- **Duyệt thiết bị mới** (`DeviceApprovalList`): nhãn thiết bị + lần dùng đầu; nút **Duyệt** (xác nhận) / **Thu hồi**. Chỉ hiện khi `cross-session-enforce=true`; với `false` (Quick Tunnel, D7) GV chỉ thấy huy hiệu `Thiết bị mới` + toast `DEVICE_ALERT` (không cần thao tác); riêng SV đang miễn quét đổi thiết bị vẫn cần GV xử lý.
+- **Yêu cầu mở khoá thiết bị** (thi): thẻ/toast realtime `DEVICE_UNLOCK_REQUESTED` với nút **Chấp nhận** (xác nhận, ghi `audit_log`).
+- **Toast đổi thiết bị (điểm danh)**: khi SV điểm danh bằng thiết bị khác lần đầu, GV **đang xem buổi** thấy toast "Thiết bị đã thay đổi so với lần đầu — {Họ tên} ({MSSV})" + huy hiệu `Thiết bị mới` trong bảng live (không cần thao tác, không chặn SV). Luôn được ghi vào lịch sử (§9.9).
+- **Trạng thái `NOT_ADMITTED`** ở bảng giám sát thi: nhãn "Chưa được vào thi" (xám outline), nút **Từ chối chính thức** (xác nhận → `DENIED`, `audit_log`).
+
+### 9.8 Responsive & thiết bị (R3.5)
+| Breakpoint | Layout |
+|---|---|
+| `< 640px` | 1 cột; thanh điều hướng câu dạng lưới thu gọn/ngăn kéo; nút ≥ 44 px |
+| `640–1023px` | 1 cột rộng, form căn giữa |
+| `≥ 1024px` | 2 cột: nội dung câu hỏi + bảng điều hướng câu |
+- `viewport`: bỏ `maximum-scale`/`user-scalable=no`; thêm `viewport-fit=cover`; dùng `100dvh`, `env(safe-area-inset-*)`.
+- Kiểm 360×640, 390×844, 768×1024, 1366×768, 1920×1080. iPhone: không hiện nút "Vào chế độ thi" (không có Fullscreen API); Wake Lock nếu có.
+- Animation: giữ §7; không animate nặng trên `FaceCaptureDialog` (máy yếu).
+
+### 9.9 Màn Rà soát lịch sử thiết bị & khuôn mặt (B7, R12.5)
+- **Hai nơi duy nhất**: tab **"Lịch sử"** trong màn buổi khi `OPEN/REVIEW` (trước *Chốt*) và màn **"Rà soát học phần"** (ma trận SV × buổi). Không xuất hiện ở bảng live, báo cáo, màn SV hay file xuất; **không có nút xuất**.
+- **Ma trận**: hàng = SV, cột = buổi 1…N (N = số buổi đã tạo, tối đa `total_sessions`; buổi chưa diễn ra hiển thị "—"; cột mới xuất hiện khi GV tạo buổi). Mỗi ô: trạng thái điểm danh + biểu tượng khuôn mặt (**Khớp** xanh · **Không khớp** đỏ · Thiếu quét xám · Miễn quét tím · Đăng ký lần đầu xanh dương) + biểu tượng máy (⚠ "Thiết bị đã thay đổi so với lần đầu").
+- **Ngăn kéo chi tiết một SV**: từng buổi với nhãn máy ("iPhone · Safari"), loại thiết bị, số lần thử quét mặt và **điểm số**, mốc Reset ảnh / Miễn quét. **Không avatar, không ảnh ở bất kỳ đâu.**
+- **Dòng tóm tắt** mỗi SV (số lần đổi thiết bị · số lần Không khớp · số buổi Thiếu quét) để GV chú ý; chỉ để xem, không tự đổi trạng thái.
+- Sau khi lớp "Đã hoàn thành": màn chỉ đọc, ma trận không thêm cột `[ASSUMPTION A38]`.

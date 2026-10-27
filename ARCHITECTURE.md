@@ -1,6 +1,6 @@
 # ARCHITECTURE (tài liệu sống)
 
-> Agent cập nhật file này **tại chỗ** sau mỗi chức năng. Trạng thái hiện tại: `COMPLETED` (Hoàn thành nghiệm thu toàn diện). Cập nhật gần nhất: 2026-10-25.
+> Agent cập nhật file này **tại chỗ** sau mỗi chức năng. Trạng thái hiện tại: `COMPLETED` (nghiệm thu P0–P11). **Đợt R** (Review · Vào phòng · Đồng thời · Go-live qua Cloud Tunnel · Khuôn mặt): `PLANNED` — đã tài liệu hoá, **chưa có dòng code nào** (xem §9–§18 và `AGENT_PROMPT_PHU_LUC_R.md`). Cập nhật gần nhất: 2026-10-27.
 
 ## 1. Tổng quan
 ```
@@ -17,6 +17,7 @@
 - Xác thực: **JWT** cho ADMIN/TEACHER; **Attempt/Check-in token** (opaque, SHA-256 hash lưu DB) cho sinh viên.
 - Realtime: STOMP over SockJS (`/ws`); REST là nguồn sự thật, event chỉ để đẩy UI.
 - Scheduler (`@Scheduled`): tự nộp bài quá `expires_at`, đánh dấu SV offline (mất heartbeat > 20 s).
+- **Đợt R (kế hoạch)**: mở rộng ra internet qua **Cloudflare Quick Tunnel** (một origin, bind `127.0.0.1`, TLS kết thúc ở Cloudflare) — xem §9.2 và §14. Đường này **chưa được dùng với SV thật** cho tới khi R9 xong (§15).
 
 ### 1.1 Luồng chính
 ```mermaid
@@ -64,9 +65,18 @@ backend/src/main/java/com/qrattend/
 ├─ history/       # hierarchical tree & flat history search for teacher
 ├─ realtime/      # StompPublisher, event DTOs, handshake/channel interceptors
 ├─ export/        # Excel/Pdf/Word exporters (R1, R2, R3, R4, R5, R6)
-└─ audit/         # audit_log
+├─ audit/         # audit_log
+├─ join/          # [R2] JoinCodeService (active_join_code), resolve mã 6 số, RotatingQrService (QR xoay), checkInTicket
+├─ ratelimit/     # [R2.4] bộ đếm in-memory theo IP / mã phòng, khoá luỹ tiến 1/3/5/10 phút
+├─ device/        # [R1.4/R11.7] student_device, cờ NEW_DEVICE/DEVICE_DUP, duyệt thiết bị, phân loại device_class từ User-Agent
+├─ face/          # [R11] FaceClient (gọi face-service), face_profile, face_check, face_exemption, AES-GCM — KHÔNG có controller trả ảnh/vector
+└─ diagnostics/   # [R7.6] /public/health, /public/diagnostics
+   (common/ thêm: NameNormalizer R1.1 · ClientIpResolver R7.2 · TxRetry R4.6)
 frontend/src/{api,stores,composables,router,layouts,views,components,styles}
+   (R: composables useDeviceProfile, useAnswerOutbox, useServerClock, useFaceCapture · views public/Join, public/Diag · màn chặn thiết bị)
 database/  docs/  tools/
+face-service/   # [R11.2] FastAPI + ONNX Runtime CPU (Python), chỉ nghe 127.0.0.1:8099 — thư mục mới
+runtime/        # [R7.9] public-url.txt (gitignore) · data/face/ = ảnh đăng ký mã hoá (gitignore)
 ```
 Mỗi package theo mẫu: `controller · service · repository · entity · dto · mapper`.
 
@@ -86,6 +96,11 @@ Mỗi package theo mẫu: `controller · service · repository · entity · dto 
 | history | tra cứu phân cấp và bảng phẳng lịch sử thi/điểm danh của GV | attendance, exam |
 | export | Excel/PDF/Word (R1-R6) font Arial Unicode | attendance, attempt, report, manager |
 | realtime | publish STOMP, auth kênh | all |
+| join *(R2)* | mã phòng 6 số duy nhất toàn hệ thống (`active_join_code`), `resolve`, QR xoay, `checkInTicket` | attendance, exam |
+| ratelimit *(R2.4)* | giới hạn tần suất theo IP/mã, khoá luỹ tiến, 429 + `Retry-After` | common (`ClientIpResolver`) |
+| device *(R1/R11.7)* | gắn thiết bị–MSSV xuyên buổi, `NEW_DEVICE`/`DEVICE_DUP`, `device_class` | attendance, attempt |
+| face *(R11)* | đăng ký / xác minh khuôn mặt, miễn quét, reset ảnh; gọi `face-service` | attendance, attempt, device |
+| diagnostics *(R7.6)* | health + diagnostics công khai cho `/diag` | — |
 
 ## 4. Bản đồ endpoint / topic (rút gọn — chi tiết ở `docs/04-api-design.md`)
 
@@ -110,6 +125,11 @@ Mỗi package theo mẫu: `controller · service · repository · entity · dto 
 | History | `/api/v1/history` | TEACHER | ✅ |
 | Public Result Lookup| `/api/v1/public/results` | public (MSSV + Mã biên nhận) | ✅ |
 | WebSocket | `/ws` | JWT / attempt token | ✅ |
+| Public join resolve | `/api/v1/public/join/resolve` (+ link ngắn `/j/{code}`) | public + rate limit | ⏳ R2.1 |
+| Public health / diagnostics | `/api/v1/public/health`, `/api/v1/public/diagnostics` | public | ⏳ R7.6 |
+| Face (GV) | `/api/v1/face/**`: trạng thái đăng ký, đặt trạng thái thủ công, reset ảnh, miễn quét. **Không có endpoint ảnh/vector** | TEACHER (chủ lớp) | ⏳ R11.9 |
+| Device approval | `/api/v1/devices/**`: duyệt thiết bị mới của SV | TEACHER (chủ lớp) | ⏳ R11.7 |
+| Face capture (SV) | khung ảnh gửi kèm check-in / join; `POST /public/attempts/me/face-recheck` | attempt token | ⏳ R11.4–5 |
 
 ## 5. Quyết định thiết kế (ADR rút gọn)
 | # | Quyết định | Lý do |
@@ -121,9 +141,22 @@ Mỗi package theo mẫu: `controller · service · repository · entity · dto 
 | D5 | `ddl-auto=validate`, không migration tool | Yêu cầu: 1 file `schema.sql` duy nhất, người dùng chạy tay |
 | D6 | Thời gian do server (`expires_at`) | Chống sửa đồng hồ |
 | D7 | Soft delete (`deleted_at`) cho `exam`, `attendance_session` | Giữ lịch sử thi/điểm danh |
-| D8 | Mã số 6 chữ số dưới QR chỉ **hiển thị**; endpoint nhập mã tắt bằng `app.join-by-code-enabled=false` | Yêu cầu: "để cho có, chủ yếu quét QR" |
-| D9 | QR điểm danh **tĩnh** theo buổi; chống điểm danh hộ bằng **GPS geofence** (server tính haversine) + `device_id` + rà soát của GV | Chủ dự án chọn GPS thay QR xoay: ảnh QR có bị chia sẻ cũng không điểm danh được nếu ở xa |
-| D10 | Server HTTPS với chứng chỉ tự ký (SAN = IP LAN) hoặc HTTP qua LAN | Geolocation cần secure context; hỗ trợ cấu hình SSL tự ký qua `SERVER_SSL_ENABLED` |
+| D8 *(bị D12 thay thế 2026-10-27)* | Mã số 6 chữ số dưới QR chỉ **hiển thị**; endpoint nhập mã tắt bằng `app.join-by-code-enabled=false` | Yêu cầu: "để cho có, chủ yếu quét QR" |
+| D9 *(QR tĩnh bị D11 thay thế; GPS vẫn giữ, vùng đệm theo D13)* | QR điểm danh **tĩnh** theo buổi; chống điểm danh hộ bằng **GPS geofence** (server tính haversine) + `device_id` + rà soát của GV | Chủ dự án chọn GPS thay QR xoay: ảnh QR có bị chia sẻ cũng không điểm danh được nếu ở xa |
+| D10 *(vẫn dùng cho LAN; đường internet = D14)* | Server HTTPS với chứng chỉ tự ký (SAN = IP LAN) hoặc HTTP qua LAN | Geolocation cần secure context; hỗ trợ cấu hình SSL tự ký qua `SERVER_SSL_ENABLED` |
+| D11 | Điểm danh dùng **QR xoay vòng** (HMAC theo `slice`), `qr_rotate_seconds` mặc định 30, `0` = tắt. **Thi giữ link/QR cố định** | Chủ dự án quyết định 2026-10-27 (ghi đè D9 và §3.12 cũ). QR chụp màn hình gửi nhau hết hạn sau ≤ 2 chu kỳ |
+| D12 | Mã 6 số là **mã phòng nhập tay**, duy nhất toàn hệ thống nhờ bảng `active_join_code` (PK va chạm → sinh lại); công tắc `allow_manual_code` | Nhiều ca cùng lúc (B4). Mã **không xoay** nên chống chia sẻ dựa vào B1 + B3 + GPS + rate limit + khuôn mặt (đường vòng có chủ ý) |
+| D13 | Geofence có **vùng đệm gấp đôi**: `d ≤ r` đạt · `r < d ≤ 2r` PENDING + `OUT_OF_RANGE_NEAR` · `d > 2r` UNEXCUSED; `geo_max_accuracy_m` mặc định = 2×r | Chủ dự án chốt (R1.6, R7.11); GPS trong nhà nhiễu hàng chục mét |
+| D14 | Go-live qua **Cloudflare Quick Tunnel** (miễn phí, không tên miền): một origin, TLS ở Cloudflare, profile `tunnel` bind `127.0.0.1` | Không mở port router; HTTPS thật cho GPS + camera. URL đổi mỗi lần chạy → chỉ phát QR/mã sau khi tunnel đã chạy |
+| D15 | Cấu hình bảo mật (JWT secret, DB root, CORS, phân quyền WS…) **hoãn tới R9**; R9 là cổng chặn trước khi dùng dữ liệu thật | Chủ dự án chốt (đang demo). Rủi ro trong khoảng R7→R9: §15 |
+| D16 | **Khuôn mặt = biện pháp răn đe**: `face-service` Python tách tiến trình; ảnh/vector mã hoá AES-GCM, **không endpoint nào trả ra**; không liveness; sai sót do GV sửa tay | Chủ dự án chốt (D5). Chi tiết §13 |
+| D17 | Đồng thời: thứ tự khoá **exam → attempt → answer**; UPDATE nguyên tử cho heartbeat/đếm; upsert đáp án; `@Version`; `TxRetry` + 503 `Retry-After` | Chống deadlock / lost-update khi 200+ SV. Chi tiết §10 |
+| D18 | Outbox đáp án ở `localStorage` + `clientSeq` đơn điệu từng câu | Reload / mất mạng / tunnel chập chờn không mất bài (R6) |
+| D19 | Một SV – một thiết bị xuyên buổi: `student_device` là **tín hiệu**, khuôn mặt là **lớp chính** | `deviceId` ở `localStorage` đổi/giả được (B3) |
+| D20 | **(D7 của chủ dự án, 2026-10-27)** Khi dùng Quick Tunnel: `app.device.cross-session-enforce=false` → `NEW_DEVICE` **chỉ là cờ thông tin** (không chặn, không bắt GV duyệt thiết bị); vào lại bài thi từ thiết bị/URL mới được sau khi khớp họ tên + MSSV và **quét mặt lại** (gắn cờ + báo GV); SV **đang được miễn quét** mà đổi thiết bị thì cần GV mở khoá. `true` chỉ bật khi có hostname cố định | Quick Tunnel đổi URL mỗi lần chạy → `localStorage` (gồm `deviceId`) bị xoá → nếu bắt buộc thì cả lớp thành `NEW_DEVICE` mỗi buổi. Khuôn mặt theo MSSV ở server nên không bị ảnh hưởng |
+| D21 | Lượt `HOLD` còn lại khi đề kết thúc → **`NOT_ADMITTED`**, không phải `DENIED`; `DENIED` chỉ do GV bấm tay (phụ lục D8) | Chủ dự án: thi không bao giờ tự từ chối vì GPS/mặt; SV không bị gán nhãn "bị từ chối" oan khi GV chưa kịp xử lý |
+| D22 | **Xoá hoàn toàn mọi logic vãng lai** (code, DTO, UI, xuất, báo cáo, DB) — không giữ cột tương thích (phụ lục D9) | Chủ dự án: "không bao giờ có logic đó"; thay phương án "giữ `is_guest` luôn bằng 0" |
+| D23 | **Lịch sử thiết bị & khuôn mặt (B7)** chỉ ở màn Rà soát của GV, tăng dần theo buổi tới đủ số buổi; `NEW_DEVICE` chỉ là **thông báo** "Thiết bị đã thay đổi so với lần đầu" cho GV đang xem (phụ lục D10) | Giúp GV xem xét trước *Chốt* mà không chặn SV khi dùng Quick Tunnel (D20) |
 
 ## 6. Tính năng do agent bổ sung (`[AGENT-ADDED]`)
 Agent **bắt buộc** thêm dòng vào bảng này khi tự bổ sung chức năng (mã `NEW-xxx` kế tiếp). Trạng thái: `Đã làm (CHANGELOG ngày ...)`.
@@ -147,6 +180,7 @@ Agent **bắt buộc** thêm dòng vào bảng này khi tự bổ sung chức n�
 | NEW-015 | Báo cáo R5 (Cấm thi/Đủ ĐK) & R6 (Phổ điểm) kèm xuất 3 định dạng | GV báo cáo chuyên cần & điểm thi | report, export | — | 2026-10-25 | Đang triển khai P10 |
 | NEW-016 | Vai trò & Dashboard Quản lý Khoa (MANAGER) kèm biểu đồ ECharts | Ban chủ nhiệm khoa theo dõi số liệu | manager | role `MANAGER` | 2026-10-25 | Đang triển khai P10 |
 | NEW-017 | Hệ thống Activity Log toàn diện cho Admin | Giám sát lịch sử đăng nhập & hành vi hệ thống | activity | bảng `activity_log` | 2026-10-25 | Đang triển khai P10 |
+| NEW-018 | Nút "Yêu cầu giáo viên mở khoá thiết bị" khi `DEVICE_MISMATCH` + sự kiện realtime cho GV; GV chấp nhận → đặt lại thiết bị (R5.2) | SV đổi/mất thiết bị giữa bài vẫn vào lại được mà không bỏ qua kiểm soát | attempt, monitor | — (dùng `audit_log`) | 2026-10-27 | Kế hoạch (R5.2); chỉ phát sinh khi `cross-session-enforce=true` hoặc SV đang `FACE_EXEMPT` (D20) |
 
 ## 7. Giả định (`[ASSUMPTION]`) — đã kiểm chứng
 - A1: Số buổi học của môn = `số tín chỉ × 5` (3 tín = 15 buổi), mặc định lấy từ `subject.total_sessions` (nhập tay khi tạo môn), GV sửa được ở `course_section.total_sessions`. Vị trí điểm danh nằm ở `attendance_session.geo_*` (từng buổi), KHÔNG còn ở `course_section`. Học kỳ lưu dạng `{năm}-K1|K2-D1|D2` hoặc `{năm}-HE`.
@@ -154,16 +188,47 @@ Agent **bắt buộc** thêm dòng vào bảng này khi tự bổ sung chức n�
 - A3: Điểm chuyên cần = `10 − tổng điểm trừ` (min 0); điểm gốc `attendance_base_score` cấu hình được.
 - A4: Số buổi nghỉ để tính màu vàng/đỏ mặc định chỉ tính **nghỉ không phép**; bật `count_excused_in_ban` để tính cả nghỉ có phép.
 - A5: Mỗi bài thi là **một loại** (MCQ hoặc ESSAY); chưa hỗ trợ đề trộn.
-- A6: Trắc nghiệm mặc định 1 đáp án đúng (`SINGLE`); `MULTIPLE` chấm all-or-nothing.
+- A6: Trắc nghiệm mặc định 1 đáp án đúng (`SINGLE`); `MULTIPLE` chấm all-or-nothing. **Đã chốt (R5.5, 2026-10-27)**: giữ tất cả-hoặc-không; không thêm `scoring_mode`, không chấm từng phần.
 - A7: Thi đồng loạt: GV bấm Bắt đầu; cho vào muộn tối đa `late_join_minutes` (mặc định 5 phút).
 - A8: Chỉ `TAB_HIDDEN`, `FULLSCREEN_EXIT`, `PAGE_RELOAD`, `MULTI_TAB`, `DEVICE_CHANGED` tính vào ngưỡng vi phạm; nhóm "mềm" (blur, copy/paste, chuột phải, phím tắt, DevTools) chỉ ghi + cảnh báo, bật `exam.count_soft_events` để tính.
-- A9: Điểm danh: SV ngoài roster luôn bị từ chối (đã bỏ chức năng vãng lai, 2026-10-26); bài thi mặc định chỉ cho SV trong roster (`exam.allow_unlisted=0`), nếu bật `allow_unlisted=1` cho phép SV tự do vào thi.
+- A9: **Không có SV vãng lai ở bất kỳ luồng nào** (điểm danh bỏ 2026-10-26; thi bỏ 2026-10-27, D22). SV ngoài danh sách luôn bị từ chối; bài thi chỉ cho SV trong roster; xoá hoàn toàn `exam.allow_unlisted`, `exam_attempt.is_guest`, `attendance_record.is_guest` và mọi mã liên quan (R1.8).
 - A10: Khoá đăng nhập: mỗi chu kỳ 5 lần sai → khoá 1 → 3 → 5 → 10 → 20 phút (sau đó giữ 20); hết khoá được thêm 5 lần; đăng nhập đúng reset. Admin mở khoá xoá cả khoá tạm.
-- A11: Geofence điểm danh: bán kính **do GV chọn khi mở QR** (mặc định 20 m, giới hạn 5–500 m, sửa được khi buổi còn OPEN), sai số GPS tối đa **30 m**. Trong phạm vi → ghi nhận; ngoài phạm vi → `UNEXCUSED` + `OUT_OF_RANGE`.
-- A12: Bài thi cũng kiểm tra vị trí **lúc vào thi** (cùng ngưỡng 20 m/30 m); không đạt → lượt thi `HOLD` (không nhận đề) chờ GV *Cho phép vào* / *Từ chối*; còn `HOLD` khi kết thúc → `DENIED`.
+- A11: Geofence điểm danh: bán kính **do GV chọn khi mở QR** (mặc định 20 m, giới hạn 5–500 m, sửa được khi buổi còn OPEN), sai số GPS tối đa **30 m**. Trong phạm vi → ghi nhận; ngoài phạm vi → `UNEXCUSED` + `OUT_OF_RANGE`. **[Bị thay thế từ R1.6 / R7.11]**: vùng đệm gấp đôi + sai số tối đa mặc định 2×r (D13, A13).
+- A12: Bài thi cũng kiểm tra vị trí **lúc vào thi**; không đạt → lượt thi `HOLD` (không nhận đề) chờ GV *Cho phép vào* / *Từ chối*. **[Bị thay thế một phần bởi A13/A37]**: ngưỡng GPS thi theo A13 (không còn "cùng ngưỡng 20 m/30 m"); `HOLD` còn lại khi kết thúc → **`NOT_ADMITTED`**, không phải `DENIED`.
+- A13 *(đợt R, **đã chốt 2026-10-27**)*: Vùng đệm GPS áp cho **thi** như sau: `d ≤ r` → `JOINED`; `r < d ≤ 2r` → `HOLD` + `geo_flag=OUT_OF_RANGE_NEAR`; `d > 2r` → `HOLD` + `OUT_OF_RANGE` (thi không có `UNEXCUSED`; mọi trường hợp không đạt đều chờ GV *Cho phép vào / Từ chối*). Phụ lục R1.6 chỉ nói về điểm danh.
+- A14: `ClientIpResolver` (R7.2) được **làm bản tối thiểu ở R2.4** (một chỗ cắm duy nhất, tạm trả `getRemoteAddr()`) vì R2.4 cần IP trước khi tới R7; R7.2 hoàn thiện (CF-Connecting-IP chỉ tin khi nguồn là loopback).
+- A15: QR xoay: `token = {sessionId}.{slice}.{mac}`, `mac = base64url(HMAC-SHA256(key, sessionId + "." + slice))` cắt 128 bit; `key = HMAC(serverSecret, session.qr_token)` (mỗi buổi một khoá; `qr_token` thành muối bí mật khi xoay). `serverSecret` tạm dẫn xuất từ `app.jwt.secret`, **tách secret riêng ở R9.1**. Chấp nhận slice hiện tại + liền trước + `app.qr.grace-seconds` (mặc định 5). GV tải token mới bằng REST tại mốc `validUntil` (không cần WS). Nhập mã 6 số → `resolve` cấp token của slice hiện tại (đường vòng có chủ ý, D12).
+- A16: Khung ảnh khuôn mặt gửi **cùng một request** với check-in/join (JSON base64, ~3 khung JPEG ≤ ~480 px, tổng ≪ `multipart.max-file-size=5MB`), kèm `captureNonce` một lần (cấp bởi `GET /public/attendance/{token}` / `GET /public/exams/{joinToken}`, lưu in-memory, TTL ~5 phút) để chống phát lại. Thứ tự server: rate limit → token → **B1** → GPS → **mặt** → ghi bản ghi (một lần ghi, idempotent). Lần quét lại giữa giờ thi dùng `attemptToken`.
+- A17: `active_join_code`: buổi mở lại (REVIEW→OPEN) cố gắng giữ mã cũ, va chạm thì cấp mã mới; khi khởi động chạy job dọn dòng mồ côi (tham chiếu buổi/đề không còn hoạt động). `join_code` ở bảng gốc chỉ là bản sao để hiển thị; nguồn bảo đảm duy nhất là `active_join_code`.
+- A18: `DEVICE_DUP` xét trong phạm vi **cùng giảng viên** (`student_device` unique `(student_code, teacher_id, device_id)`); thiết bị đầu tiên của MSSV tự `approved=1`, thiết bị sau khi đã có thiết bị được duyệt → `approved=0` + `NEW_DEVICE`. **[Chỉ áp dụng khi `cross-session-enforce=true`; khi `false` thiết bị mới tự `approved=1` và chỉ báo cờ — A34/A35, D20.]**
+- A19: **B1 áp cho mọi SV vào thi** → không còn chế độ SV ngoài danh sách (không có họ tên để so khớp). **Đã chốt (2026-10-27): xoá hoàn toàn khái niệm vãng lai** (§16 câu 4, D22): bỏ cột `exam.allow_unlisted` và `is_guest` ở cả hai bảng, xoá khỏi entity/DTO/UI/xuất/báo cáo/`schema.sql`; DB cũ xử lý bằng `SchemaPatch` theo thứ tự ở R1.8 (A39); agent xác minh mọi chỗ còn đọc chúng trước khi xoá.
+- A20: Lượt thi chưa có cột `flags`; cờ `NEW_DEVICE`/`DEVICE_DUP` của thi ghi bằng `exam_event` (`counted=0`) và hiện ở bảng giám sát. Với điểm danh, `attendance_record.flags` là `VARCHAR(100)`: nếu tổng cờ cộng dồn có thể vượt thì nới lên `VARCHAR(160)` cùng đợt đổi schema (R1.4).
+- A21: Mã lỗi mới (đặt tên, chờ xác nhận): `IDENTITY_MISMATCH` (409/422, thông báo chung), `SERVER_BUSY` (503 + `Retry-After`), `FACE_UNAVAILABLE`/`FACE_BUSY` (503). `RATE_LIMITED` đã có (429 + `Retry-After`).
+- A22: R11.10 (hiệu chỉnh ngưỡng mặt với người thật) chạy trên **LAN/localhost, người tham gia tự nguyện**, vì trước R9 chưa được nhận ảnh khuôn mặt thật qua internet (§15).
+- A23: Thứ tự ưu tiên khi gộp tín hiệu GPS / mặt / thiết bị: tính `status` từ GPS + giờ trước; `PRESENT/LATE` mà mặt lỗi (`FACE_MISSING/FACE_FAILED`) hoặc `NEW_DEVICE` chưa duyệt → hạ thành `PENDING`; đã `PENDING/UNEXCUSED` thì giữ nguyên nhưng vẫn ghi `face_status`/cờ; cờ luôn cộng dồn (`docs/02` §7.9).
+- A24: `desktop_policy=RELAXED` chỉ nới giới hạn sai số lên 150 m; các ngưỡng khoảng cách (`r`, `2r`) giữ nguyên.
+- A25: `qr_rotate_seconds` hợp lệ: `0` hoặc 10–300 giây.
+- A26: Thêm cột `exam.face_recheck_count TINYINT NOT NULL DEFAULT 0` (0–5) — bảng DB ở phụ lục §4 không liệt kê cột này dù R11.5 cần.
+- A27: `face_status = NULL` khi `app.face.enabled=false` (và với bản ghi cũ trước R11).
+- A28: `student_device` thêm `device_label` (suy từ UA, vd "iPhone · Safari") và `last_seen_at` để GV nhận ra thiết bị khi duyệt.
+- A29: `teacher_id` của `student_device` / `face_profile` / `face_exemption` = `course_section.teacher_id` của buổi/đề.
+- A30: `handled` ở `GET /face/issues` = GV đã đặt trạng thái thủ công (`source=MANUAL` hoặc `geo_override`).
+- A31: Dự phòng polling nếu WS/SockJS hỏng qua Quick Tunnel (SV poll `attempts/me` 3 s, GV poll `/monitor` 3 s) — công tắc cấu hình, **không** mặc định.
+- A32: Điểm danh: cùng MSSV, bản ghi đã có `deviceId` khác → `409 DEVICE_MISMATCH` + cờ `DEVICE_CONFLICT` vào bản ghi cũ + WS `DEVICE_ALERT`, **không đổi** `status`.
+- A33: Heartbeat: đọc `app.exam.heartbeat-timeout-seconds` từ cấu hình (scheduler hiện hard-code 20) và thêm `heartbeat-grace-seconds=45`: < 20 s bình thường · 20–45 s "mất tín hiệu" · > 45 s offline + sự kiện `NETWORK` (INFO, `counted=0`).
+- A34: Công tắc `app.device.cross-session-enforce` — **đã chốt (D7/D20, 2026-10-27)**: mặc định `false`; profile `tunnel` đặt `false`; chỉ `true` khi có hostname cố định. (LAN IP cố định cũng ổn định nhưng **không** tự bật — bạn bật tay nếu muốn.)
+- A35: SV đang `FACE_EXEMPT` đổi thiết bị khi `enforce=false`: **thi** → `DEVICE_MISMATCH` + yêu cầu GV mở khoá (NEW-018) đúng chỉ định của chủ dự án; **điểm danh** (chủ dự án chỉ nói "cần GV mở khoá") → `PENDING` + `NEW_DEVICE` chờ GV xử lý `[ASSUMPTION]`. Khi `enforce=false` SV không bị miễn thì `student_device` tự ghi nhận thiết bị mới (`approved=1`), chỉ báo cờ.
+- A36: Phạm vi miễn quét mặc định (chủ dự án chốt 2026-10-27, §16 câu 3) = **`SESSION`** khi GV thao tác từ dòng/buổi điểm danh, **`EXAM`** khi thao tác từ dòng/đề thi; `UNTIL_REMOVED` chỉ khi GV chọn tay. Mở từ danh sách SV ở màn "Khuôn mặt" mà không có buổi/đề hiện tại → GV phải chọn tường minh (không có mặc định ngầm `UNTIL_REMOVED`) `[ASSUMPTION]`.
+- A37: `endExam`: mọi lượt còn `HOLD` (GPS, mặt, `desktop_policy`) → **`NOT_ADMITTED`** ("Chưa được vào thi"), không điểm, không phát `ENTRY_DENIED`; GV có nút *Từ chối chính thức* (→ `DENIED`). `DENIED` chỉ do GV bấm tay (D21, R5.7). Code hiện tại đặt `DENIED` ở `ExamAttemptService.endExam` (§18 dòng 19).
+- A38: `[ASSUMPTION]` diễn giải yêu cầu "lịch sử điểm danh + thông tin máy + lịch sử quét mặt khớp/không khớp, để xem xét trước khi chốt, tăng dần theo buổi tới khi đủ số buổi và kết thúc học phần, chỉ xuất hiện ở đó" (B7, D23): (a) áp dụng cho **điểm danh**, chưa cho thi; (b) hiển thị **chỉ** ở màn Rà soát (tab "Lịch sử" của buổi trước *Chốt* + "Rà soát học phần"), **không** trong file xuất, không cho SV/ADMIN/MANAGER; (c) cột buổi tăng dần tới `total_sessions` (A1) hoặc lớp "Đã hoàn thành"; (d) sau khi lớp hoàn thành: dữ liệu giữ nguyên, màn chỉ đọc; (e) chỉ để xem, không tự đổi trạng thái. Chủ dự án sửa nếu hiểu sai (§16 câu 9).
+- A39: Gỡ vãng lai trên DB cũ: bản ghi **điểm danh** `is_guest=1` bị xoá (đúng hành vi `AttendanceWalkInCleanup` hiện có); lượt thi `is_guest=1` **giữ nguyên** (đã có điểm/đáp án), chỉ ghi log số dòng; sau đó `DROP COLUMN`. `DROP` không hoàn tác → sao lưu trước `[ASSUMPTION]`.
 
 ## 8. Lịch sử kiến trúc
 Xem `CHANGELOG.md` cho thay đổi theo chức năng.
+- 2026-10-27: **Sửa theo rà soát** — `HOLD` hết giờ → `NOT_ADMITTED` (D21, A37, R5.7); xoá hoàn toàn vãng lai gồm `is_guest` (D22, A39, R1.8); thêm B7 lịch sử thiết bị & khuôn mặt + thông báo đổi thiết bị (D23, A38, R12); đánh dấu A12/A18 là bị thay thế; thêm §18 dòng 18–19.
+- 2026-10-27: **Chốt toàn bộ câu mở §16** (câu 1–7): cách đặt `match-threshold`, miễn quét mặc định `SESSION/EXAM` (A36), bỏ cột `exam.allow_unlisted` (A19), GPS thi → `HOLD` (A13), giữ quy tắc trước R9, consent không làm. Chỉ cập nhật tài liệu, chưa có code.
+- 2026-10-27: **Chốt D7/D20** (§16 câu 8, phương án 2): `NEW_DEVICE` chỉ là cờ thông tin khi dùng Quick Tunnel; thêm bảng quyết định thiết bị ở §12 và rà đồng bộ B3/R11.7 qua phụ lục, `docs/01`–`docs/09`.
+- 2026-10-27: **Lập kế hoạch Đợt R** (chưa code): tài liệu hoá phụ lục R vào ARCHITECTURE §9–§18, `docs/01`–`docs/10`, tạo `docs/10-tunnel-setup.md` (mục lục rỗng) và `AGENT_PROMPT_PHU_LUC_R.md`. Ghi đè có chủ đích: D9 (QR xoay), D8 (mã nhập tay), D10 (internet qua tunnel), §1/§3.12 của `AGENT_PROMPT.md`.
 - 2026-10-25: Hoàn thành Phase 9 — Tối ưu hóa tải 150 sinh viên đồng thời (HikariCP pool 60, Tomcat 200 threads, latency < 1.0s), đóng gói toàn diện 1 JAR 81MB tích hợp Vue 3 SPA, cấu hình SPA fallback routing không xung đột API.
 - 2026-10-25: Hoàn thành Phase 8 — Module `grading`, `history`, `dashboard`, xuất báo cáo R3/R4 (XLSX, DOCX, PDF) có watermark chính thức/tạm tính, tra cứu điểm thi công khai bằng MSSV + lookupCode.
 - 2026-10-25: Hoàn thành Phase 7 — Module chống gian lận & giám sát phòng thi realtime (`ExamEvent`, `ExamMessage`, WebSocket STOMP, force submit, time extension, attempt reset).
@@ -182,3 +247,221 @@ Xem `CHANGELOG.md` cho thay đổi theo chức năng.
 ## Quản lý khoa (ADMIN) — P11.3
 - ADMIN quản lý khoa ở dashboard (`/admin/faculties`); không còn thêm khoa trong form tài khoản; `POST /faculties` chỉ còn TEACHER. ADMIN vẫn `GET /faculties/**` để chọn khoa khi tạo/sửa tài khoản.
 - Xoá khoa bị chặn nếu còn lớp, môn học hoặc tài khoản thuộc khoa. Mọi thao tác ghi nhật ký (`CREATE_FACULTY`, `EDIT_FACULTY`, `DELETE_FACULTY`).
+
+---
+
+## 9. ĐỢT R — Review, Vào phòng, Đồng thời, Go-live qua Cloud Tunnel (`PLANNED`)
+> Nguồn chuẩn: `AGENT_PROMPT_PHU_LUC_R.md` (ghi đè một phần `AGENT_PROMPT.md`). Mục này là **bản đồ kiến trúc**; task ở `docs/08` Phase R, luật ở `docs/02` §7, API ở `docs/04` §10, DB ở `docs/03` §5, bảo mật ở `docs/05` §7–§8, chạy/kiểm thử ở `docs/09` §6–§8.
+
+### 9.1 Trạng thái & phụ thuộc phase
+| Phase | Nội dung | Phụ thuộc / lưu ý | Trạng thái |
+|---|---|---|---|
+| R1 | Định danh (B1), sức chứa (B2), thiết bị trong buổi (B3 một phần), vùng đệm GPS | `NameNormalizer` trước; `student_device` xuyên buổi chờ R11.7 | ⏳ |
+| R2 | Mã phòng 6 số, `/join`, nhiều ca, rate limit, QR xoay | R2.4 cần `ClientIpResolver` → bản tối thiểu (A14) | ⏳ |
+| R3 | Thích nghi laptop/Android/iPhone, màn chặn, responsive | R2 (trang `/join`) | ⏳ |
+| R4 | Đồng thời & deadlock | nền tảng cho R5, R6 | ⏳ |
+| R5 | Luồng thi (B5, mở khoá thiết bị, ngưỡng heartbeat) | R4 | ⏳ |
+| R6 | Lưu nháp / outbox / `clientSeq` | R4.3 (upsert) trước, R6.4 mở rộng điều kiện upsert; R5.1 (vào lại) | ⏳ |
+| R11 | Khuôn mặt (B6) | R1 (B1), R2.5 (`captureNonce`/ticket), R3.2 (màn chặn camera) | ⏳ |
+| R7 | Chạy qua Quick Tunnel | R11.2 (script khởi động `face-service`), R2.4 (`ClientIpResolver`) | ⏳ |
+| R8 | Kiểm thử đồng thời & tải (T1–T10, T11–T18) | sau R1–R7, R11; ghi kết quả ở `docs/09` | ⏳ |
+| R10 | Rà tài liệu | cuối mỗi phase + tổng rà | ⏳ |
+| R9 | **Go-live gate** (bảo mật) | khoá tới khi chủ dự án gõ đúng `KÍCH HOẠT R9` | 🔒 |
+
+Ghi chú số hiệu: phụ lục dùng T1–T10 và T11, T12, T14–T18 (**không có T13**) — giữ nguyên số để khớp tài liệu gốc.
+
+### 9.2 Mô hình triển khai (Quick Tunnel)
+```mermaid
+flowchart LR
+  SV["Sinh viên<br/>4G / Wi-Fi bất kỳ"] -- "HTTPS (TLS ở Cloudflare)" --> CF["Cloudflare edge<br/>https://tên-ngẫu-nhiên.trycloudflare.com"]
+  CF == "tunnel chiều đi ra (không mở port router)" ==> CD["cloudflared<br/>cùng máy giảng viên"]
+  CD -- "HTTP loopback" --> APP["Spring Boot :8088 (profile tunnel)<br/>SPA + /api + /ws · bind 127.0.0.1"]
+  APP --> DB[("MySQL 127.0.0.1:3306")]
+  APP -- "HTTP + secret nội bộ · timeout ~3 s" --> FS["face-service (Python)<br/>127.0.0.1:8099"]
+```
+- **Một origin duy nhất**: SPA build (static) + `/api` + `/ws` trên cổng `PORT` (8088); không cần CORS; WS dùng URL tương đối `/ws`.
+- **TLS kết thúc ở Cloudflare** → `server.ssl.enabled=false` ở profile `tunnel`; LAN (profile mặc định) vẫn dùng HTTPS tự ký như D10.
+- **Quick Tunnel**: không tài khoản, không tên miền; URL ngẫu nhiên **đổi mỗi lần chạy lại** → mọi link/QR đã phát hết tác dụng; chỉ phát QR/mã phòng *tại lớp, sau khi tunnel đã chạy*. Theo phụ lục: có giới hạn request đồng thời, không hỗ trợ SSE, không cam kết uptime — **cần xác minh lại bằng thực nghiệm** (T9, T10), đặc biệt WebSocket/SockJS qua tunnel.
+- Hướng dẫn cài `cloudflared` từng bước sẽ được cung cấp riêng (`docs/10-tunnel-setup.md` hiện chỉ có mục lục rỗng — agent **không** tự bịa lệnh).
+
+## 10. Đồng thời & khoá (R4)
+### 10.1 Quy ước thứ tự khoá
+**Luôn `exam → attempt → answer`; không bao giờ ngược lại.** Transaction cần cả hai mức thì khoá mức trên trước; `endExam` **không** giữ khoá exam trong lúc xử lý từng attempt (quyết định của agent, ghi nhận tại đây).
+
+| Thao tác | Cơ chế | Ghi chú |
+|---|---|---|
+| `heartbeat`, đếm vi phạm, `lastActivity` | `UPDATE … WHERE id=? AND status IN ('JOINED','IN_PROGRESS')`, `violation_count = violation_count + 1` | Bỏ `findById` + `save` toàn entity (nguyên nhân lost-update: `SUBMITTED` bị ghi đè về `IN_PROGRESS`) |
+| `saveAnswer` | tx ngắn: `SELECT … FOR UPDATE` attempt → kiểm tra trạng thái / hết giờ / `questionId` thuộc `attempt_question` / option thuộc câu / `essayText` ≤ `app.exam.essay-max-chars` → `INSERT … ON DUPLICATE KEY UPDATE` (kèm `WHERE client_seq < :seq` ở R6.4) | Dựa `uq_answer(attempt_id, question_id)` **đã có** trong `schema.sql` |
+| `submitExam` | khoá attempt trước → chấm → ghi | Tuần tự với `saveAnswer`: không còn đáp án lưu sau khi chấm. Đáp án hỏng (parse lỗi) = 0 điểm + log, không hỏng cả lần nộp |
+| `getAttemptInfo` (JOINED→IN_PROGRESS + xáo) | khoá attempt; `startedAt`/`shuffleSeed` chỉ đặt khi còn `null`; xáo một lần | F5 / 2 tab không tạo trùng `attempt_question` (PK `(attempt_id, question_id)` là lưới an toàn) |
+| `endExam`, scheduler hết giờ | lấy `attemptId` tăng dần; mỗi bài 1 tx `REQUIRES_NEW` (bean riêng); lỗi → log + danh sách thử lại | Một bài lỗi không làm hỏng các bài khác |
+| `checkIn`, `joinExam` | INSERT dựa `uq_ar` / `uq_attempt`; bắt `DataIntegrityViolationException` → đọc lại, trả bản ghi cũ (idempotent, B2) | Nâng cấp trạng thái dùng `@Version`/UPDATE có điều kiện; **cờ cộng dồn** (không ghi đè `flags`) |
+| Cấp mã phòng | `INSERT` vào `active_join_code` (PK = `code`); va chạm → sinh lại ≤ 20 lần | Không `existsBy…` rồi `save` |
+
+`@Version Long version` (+ `@DynamicUpdate`) thêm cho `ExamAttempt`, `AttendanceRecord` (hiện chưa có `@Version/@Lock/@DynamicUpdate` ở đâu).
+
+### 10.2 Ánh xạ lỗi → HTTP (`GlobalExceptionHandler`)
+| Ngoại lệ | Xử lý |
+|---|---|
+| `DeadlockLoserDataAccessException`, `CannotAcquireLockException`, `PessimisticLockingFailureException` | `TxRetry`: tối đa 3 lần, backoff ngẫu nhiên 10–50 ms → hết lượt: **503** + `Retry-After: 1` (`SERVER_BUSY`, A21) |
+| `OptimisticLockingFailureException` | **409** `CONFLICT` |
+| `DataIntegrityViolationException` ở `checkIn`/`joinExam` | đọc lại + trả bản ghi hiện có (200) |
+| Rate limit vượt ngưỡng | **429** + `Retry-After`, khoá luỹ tiến 1/3/5/10 phút |
+
+### 10.3 Sự kiện sau commit & kích thước pool
+- Không gọi WebSocket/IO trong transaction: dùng `@TransactionalEventListener(phase = AFTER_COMMIT)` (R4.8).
+- Giữ nguyên HikariCP 60 / Tomcat 200 (P9) **cho tới khi R8 có số đo**; R4.10 chỉ chỉnh dựa trên số đo và ghi kết luận vào `docs/09`.
+
+## 11. Vào phòng, mã phòng & QR xoay (R2)
+```mermaid
+sequenceDiagram
+  participant SV as Sinh viên
+  participant BE as Server
+  SV->>BE: POST /public/join/resolve {code} (rate limit theo IP và theo code)
+  BE-->>SV: {kind, token, title, subject, className, roomLabel, status} | thông báo chung nếu sai/đã đóng
+  SV->>SV: Màn xác nhận "Môn – Lớp – Ca/Phòng" (B4)
+  SV->>BE: GET /public/attendance/{token} hoặc /public/exams/{joinToken} → info + checkInTicket / captureNonce
+  SV->>BE: POST check-in / join {MSSV, họ tên, deviceId, GPS, khung mặt, ticket}
+  BE-->>SV: kết quả (idempotent nếu gửi lặp)
+```
+- **Mã phòng**: `active_join_code(code CHAR(6) PK, kind, ref_id, created_at)`; sinh bằng `SecureRandom`; xoá dòng khi buổi đóng/đề kết thúc/xoá/unpublish (A17). Link ngắn `/j/{code}` ≡ nhập mã. `allow_manual_code=0` → chỉ vào bằng QR. `room_label` hiển thị lớn cạnh QR/mã và trên màn xác nhận của SV.
+- **QR xoay (chỉ điểm danh)**: công thức ở A15; `qr_rotate_seconds` 0 = QR cố định (token tĩnh như cũ). Sau khi mở link hợp lệ server cấp `checkInTicket` (ký, ~3 phút) để SV nhập form chậm không hết hạn. **Thi không xoay**: `join_token` cố định, chỉ vào được khi `PUBLISHED/RUNNING`.
+- **Đường vòng có chủ ý**: mã 6 số cố định nên người nhận mã từ bạn bè vẫn vào được; chặn lạm dụng bằng B1 + B3 + GPS + rate limit + khuôn mặt, và GV có thể tắt `allow_manual_code`.
+- **Rate limit** (`ratelimit/`): bộ đếm `ConcurrentHashMap` in-memory (không thêm thư viện) + dọn định kỳ, khoá theo `clientIp` và theo `code`; áp cho `resolve`, `check-in`, `join`, `public/results`. Hiện `app.rate-limit.public-per-minute` có trong config **nhưng chưa được dùng** ở đâu. Chỉ chạy được trên một instance (đủ cho mô hình 1 máy GV).
+
+## 12. Định danh, sức chứa, thiết bị (R1, R3, R5)
+- **Thứ tự kiểm tra ở server** (check-in / join): rate limit → token/trạng thái buổi-đề → **B1** (MSSV + họ tên) → thiết bị/B3 → GPS (R1.6) → mặt (R11) → ghi một lần. Sai B1 → **một** thông báo chung `IDENTITY_MISMATCH`, cùng mã HTTP và hình dạng phản hồi dù MSSV có tồn tại hay không; **không tạo bản ghi**.
+- **`NameNormalizer`**: NFC → trim → gộp khoảng trắng → lower (`Locale.ROOT`) → NFD bỏ dấu (`\p{M}`) và `đ→d` (`đ` không phân rã bằng NFD nên xử lý riêng) → so sánh bằng. MSSV: UPPER + trim như hiện tại.
+- **Sức chứa B2**: ≤ 1 bản ghi/buổi, ≤ 1 lượt/đề, tổng ≤ sĩ số; ba lớp bảo vệ = service + `UNIQUE` (`uq_ar`, `uq_attempt` đã có) + idempotent. SV bị xoá khỏi danh sách giữa chừng → bản ghi được đánh dấu cho GV rà soát (R1.5).
+- **Vùng đệm GPS (D13)**, `r` = bán kính, `d` = khoảng cách, `A` = `geo_max_accuracy_m` (mặc định 2×r, 5–500 m):
+
+| Điều kiện | Điểm danh | Thi (A13, đã chốt) |
+|---|---|---|
+| thiếu toạ độ | `PENDING` + `NO_GPS` | `HOLD` + `NO_GPS` |
+| `accuracy > A` | `PENDING` + `LOW_ACCURACY` | `HOLD` + `LOW_ACCURACY` |
+| `d ≤ r` | `PRESENT`/`LATE` | `JOINED` |
+| `r < d ≤ 2r` | `PENDING` + `OUT_OF_RANGE_NEAR` (GV quyết) | `HOLD` + `OUT_OF_RANGE_NEAR` |
+| `d > 2r` | `UNEXCUSED` + `OUT_OF_RANGE` + cảnh báo SV (vẫn điểm danh lại để nâng cấp nếu vào lại vùng) | `HOLD` + `OUT_OF_RANGE` |
+
+  Ví dụ `r = 20 m`: 15 m → đạt; 35 m → PENDING; 60 m → UNEXCUSED. *(`[ASSUMPTION]` của phụ lục: chủ dự án sửa nếu hiểu sai "gấp đôi".)* Các quy tắc cũ giữ nguyên: không hạ cấp bản ghi đã đạt; không ghi đè bản ghi `source=MANUAL`. **Thi không bao giờ tự `DENIED` vì GPS**: ngoài `r` chỉ `HOLD`, GV *Cho phép vào / Từ chối*; lượt còn `HOLD` khi đề kết thúc → **`NOT_ADMITTED`** (A37, D21), không tự `DENIED`.
+- **Thiết bị (B3, D19)**: trong buổi/đề (R1.4) → khác thiết bị cho cùng MSSV: 409 + sự kiện WS cho GV; **xuyên buổi** bằng `student_device` (A18) chỉ có từ R11.7, khi đó `NEW_DEVICE` mới bắt buộc quét mặt + GV duyệt. **[D20]** Chỉ khi `app.device.cross-session-enforce=true` (hostname cố định); với `false` (Quick Tunnel, mặc định) `NEW_DEVICE` là cờ thông tin + WS `DEVICE_ALERT`, vào lại thi từ thiết bị/URL mới được sau B1 + quét mặt lại, SV đang miễn quét đổi thiết bị thì cần GV mở khoá.
+- **Quyết định xử lý thiết bị lạ (D20, R11.7)** — một bảng quyết định dùng chung cho điểm danh và thi:
+```mermaid
+flowchart TD
+  A["Check-in / join: MSSV + họ tên khớp (B1)"] --> B{"student_device của (MSSV, GV)"}
+  B -- "chưa có thiết bị nào (buổi đầu)" --> C["Gắn tự động, approved=1"]
+  B -- "deviceId đã gắn" --> OK["Bình thường"]
+  B -- "deviceId lạ" --> D{"app.device.cross-session-enforce"}
+  D -- "false (Quick Tunnel, mặc định)" --> E{"SV đang FACE_EXEMPT?"}
+  E -- "không" --> F["Cờ NEW_DEVICE + WS DEVICE_ALERT<br/>ghi student_device approved=1<br/>thi: vào lại được sau B1 + quét mặt lại<br/>quét mặt hỏng → HOLD, GV Cho phép / Từ chối"]
+  E -- "có" --> G["Cần GV mở khoá (không còn mặt để bù)<br/>thi: DEVICE_MISMATCH + NEW-018<br/>điểm danh: PENDING + NEW_DEVICE (A35)"]
+  D -- "true (hostname cố định)" --> H["B3 gốc: NEW_DEVICE + bắt buộc quét mặt<br/>điểm danh: PENDING tới khi GV duyệt (A23)<br/>thi: DEVICE_MISMATCH + NEW-018"]
+```
+| Môi trường | `cross-session-enforce` | Vì sao |
+|---|---|---|
+| Quick Tunnel (profile `tunnel`) | `false` | origin đổi mỗi lần chạy → `localStorage`/`deviceId` mất |
+| LAN HTTPS tự ký, IP cố định (profile mặc định) | `false` (GV tự bật `true` nếu muốn) | origin ổn định nhưng không tự bật để tránh bất ngờ |
+| Hostname cố định (ngoài phạm vi hiện tại) | `true` | `deviceId` bền → B3 gốc có nghĩa |
+- **Phân loại thiết bị (R3)**: `device_class` do **server** suy ra từ User-Agent (không tin client); `useDeviceProfile` chỉ để chọn màn hình/hướng dẫn. `desktop_policy` (GV chọn theo buổi/đề): `PENDING` (chờ GV duyệt; thi → `HOLD`) · `RELAXED` (sai số tối đa 150 m) · `BLOCK` (bắt dùng điện thoại). iPhone không có Fullscreen API → bỏ `requireFullscreen`, không tính vi phạm "thoát toàn màn hình"; dùng Wake Lock nếu có.
+- **Vào lại bài (B5/R5.1)**: đã có lượt `(đề, MSSV)` → kiểm tra họ tên + `deviceId`; `SUBMITTED/EXPIRED` → báo đã nộp; `IN_PROGRESS` → cấp token mới (vô hiệu token cũ) và **bỏ qua** `late_join_minutes`; chỉ lượt **mới** bị chặn bởi `late_join_minutes`. Lưu IP/UA của lần join đầu; join thứ hai khác thiết bị → cảnh báo GV (R5.3).
+- **Heartbeat / mạng (R5.6)**: hiện đánh dấu offline khi mất heartbeat > 20 s (chỉ hiển thị, không tính vi phạm). Yêu cầu: gián đoạn < 45 s **không** thành vi phạm; ghi sự kiện `NETWORK` (INFO, `counted=0`) thay vì sự kiện gian lận. Agent phải kiểm tra lại giá trị thực trong `application.properties`/scheduler.
+
+## 13. Xác minh khuôn mặt (R11, B6, D16)
+```mermaid
+flowchart LR
+  B["Trình duyệt SV<br/>camera trước, ~3 khung JPEG ≤ 480 px"] -->|"cùng request check-in/join"| S["Spring: FaceService"]
+  S -->|"HTTP + secret nội bộ, timeout ~3 s, ≤ max-concurrency"| F["face-service (FastAPI + ONNX CPU)<br/>1 mặt · chất lượng · vector · cosine"]
+  S --> P[("face_profile<br/>vector AES-GCM")]
+  S --> FS[/"data/face/*.enc<br/>ảnh đăng ký AES-GCM"/]
+  S --> C[("face_check<br/>kết quả + điểm, không ảnh")]
+```
+- **Bất biến riêng tư**: không ai (SV, GV, ADMIN) xem được ảnh/vector qua UI hay API; DTO không chứa; ảnh không vào file xuất, không vào log. Chỉ giữ ảnh của **lần đăng ký đầu** (để tính lại vector khi đổi mô hình); các lần sau chỉ ghi `face_check`. Không ghi video; `track.stop()` ngay khi xong. Test T18 quét tự động toàn bộ endpoint/DTO.
+- **Khoá**: `FACE_DATA_KEY` (env); thiếu → tự sinh `data/face/.key` ở lần chạy đầu + cảnh báo log (đã gitignore). Mất khoá = mất toàn bộ mẫu → cần quy trình sao lưu khoá tách khỏi dữ liệu (xem §15).
+- **Trạng thái** (`face_status` ở bản ghi/lượt thi): `OK` · `ENROLLED` (đăng ký tự động lần đầu) · `FACE_MISSING` = "Thiếu quét khuôn mặt" · `FACE_FAILED` = "Khuôn mặt không khớp" · `FACE_EXEMPT` = "Miễn quét". `FACE_MISSING/FACE_FAILED` xử lý như `PENDING` (GV chọn thủ công mới *Chốt* được; thi → `HOLD` + lý do). Tối đa `app.face.max-attempts` (5) lần thử/buổi, vượt → `FACE_MISSING`.
+- **Khi `face-service` không chạy**: trạng thái `UNAVAILABLE`; điểm danh/thi **vẫn nhận** và ghi `FACE_MISSING` (không làm kẹt cả lớp), GV thấy cảnh báo. Vượt `max-concurrency` → 503 `Retry-After`, UI tự thử lại. Mục tiêu p95 < 500 ms/lần xác minh; chưa đạt → giảm số khung/độ phân giải.
+- **Phạm vi dữ liệu**: `face_profile` unique `(student_code, teacher_id)` — mẫu theo **giảng viên**, không dùng chung giữa giảng viên. Reset ảnh → `status=DELETED` (xoá file + vector) → lần sau đăng ký lại. Miễn quét (`face_exemption`): `UNTIL_REMOVED | SESSION | EXAM`, lý do bắt buộc, hạn tuỳ chọn; vẫn qua B1 + GPS + thiết bị. **Mặc định `SESSION`/`EXAM` theo ngữ cảnh GV đang mở (A36)**; `UNTIL_REMOVED` do GV chọn khi cần.
+- **Thi**: bắt buộc khi vào thi; `face_recheck_count` 0–5 lần quét lại ngẫu nhiên trong giờ thi (mặc định 0; thất bại chỉ gắn cờ + báo GV, **không** đá khỏi bài).
+- **Không có**: liveness/anti-spoof, GV duyệt ảnh, giám sát video. Đây là biện pháp **răn đe**; sai sót do GV sửa tay sau khi SV báo trực tiếp (`audit_log` có lý do).
+- **Mô hình & giấy phép**: *chưa chọn*. Agent không tự bịa đường dẫn/link tải; không tải được thì ghi hướng dẫn cho chủ dự án trong `face-service/README.md`; kiểm tra và ghi giấy phép từng mô hình vào mục này khi chọn. `match-threshold` đặt theo tài liệu mô hình, ghi `[ASSUMPTION]`, hiệu chỉnh ở R11.10.
+- **Lịch sử rà soát (B7, R12)**: nguồn = `attendance_record` (`device_label`, `device_changed`, `face_status`, `face_score`) + `face_check` (mọi lần thử) + `student_device` + `audit_log` (mốc Reset ảnh/Miễn quét). Hiển thị **chỉ** ở màn Rà soát của GV chủ lớp; không xuất file, không ảnh/vector (T18 quét cả DTO lịch sử). Kết quả hiển thị: **Khớp** (`OK`) · **Không khớp** (`FACE_FAILED`) · Thiếu quét · Miễn quét · Đăng ký lần đầu. Reset ảnh **không** xoá lịch sử kết quả.
+
+## 14. Chế độ tunnel — cấu hình & mã (R7)
+| Hạng mục | Quy định |
+|---|---|
+| Profile | `application-tunnel.properties`: `server.address=${BIND_ADDRESS:127.0.0.1}`, `server.ssl.enabled=false`, `server.shutdown=graceful`, `app.device.cross-session-enforce=false` (D20) |
+| IP thật | `remoteip.remote-ip-header=CF-Connecting-IP`, `protocol-header=X-Forwarded-Proto`, `internal-proxies` = chỉ loopback (`127\\.0\\.0\\.1\|::1\|0:0:0:0:0:0:0:1`) → header chỉ được tin khi kết nối đến từ loopback; test giả mạo `CF-Connecting-IP` từ nguồn khác bị bỏ qua |
+| `ClientIpResolver` | **một chỗ duy nhất** cho điểm danh, thi, rate limit, audit (nếu không, mọi SV đều là `127.0.0.1` → rate limit và `DEVICE_DUP` sai) |
+| URL gốc của QR | `getEffectivePublicBaseUrl()`: `PUBLIC_BASE_URL` (env) → suy từ `X-Forwarded-Proto` + `X-Forwarded-Host`/`Host` của request GV (chỉ khi env trống) → URL LAN. **Không bao giờ `localhost`**: nếu chỉ còn localhost → `warnings:["QR_BASE_URL_LOCALHOST"]`, banner đỏ và chặn nút "Hiện QR cho sinh viên" (có công tắc cho dev). `app.public.allowed-hosts` chống giả mạo Host (siết ở R9.3). Hiện code đang fallback `http://localhost:5173` — **lỗi cần sửa** |
+| Phục vụ static | fallback SPA cho `/join`, `/j/**`, `/exam/**`, `/diag`…; asset băm tên `Cache-Control: public, max-age=31536000, immutable`; `index.html` `no-cache`; `/api/**` `no-store`; script build copy `frontend/dist` → static |
+| WebSocket | URL tương đối `/ws`; `wss` suy từ `location.protocol`; STOMP heartbeat ≤ 25 s mỗi chiều (proxy đóng kết nối rỗng ~100 s); reconnect có jitter; sau reconnect **resync bằng REST**; giữ SockJS fallback |
+| Giới hạn thời gian | mọi API < 30 s; không long-polling > 60 s; `spring.servlet.multipart.max-file-size=5MB` |
+| Công khai | `GET /public/health` (không lộ chi tiết DB/phiên bản nội bộ); `GET /public/diagnostics` → `{serverTime, scheme, clientIp, secure, publicBaseUrl, version}`; trang `/diag` (HTTPS, định vị + sai số, WS, độ trễ ×5, lệch đồng hồ, `localStorage`, fullscreen, camera, trình duyệt nhúng; nút **Sao chép kết quả**) |
+| Đồng hồ | đếm ngược dựa `serverTime` + hiệu chỉnh lệch; `expires_at` do server quyết (§3.4) |
+| Script | `run-tunnel.bat/.sh`: kiểm tra `cloudflared` trong PATH (không có → in hướng dẫn trỏ `docs/10`) → kiểm tra MySQL → (nếu `app.face.enabled`) `run-face-service.*` → backend profile `tunnel` → chờ `/public/health` → `cloudflared tunnel --url http://localhost:${PORT}` → **in URL `trycloudflare.com` thật to** + ghi `runtime/public-url.txt` → `Ctrl+C` tắt tất cả |
+| `.gitignore` bổ sung | `runtime/`, `data/face/`, `.env`, `face-service/.venv/`, thư mục mô hình tải về nếu không nên commit |
+| Thống kê GPS cho GV (R7.11) | màn phân bố `accuracy_m` và `distance_m` của buổi vừa rồi; mặc định `geo_max_accuracy_m` = 2×r, **không** tự đổi mặc định ngoài quy tắc này |
+
+## 15. Rủi ro đã biết & điều kiện chặn (đọc trước khi bật tunnel)
+**D15 hoãn bảo mật tới R9 — nhưng Quick Tunnel đưa app ra internet ngay từ R7.** URL ngẫu nhiên không phải cơ chế bảo mật: ai biết URL (bị chụp màn hình, lộ trong lớp) đều gọi được API. Trong khoảng R7→R9 các điểm sau **vẫn mở**:
+
+| Tồn đọng (sửa ở R9) | Hậu quả nếu lộ URL |
+|---|---|
+| `app.jwt.secret` có **chuỗi hex mặc định ngay trong `application.properties`** (R9.1) | Giả mạo JWT, vào bất kỳ vai trò |
+| DB `root` + mật khẩu mặc định `123456` trong code (`SQL-NOTES` ghi `1234566` — kiểm máy bạn, đặt `DB_PASSWORD`), `useSSL=false` (R9.2) | Chỉ nguy hiểm nếu MySQL lộ ra ngoài loopback — **không** mở cổng 3306 |
+| CORS `allowedOriginPatterns("*")` + `allowCredentials(true)`, WS `allowedOrigins` rộng (R9.3) | Trang bên thứ ba gọi API thay người dùng |
+| WebSocket chưa kiểm quyền `SUBSCRIBE` (R9.4) | Nghe sự kiện kênh GV/SV khác |
+| `keystore.p12`, mật khẩu `changeit/123456`, tài khoản mẫu trong repo (R9.5) | Lộ bí mật, đăng nhập bằng tài khoản mẫu |
+| Chưa có header bảo mật / CSP, còn Swagger/actuator (R9.6) | Tăng bề mặt tấn công |
+
+**Quy tắc vận hành (đã chốt 2026-10-27, §16 câu 7)**: trước khi R9 xong, URL tunnel chỉ dùng để **kiểm thử với người tin cậy**, không điểm danh/thi thật, **không đăng ký khuôn mặt thật** qua internet (A22). Đổi mật khẩu tài khoản mẫu và không để lộ URL trên màn chiếu khi chưa cần.
+
+Rủi ro khác: (1) Quick Tunnel không cam kết uptime/đồng thời → cần phương án dự phòng khi thi (T10 quyết định số SV tối đa; nếu không đủ → tunnel có địa chỉ cố định hoặc server có IP công khai). (2) `face-service` tranh CPU với Spring/MySQL trên cùng máy. (3) Mất `FACE_DATA_KEY`/`.key` = mất toàn bộ mẫu mặt. (4) Tunnel/tắt máy GV giữa buổi → SV mất kết nối: R6 (outbox) là lớp giảm thiểu. (5) **Quick Tunnel đổi origin mỗi lần chạy** → `localStorage` là theo origin nên `deviceId`, `attemptToken` và outbox đáp án **không dùng được** ở URL mới: (a) tunnel đứt/đổi URL giữa giờ thi → SV vào lại bằng URL mới (B5), mất phần nháp chưa đồng bộ, `deviceId` mới: với `enforce=false` (mặc định) SV **vào lại được** sau B1 + quét mặt lại, gắn cờ + báo GV; chỉ SV đang miễn quét mới `DEVICE_MISMATCH` cần GV mở khoá (NEW-018); (b) mỗi buổi chạy tunnel mới → mọi SV sẽ là thiết bị mới → **đã xử lý bằng D20**: `NEW_DEVICE` chỉ là cờ thông tin, không bắt GV duyệt.
+
+## 16. Câu hỏi mở & việc chờ chủ dự án
+> **Cập nhật 2026-10-27**: chủ dự án đã chốt toàn bộ câu 1–8 bên dưới. Phần còn chờ chỉ là **số đo thật** (ngưỡng khuôn mặt ở R11.10, số SV tối đa của Quick Tunnel ở T10) — không còn quyết định thiết kế nào đang treo. Riêng **câu 9** (diễn giải màn rà soát lịch sử, A38) chờ chủ dự án xác nhận.
+Từ phụ lục (agent hỏi cuối phase tương ứng):
+1. ✅ **Đã chốt (2026-10-27)** — `match-threshold`: agent đặt **giá trị khởi đầu** theo tài liệu của mô hình được chọn (không tự bịa số), ghi `[ASSUMPTION]`; hiệu chỉnh với người thật ở R11.10 (LAN/localhost, tự nguyện) rồi ghi số đo thật vào `docs/09` §8.2.
+2. ✅ **Đã chốt cách quyết (2026-10-27)** — số SV tối đa của Quick Tunnel: quyết định **sau T10**; nếu không đủ thì phương án khác (tunnel có địa chỉ cố định / server có IP công khai). Chưa đặt con số nào trước khi có số đo.
+3. ✅ **Đã chốt (2026-10-27)** — phạm vi miễn quét mặc định: **`SESSION`/`EXAM`** (chỉ buổi/đề này); GV chọn `UNTIL_REMOVED` khi cần (A36).
+
+Do agent phát hiện khi tài liệu hoá (chưa có trong phụ lục, đang chọn phương án an toàn — A13–A22):
+4. ✅ **Đã chốt (2026-10-27) — xoá hoàn toàn vãng lai** (A19, D22): khớp họ tên + MSSV với danh sách là bắt buộc (B1); bỏ `exam.allow_unlisted`, `exam_attempt.is_guest`, `attendance_record.is_guest` và **mọi** mã/DTO/UI/xuất liên quan (R1.8, grep gate).
+5. ~~Đồng ý (consent) và lưu giữ dữ liệu khuôn mặt~~ ✅ **Đã chốt (2026-10-27, xác nhận lại cùng ngày)**: không làm thêm màn đồng ý / quy trình pháp lý riêng — ảnh khuôn mặt không ai xem được; cơ chế xoá duy nhất là **Reset ảnh** của GV.
+6. ✅ **Đã chốt (2026-10-27) — vùng đệm GPS cho thi** (A13): `d ≤ r` → vào thi (`JOINED`); `r < d ≤ 2r` và `d > 2r` → `HOLD` cho GV quyết (*Cho phép vào / Từ chối*), **không tự từ chối**.
+7. ✅ **Đã chốt (2026-10-27) — giữ nguyên** quy tắc "chưa dùng thật trước R9" (§15): URL tunnel chỉ để thử với người tin cậy, không điểm danh/thi thật, không đăng ký khuôn mặt thật qua internet.
+
+8. ✅ **ĐÃ CHỐT (2026-10-27, D7/D20, A34–A35) — phương án (b)**: khi dùng Quick Tunnel `NEW_DEVICE` chỉ là cờ thông tin (không chặn, không bắt GV duyệt); vào lại thi từ thiết bị/URL mới được sau khi khớp họ tên + MSSV và quét mặt lại (gắn cờ + báo GV); SV đang được miễn quét mà đổi thiết bị thì cần GV mở khoá; `app.device.cross-session-enforce=false`, chỉ `true` khi có hostname cố định. *(Bối cảnh ban đầu:)* **Quick Tunnel đổi origin ↔ B3 xuyên buổi** (§15 rủi ro 5): `deviceId` nằm ở `localStorage` (gắn với origin) mà URL `trycloudflare.com` đổi mỗi lần chạy, nên mỗi buổi tất cả SV sẽ thành `NEW_DEVICE` → bắt buộc quét mặt + GV duyệt cả lớp. Phụ lục chưa nêu. Phương án: (a) giữ B3 nguyên văn (`cross-session-enforce=true`); (b) khi origin không ổn định thì `NEW_DEVICE` chỉ là cờ thông tin, không hạ xuống `PENDING`, dựa vào khuôn mặt (lớp chính, đã theo MSSV phía server nên **không** bị ảnh hưởng bởi đổi URL); (c) xem lại D6 — dùng hostname cố định (ngoài phạm vi hiện tại). → **Đã quyết phương án (b)**; phương án (c) chỉ xem lại nếu sau T10 Quick Tunnel không đủ.
+9. ⏳ **Chờ xác nhận diễn giải (A38, B7, D23)**: màn rà soát lịch sử thiết bị & khuôn mặt chỉ cho **điểm danh**, chỉ ở màn Rà soát (không xuất, không SV), tăng dần tới đủ số buổi, sau khi lớp hoàn thành chỉ đọc. Nếu hiểu sai, sửa A38 và R12.
+
+## 17. Quyết định thư viện / mô hình cần ghi khi chọn (ADR bổ sung)
+| Hạng mục | Task | Trạng thái |
+|---|---|---|
+| Thư viện quét QR bằng webcam (fallback khi không có `BarcodeDetector`) | R3.6 | Chưa chọn — ghi lý do + dung lượng khi thêm (quy tắc cứng §3.9) |
+| Mô hình phát hiện mặt + trích vector (ONNX) và **giấy phép** | R11.2 | Chưa chọn — không tự bịa link tải |
+| `cloudflared` (cài ngoài dự án) | R7.9 | Chủ dự án cài theo `docs/10` (chưa có nội dung) |
+| Không thêm thư viện cho rate limit / `TxRetry` | R2.4, R4.6 | Đã quyết (tự viết) |
+
+## 18. Hiện trạng code đã xác minh (2026-10-27) — bảng này đóng ở R10.1
+Mục đích: agent biết **chính xác cái gì đang sai/thiếu** trước khi sửa. Cột *Nguồn*: **A** = đã đọc trực tiếp `application.properties` khi tài liệu hoá; **C** = đã đọc trực tiếp mã nguồn backend/frontend/tools khi rà soát 2026-10-27; **B** = ghi nhận từ lần rà code trước đó (`docs/05` §8, `docs/08` N1–N5) — **agent PHẢI xác minh lại khi làm task**, code là sự thật (`AGENT_PROMPT` §6). Khi sửa xong mỗi dòng, đánh dấu ✅ + ngày.
+
+| # | Hiện trạng | Nguồn | Ảnh hưởng | Task |
+|---|---|---|---|---|
+| 1 | `server.port=${PORT:8088}`, `server.ssl.enabled=${SERVER_SSL_ENABLED:false}` (mặc định **không** SSL); `docs/09` mẫu cũ ghi 8080 + ssl true → đã sửa `docs/09` §1 | A | tài liệu lệch code | ✅ doc |
+| 2 | DB mặc định `root`/`123456`; `SQL-NOTES.md` và `docs/09` cũ ghi `1234566` | A | đặt `DB_PASSWORD` đúng máy; R9.2 | R9.2 |
+| 3 | `app.jwt.secret` mặc định là chuỗi hex cố định trong `application.properties` | A | giả JWT nếu lộ URL | R9.1 |
+| 4 | `app.join-by-code-enabled=false` | A | mã 6 số chưa nhập được | R2.1 |
+| 5 | `app.rate-limit.public-per-minute=10` có trong config nhưng **chưa ai đọc**; `AppProperties.RateLimit` chỉ có `publicPerMinute` | A + B | không có rate limit thật | R2.4, N3 |
+| 6 | HikariCP `maximum-pool-size=60`, `minimum-idle=20`, `connection-timeout=20000`; Tomcat `threads.max=200`, `min-spare=30`, `accept-count=150` | A | chỉ đổi khi R8 có số đo | R4.10 |
+| 7 | `app.attendance.geo.max-accuracy-m=30` (không phải 2×r) | A | mặc định UI phải = 2×r | R7.11 |
+| 8 | Không có `app.exam.essay-max-chars`, `heartbeat-grace-seconds`, `app.public.*`, `app.qr.*`, `app.face.*`; scheduler hard-code heartbeat 20 s | A + B | thiếu cấu hình | N3, R4.9, R5.6 |
+| 9 | `SchemaPatch`: chỉ `columnExists` + 2 `ALTER` cho `class_group`, **một** `try/catch` bao tất cả; khai báo package lệch thư mục | B | lỗi patch đầu làm mất patch sau | N1 |
+| 10 | `ErrorCode` thiếu `IDENTITY_MISMATCH`, `JOIN_CODE_INVALID`, `SERVER_BUSY`, `FACE_*`, `DEVICE_NOT_ALLOWED` | B | lỗi trả sai mã | N2 |
+| 11 | `getEffectivePublicBaseUrl()` fallback `http://localhost:5173` | B | QR trỏ localhost qua tunnel | R7.3 |
+| 12 | `WebSocketConfig`: origin `*`; `CONNECT` thiếu/sai token vẫn qua (principal `null`); không kiểm `SUBSCRIBE`; chưa cấu hình heartbeat/`TaskScheduler` | B | lộ sự kiện; proxy đóng kết nối rỗng | R7.5, R9.3, R9.4 |
+| 13 | `GlobalExceptionHandler`: `DataIntegrityViolationException` → 409 chung; lỗi khoá/deadlock rơi vào `Exception` → 500 | B | idempotent sai; 500 thay vì 503 | R4.5, R4.6 |
+| 14 | `AttendanceCheckInService.checkIn`: nhánh roster ném `FORBIDDEN` kèm **chính MSSV**; nâng cấp `setFlags(...)` ghi đè cờ; publish WS ngay trong `@Transactional` | B | lộ MSSV; mất cờ; sự kiện phát trước commit | R1.2, R1.4, R4.8 |
+| 15 | Không có `@Version/@Lock/@DynamicUpdate`; heartbeat/`checkMissedHeartbeats` đọc entity rồi `save`; `endExam` truyền entity | B | lost-update, deadlock | R4.1–R4.3, R4.7 |
+| 16 | `.gitignore` chỉ 4 dòng (`backend/target/`, `*.jar`, `frontend/node_modules/`, `frontend/dist/`) | B | không loại keystore/.env/face data | N5, R9.5 |
+| 17 | `docs/04` mô tả `check-in` còn `fullName?` và `locationStatus` 4 giá trị | doc | đã ghi đè ở `docs/04` §10 | ✅ doc |
+| 18 | Còn mã vãng lai: `Exam.allowUnlisted` (+ `ExamDto`, `CreateExamRequest`, `UpdateExamRequest`, `ExamService`), `ExamAttemptService` dòng ~117 (`!inRoster && !allowUnlisted`) và ~197 (`isGuest(!inRoster)`), `is_guest` ở `ExamAttempt`/`AttendanceRecord` và các DTO/báo cáo/xuất ("(*)", "Sinh viên vãng lai"), `AttendanceWalkInCleanup`, FE `api/exam.ts`·`attendance.ts`·`report.ts`·`grading.ts`, `tools/load-test.js` (gửi `allowUnlisted: true`), `schema.sql` (3 cột) | C | B1 + "không vãng lai" phải đúng ở mọi chỗ; load-test hiện dùng SV ngoài danh sách nên sẽ bị B1 từ chối | R1.8, R8 |
+| 19 | `ExamAttemptService.endExam` đặt `DENIED` cho **mọi** `HOLD` khi kết thúc đề và gửi `ENTRY_DENIED` ("Yêu cầu vào phòng thi đã bị từ chối") | C | tự từ chối SV bị `HOLD` vì GPS/mặt chưa kịp xử lý — mâu thuẫn D21 | R5.7 |
