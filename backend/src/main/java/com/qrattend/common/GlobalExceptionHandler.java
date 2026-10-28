@@ -22,15 +22,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AppException.class)
     public ResponseEntity<ApiError> handleAppException(AppException ex) {
         log.warn("Application exception: code={}, message={}", ex.getErrorCode(), ex.getMessage());
+        HttpStatus httpStatus = ex.getHttpStatus(); // có thể khác mặc định của ErrorCode (statusOverride)
         ApiError apiError = ApiError.builder()
                 .timestamp(TimeUtil.formatIso(TimeUtil.now()))
-                .status(ex.getErrorCode().getHttpStatus().value())
+                .status(httpStatus.value())
                 .code(ex.getErrorCode().name())
                 .message(ex.getMessage())
                 .fieldErrors(ex.getFieldErrors().isEmpty() ? null : ex.getFieldErrors())
                 .extra(ex.getExtra().isEmpty() ? null : ex.getExtra())
                 .build();
-        return ResponseEntity.status(ex.getErrorCode().getHttpStatus()).body(apiError);
+        return ResponseEntity.status(httpStatus).body(apiError);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

@@ -4,6 +4,7 @@
 -- Quy tắc: sửa trực tiếp file này; ghi thay đổi ngắn ở database/SQL-NOTES.md.
 --          KHÔNG tạo schema_v2.sql / 1.sql / 2.sql.
 -- Trạng thái: DRAFT thiết kế (2026-10-24) · rev3 (2026-10-25): subject.total_sessions, bỏ geo_* khỏi course_section
+--            · rev6 (2026-10-28): attendance_record.flags VARCHAR(160) (cờ cộng dồn, R1.4)
 -- =====================================================================
 
 -- DROP DATABASE IF EXISTS qr_attend_exam;   -- bỏ comment nếu muốn tạo lại từ đầu (MẤT DỮ LIỆU)
@@ -172,7 +173,7 @@ CREATE TABLE IF NOT EXISTS attendance_record (
   lng            DECIMAL(9,6) NULL,
   accuracy_m     INT NULL,
   distance_m     INT NULL,                              -- khoảng cách tới lớp học
-  flags          VARCHAR(100) NULL,                     -- DEVICE_DUP | OUT_OF_RANGE | NO_GPS | LOW_ACCURACY
+  flags          VARCHAR(160) NULL,                     -- cờ CỘNG DỒN (không ghi đè): DEVICE_DUP | DEVICE_CONFLICT | OUT_OF_RANGE | NO_GPS | LOW_ACCURACY | ... (R1.4)
   note           VARCHAR(255) NULL,
   updated_by     BIGINT NULL,
   created_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),

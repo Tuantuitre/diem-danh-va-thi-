@@ -563,9 +563,10 @@ public class AttendanceSessionService {
         dto.setPendingCount(attendanceRecordRepository.countBySessionIdAndStatus(s.getId(), "PENDING"));
         dto.setTotalRecords(attendanceRecordRepository.countBySessionId(s.getId()));
 
-        // Count out of range
+        // Count out of range: chỉ cờ NGUYÊN `OUT_OF_RANGE` (d > 2r). Không dùng contains("OUT_OF_RANGE") vì nó còn trùng
+        // tiền tố của OUT_OF_RANGE_NEAR (vùng đệm, đang PENDING chờ GV — đã đếm ở pendingCount).
         long outOfRange = attendanceRecordRepository.findBySessionIdOrderByStudentCodeAsc(s.getId()).stream()
-                .filter(r -> r.getFlags() != null && r.getFlags().contains("OUT_OF_RANGE"))
+                .filter(r -> RecordFlags.contains(r.getFlags(), GeoService.FLAG_OUT_OF_RANGE))
                 .count();
         dto.setOutOfRangeCount(outOfRange);
 

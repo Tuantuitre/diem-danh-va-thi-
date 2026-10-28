@@ -18,6 +18,7 @@ public class AttemptDtos {
         @NotBlank(message = "Mã sinh viên không được để trống")
         private String studentCode;
 
+        @NotBlank(message = "Họ tên không được để trống")
         private String fullName;
 
         @NotBlank(message = "Device ID không được để trống")

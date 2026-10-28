@@ -71,8 +71,8 @@ public class AttendanceRecord {
     @Column(name = "distance_m")
     private Integer distanceM;
 
-    @Column(name = "flags", length = 100)
-    private String flags; // DEVICE_DUP | OUT_OF_RANGE | NO_GPS | LOW_ACCURACY
+    @Column(name = "flags", length = 160)
+    private String flags; // cộng dồn (RecordFlags): DEVICE_DUP | DEVICE_CONFLICT | OUT_OF_RANGE | NO_GPS | LOW_ACCURACY | ...
 
     @Column(name = "note", length = 255)
     private String note;

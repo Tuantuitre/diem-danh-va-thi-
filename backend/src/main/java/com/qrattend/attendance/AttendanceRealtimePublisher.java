@@ -59,6 +59,35 @@ public class AttendanceRealtimePublisher {
         messagingTemplate.convertAndSend(dest, new EventEnvelope("RECORD_DELETED", data));
     }
 
+    /**
+     * R1.4 / R12.4: cảnh báo thiết bị cho GV đang xem buổi (toast + huy hiệu). {@code kind} ∈
+     * DEVICE_DUP | DEVICE_CONFLICT | NEW_DEVICE. Không chứa ảnh hay dữ liệu khuôn mặt.
+     */
+    public void publishDeviceAlert(Long sessionId, String studentCode, String fullName, String kind, String message) {
+        String dest = "/topic/attendance/" + sessionId;
+        java.util.Map<String, Object> data = new java.util.HashMap<>();
+        data.put("sessionId", sessionId);
+        data.put("studentCode", studentCode);
+        data.put("fullName", fullName);
+        data.put("kind", kind);
+        data.put("message", message);
+        messagingTemplate.convertAndSend(dest, new EventEnvelope("DEVICE_ALERT", data));
+    }
+
+    /**
+     * R1.5: danh sách lớp đổi ở một SV đã có bản ghi trong buổi này. {@code removed=true}: SV bị xoá khỏi danh sách
+     * (bản ghi có cờ {@code NOT_IN_ROSTER}); {@code false}: SV được thêm lại (cờ đã gỡ). UI GV tự tải lại bản ghi qua REST.
+     */
+    public void publishRosterChanged(Long sessionId, String studentCode, String fullName, boolean removed) {
+        String dest = "/topic/attendance/" + sessionId;
+        java.util.Map<String, Object> data = new java.util.HashMap<>();
+        data.put("sessionId", sessionId);
+        data.put("studentCode", studentCode);
+        data.put("fullName", fullName);
+        data.put("removed", removed);
+        messagingTemplate.convertAndSend(dest, new EventEnvelope("ROSTER_CHANGED", data));
+    }
+
     public void publishCounters(Long sessionId, AttendanceSessionDto counters) {
         String dest = "/topic/attendance/" + sessionId;
         java.util.Map<String, Object> data = new java.util.HashMap<>();

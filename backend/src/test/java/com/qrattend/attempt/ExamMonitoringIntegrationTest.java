@@ -178,6 +178,7 @@ class ExamMonitoringIntegrationTest {
     private String joinAndStartExam() throws Exception {
         JoinExamRequest joinReq = JoinExamRequest.builder()
                 .studentCode(student1.getStudentCode())
+                .fullName(student1.getFullName())
                 .deviceId("device-monitor-01")
                 .build();
 

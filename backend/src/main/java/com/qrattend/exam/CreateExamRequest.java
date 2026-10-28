@@ -50,6 +50,4 @@ public class CreateExamRequest {
     private BigDecimal geoLng;
     private Integer geoRadiusM;
     private Integer geoMaxAccuracyM;
-
-    private Boolean allowUnlisted;
 }

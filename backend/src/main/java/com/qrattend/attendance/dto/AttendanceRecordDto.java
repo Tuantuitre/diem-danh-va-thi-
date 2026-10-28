@@ -19,7 +19,6 @@ public class AttendanceRecordDto {
     private String fullName;
     private String status;
     private String source;
-    private Boolean isGuest;
     private LocalDateTime checkedInAt;
     private String deviceId;
     private String ipAddress;
@@ -42,7 +41,6 @@ public class AttendanceRecordDto {
                 .fullName(r.getFullName())
                 .status(r.getStatus())
                 .source(r.getSource())
-                .isGuest(r.getIsGuest())
                 .checkedInAt(r.getCheckedInAt())
                 .deviceId(r.getDeviceId())
                 .ipAddress(r.getIpAddress())

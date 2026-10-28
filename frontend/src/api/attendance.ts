@@ -119,7 +119,7 @@ export interface PublicSessionInfoResponse {
 
 export interface CheckInRequest {
   studentCode: string;
-  fullName?: string;
+  fullName: string; // B1: bắt buộc, phải khớp danh sách lớp
   deviceId?: string;
   lat?: number;
   lng?: number;
@@ -131,7 +131,7 @@ export interface CheckInResponse {
   checkedInAt: string;
   studentCode: string;
   fullName: string;
-  locationStatus: 'OK' | 'OUT_OF_RANGE' | 'MISSING' | 'INACCURATE';
+  locationStatus: 'OK' | 'OUT_OF_RANGE_NEAR' | 'OUT_OF_RANGE' | 'MISSING' | 'INACCURATE';
   distanceM?: number;
   warning?: string;
 }

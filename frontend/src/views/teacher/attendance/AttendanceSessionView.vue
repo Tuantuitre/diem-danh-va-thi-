@@ -150,6 +150,19 @@
         </div>
       </div>
 
+      <!-- R1.5: SV bị xoá khỏi danh sách lớp sau khi đã điểm danh (cờ NOT_IN_ROSTER) -->
+      <div v-if="session.status !== 'FINALIZED' && notInRosterRecords.length > 0" class="pending-warning-banner roster-warning-banner">
+        <el-icon class="banner-icon"><WarningFilled /></el-icon>
+        <div class="banner-body">
+          <div class="banner-title">
+            <strong>{{ notInRosterRecords.length }}</strong> sinh viên đã bị xoá khỏi danh sách lớp sau khi điểm danh
+          </div>
+          <div class="banner-desc">
+            {{ notInRosterRecords.map((r) => r.studentCode).join(', ') }} — hệ thống không tự đổi trạng thái. Hãy kiểm tra và xóa hoặc giữ bản ghi trước khi Chốt buổi.
+          </div>
+        </div>
+      </div>
+
       <!-- 2 Cột: Trái QrCard, Phải Bảng Live -->
       <div class="attendance-main-grid">
         <div class="grid-left">
@@ -237,13 +250,16 @@
               <el-table-column label="Vị trí & Khoảng cách" width="180">
                 <template #default="{ row }">
                   <div class="geo-status-cell">
-                    <span v-if="row.flags && row.flags.includes('OUT_OF_RANGE')" class="text-orange">
+                    <span v-if="hasRecordFlag(row.flags, 'OUT_OF_RANGE')" class="text-orange">
                       ⚠️ Ngoài phạm vi ({{ row.distanceM }}m)
                     </span>
-                    <span v-else-if="row.flags && row.flags.includes('NO_GPS')" class="text-muted">
+                    <span v-else-if="hasRecordFlag(row.flags, 'OUT_OF_RANGE_NEAR')" class="text-yellow">
+                      ⚠️ Hơi xa ({{ row.distanceM }}m) — chờ GV quyết
+                    </span>
+                    <span v-else-if="hasRecordFlag(row.flags, 'NO_GPS')" class="text-muted">
                       ❌ Không có GPS
                     </span>
-                    <span v-else-if="row.flags && row.flags.includes('LOW_ACCURACY')" class="text-yellow">
+                    <span v-else-if="hasRecordFlag(row.flags, 'LOW_ACCURACY')" class="text-yellow">
                       ⚠️ Sai số GPS lớn
                     </span>
                     <span v-else-if="row.distanceM != null" class="text-success">
@@ -255,6 +271,12 @@
 
                     <span v-if="row.flags && row.flags.includes('DEVICE_DUP')" class="dup-badge">
                       Trùng thiết bị!
+                    </span>
+                    <span v-if="row.flags && row.flags.includes('DEVICE_CONFLICT')" class="dup-badge">
+                      Đổi thiết bị trong buổi!
+                    </span>
+                    <span v-if="row.flags && row.flags.includes('NOT_IN_ROSTER')" class="dup-badge">
+                      Đã bị xoá khỏi danh sách lớp!
                     </span>
                   </div>
                 </template>
@@ -569,6 +591,11 @@ const stats = computed(() => {
   };
 });
 
+// R1.5: bản ghi của SV đã bị xoá khỏi danh sách lớp sau khi điểm danh (GV rà soát trước khi Chốt)
+const notInRosterRecords = computed(() =>
+  records.value.filter((r) => !!r.flags && r.flags.split(',').includes('NOT_IN_ROSTER'))
+);
+
 const filteredRecords = computed(() => {
   return records.value.filter((r) => {
     const matchStatus = filterStatus.value === 'ALL' || r.status === filterStatus.value;
@@ -610,6 +637,36 @@ function handleSocketEvent(event: SocketEventEnvelope) {
     }
   } else if (event.type === 'RECORD_DELETED') {
     records.value = records.value.filter((r) => r.id !== event.data.recordId);
+  } else if (event.type === 'DEVICE_ALERT') {
+    // R1.4b / R12.4: SV điểm danh lại bằng thiết bị khác — chỉ báo cho GV, không chặn
+    ElMessage({
+      type: 'warning',
+      showClose: true,
+      duration: 8000,
+      message: event.data?.message || `MSSV ${event.data?.studentCode ?? ''} đổi thiết bị`,
+    });
+  } else if (event.type === 'ROSTER_CHANGED') {
+    // R1.5: danh sách lớp đổi ở SV đã điểm danh — bản ghi đã được RECORD_UPDATED cập nhật; tải lại qua REST
+    // (REST là nguồn sự thật) để chắc chắn không lỡ sự kiện, rồi báo cho GV
+    const removed = !!event.data?.removed;
+    ElMessage({
+      type: removed ? 'warning' : 'info',
+      showClose: true,
+      duration: 8000,
+      message: removed
+        ? `${event.data?.studentCode ?? ''} đã bị xoá khỏi danh sách lớp sau khi điểm danh`
+        : `${event.data?.studentCode ?? ''} được thêm lại vào danh sách lớp`,
+    });
+    void reloadRecords();
+  }
+}
+
+async function reloadRecords() {
+  try {
+    const recRes = await attendanceApi.getRecords(sessionId);
+    records.value = recRes.data;
+  } catch {
+    // lần tải sau (hoặc event kế tiếp) sẽ đồng bộ lại
   }
 }
 
@@ -898,6 +955,11 @@ async function handleManualAddRecord() {
   }
 }
 
+// R1.6: so khớp NGUYÊN cờ (OUT_OF_RANGE là tiền tố của OUT_OF_RANGE_NEAR nên không dùng includes trên chuỗi)
+function hasRecordFlag(flags: string | null | undefined, flag: string): boolean {
+  return !!flags && flags.split(',').some((f) => f.trim() === flag);
+}
+
 function tableRowClassName({ row }: { row: AttendanceRecordDto }) {
   if (newlyAddedIds.value.has(row.id)) return 'row--just-added';
   if (row.status === 'PENDING') return 'row--pending';
@@ -1026,6 +1088,16 @@ onMounted(async () => {
   .banner-actions {
     display: flex;
     gap: 8px;
+  }
+}
+
+.roster-warning-banner {
+  background-color: var(--c-orange-soft);
+  border-left-color: var(--c-orange);
+  color: var(--c-text);
+
+  .banner-icon {
+    color: var(--c-orange);
   }
 }
 

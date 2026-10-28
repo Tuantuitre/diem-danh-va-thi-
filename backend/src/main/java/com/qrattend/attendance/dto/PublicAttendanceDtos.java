@@ -14,6 +14,7 @@ public class PublicAttendanceDtos {
     public static class CheckInRequest {
         @NotBlank(message = "Mã sinh viên không được để trống")
         private String studentCode;
+        @NotBlank(message = "Họ tên không được để trống")
         private String fullName;
         private String deviceId;
         private BigDecimal lat;
@@ -31,7 +32,7 @@ public class PublicAttendanceDtos {
         private LocalDateTime checkedInAt;
         private String studentCode;
         private String fullName;
-        private String locationStatus; // OK | OUT_OF_RANGE | MISSING | INACCURATE
+        private String locationStatus; // OK | OUT_OF_RANGE_NEAR | OUT_OF_RANGE | MISSING | INACCURATE
         private Integer distanceM;
         private String warning;
     }
@@ -87,7 +88,6 @@ public class PublicAttendanceDtos {
         private Long studentId;
         private String studentCode;
         private String fullName;
-        private boolean isGuest;
         private int presentCount;
         private int lateCount;
         private int excusedCount;

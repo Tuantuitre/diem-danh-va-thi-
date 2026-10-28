@@ -23,6 +23,18 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     @Query("SELECT r.id FROM AttendanceRecord r WHERE r.sessionId = :sessionId AND r.status = 'PENDING'")
     List<Long> findPendingRecordIds(@Param("sessionId") Long sessionId);
 
+    /**
+     * R1.5: bản ghi của một MSSV trong các buổi CHƯA CHỐT (không tính buổi đã xoá mềm) thuộc mọi lớp học phần của
+     * lớp dạy {@code classId}. Buổi {@code FINALIZED} đã khoá dữ liệu nên không đánh dấu.
+     */
+    @Query("SELECT r FROM AttendanceRecord r WHERE r.studentCode = :studentCode AND r.sessionId IN ("
+            + "SELECT s.id FROM AttendanceSession s WHERE s.deletedAt IS NULL AND s.status <> 'FINALIZED' AND s.courseSectionId IN ("
+            + "SELECT cs.id FROM CourseSection cs WHERE cs.classId = :classId))")
+    List<AttendanceRecord> findOpenRecordsOfStudentInClass(
+            @Param("classId") Long classId,
+            @Param("studentCode") String studentCode
+    );
+
     long countBySessionId(Long sessionId);
 
     long countBySessionIdAndStatus(Long sessionId, String status);

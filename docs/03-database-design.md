@@ -66,7 +66,7 @@ Nhóm ở tầng service/DTO thành cây; bài thi → danh sách `exam_attempt`
 | `exam` | `face_recheck_count` | `TINYINT NOT NULL DEFAULT 0` | R11.5 | 0–5 `[A26]` — phụ lục nhắc tính năng nhưng chưa liệt kê cột |
 | `attendance_record`, `exam_attempt` | `device_class` | `VARCHAR(10) NULL` | R3.1 | `phone` \| `tablet` \| `desktop` \| `unknown`, **server** suy từ User-Agent |
 | `attendance_record`, `exam_attempt` | `device_label` | `VARCHAR(60) NULL` | R12.1 | nhãn máy suy từ User-Agent ("iPhone · Safari"); hiển thị ở màn Rà soát |
-| `attendance_record` | `device_changed` | `TINYINT(1) NOT NULL DEFAULT 0` | R12.1 | `1` khi `deviceId` khác thiết bị đầu tiên của SV ("Thiết bị đã thay đổi so với lần đầu") |
+| `attendance_record`, `exam_attempt` | `device_changed` | `TINYINT(1) NOT NULL DEFAULT 0` | R12.1 | `1` khi `deviceId` khác thiết bị đầu tiên của SV ("Thiết bị đã thay đổi so với lần đầu") |
 | `attendance_record`, `exam_attempt` | `version` | `BIGINT NOT NULL DEFAULT 0` | R4.1 | `@Version` |
 | `attendance_record`, `exam_attempt` | `face_status` | `VARCHAR(16) NULL` | R11.6 | `OK` \| `ENROLLED` \| `FACE_MISSING` \| `FACE_FAILED` \| `FACE_EXEMPT`; `NULL` khi `app.face.enabled=false` `[A27]` |
 | `attendance_record`, `exam_attempt` | `face_score` | `DECIMAL(5,4) NULL` | R11.6 | điểm cosine của lần khớp gần nhất; GV thấy số, **không** thấy ảnh |
@@ -96,7 +96,6 @@ CREATE TABLE IF NOT EXISTS student_device (
   teacher_id       BIGINT      NOT NULL,
   device_id        VARCHAR(64) NOT NULL,
   first_session_id BIGINT      NULL,
-  approved         TINYINT(1)  NOT NULL DEFAULT 0,   -- enforce=false: server tự ghi 1 (D7/A35); enforce=true: 0 tới khi GV duyệt
   device_label     VARCHAR(100) NULL,               -- [A28] "iPhone · Safari" suy từ UA, để GV nhận ra
   last_seen_at     DATETIME(3) NULL,                -- [A28]
   created_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -179,4 +178,4 @@ CREATE TABLE IF NOT EXISTS face_exemption (
 | SV ra trường / rút môn | **không có quy trình riêng** — theo chốt §16 câu 5: không màn đồng ý; cơ chế xoá duy nhất là *Reset ảnh* của GV |
 
 ### 5.7 Lịch sử rà soát (B7, R12) — không thêm bảng
-Đọc từ: `attendance_record` (`status`, `flags`, `device_label`, `device_changed`, `face_status`, `face_score`) ⨝ `attendance_session` (`session_no`, `course_section_id`) ⨝ `face_check` (**mọi** lần thử) ⨝ `student_device` (thiết bị đầu tiên) + `audit_log` (mốc Reset ảnh/Miễn quét). Index cần: `face_check (student_code, kind, created_at)` và `(kind, ref_id)`; `attendance_session (course_section_id, session_no)` (rà xem đã có). Một truy vấn join cho ma trận, không N+1. Dữ liệu lịch sử **không bị xoá** khi Reset ảnh/Miễn quét. Không có cột/ảnh khuôn mặt nào trong kết quả.
+Đọc từ: `attendance_record` / `exam_attempt` (`status`, `flags`, `device_label`, `device_changed`, `face_status`, `face_score`) ⨝ `attendance_session` (`session_no`, `course_section_id`) ⨝ `face_check` (**mọi** lần thử) ⨝ `student_device` (thiết bị đầu tiên) + `audit_log` (mốc Reset ảnh/Miễn quét). Index cần: `face_check (student_code, kind, created_at)` và `(kind, ref_id)`; `attendance_session (course_section_id, session_no)` (rà xem đã có). Một truy vấn join cho ma trận, không N+1. Dữ liệu lịch sử **không bị xoá** khi Reset ảnh/Miễn quét. Không có cột/ảnh khuôn mặt nào trong kết quả. Với thi: một dòng/lượt thi (`exam_attempt` ⨝ `face_check` với `kind` thi/quét lại), không có ma trận tăng dần.

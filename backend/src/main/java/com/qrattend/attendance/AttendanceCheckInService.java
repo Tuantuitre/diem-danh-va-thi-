@@ -7,21 +7,27 @@ import com.qrattend.attendance.dto.PublicAttendanceDtos.PublicSessionInfoRespons
 import com.qrattend.catalog.*;
 import com.qrattend.common.AppException;
 import com.qrattend.common.ErrorCode;
+import com.qrattend.common.NameNormalizer;
 import com.qrattend.common.TimeUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AttendanceCheckInService {
+
+    /** Cờ: cùng MSSV điểm danh lại trong buổi bằng thiết bị khác thiết bị đã ghi (R1.4b, A32). */
+    static final String FLAG_DEVICE_CONFLICT = "DEVICE_CONFLICT";
 
     private final AttendanceSessionRepository attendanceSessionRepository;
     private final AttendanceRecordRepository attendanceRecordRepository;
@@ -57,7 +63,12 @@ public class AttendanceCheckInService {
                 .build();
     }
 
-    @Transactional
+    /**
+     * {@code noRollbackFor = AppException}: nhánh {@code DEVICE_MISMATCH} (409) phải GHI cờ {@code DEVICE_CONFLICT}
+     * vào bản ghi cũ rồi mới ném lỗi — nếu không transaction sẽ rollback mất cờ. Mọi {@link AppException} khác
+     * trong hàm này đều được ném TRƯỚC khi có thao tác ghi nào, nên không bị ảnh hưởng.
+     */
+    @Transactional(noRollbackFor = AppException.class)
     public CheckInResponse checkIn(
             String qrToken,
             CheckInRequest request,
@@ -76,15 +87,30 @@ public class AttendanceCheckInService {
 
         String studentCode = request.getStudentCode().trim().toUpperCase();
 
-        // 1. Chỉ sinh viên có tên trong danh sách lớp mới được điểm danh (không có sinh viên vãng lai)
+        // 1. B1 (docs/02 §7.1): MSSV + họ tên phải khớp danh sách lớp. Mọi nguyên nhân sai (MSSV không tồn tại,
+        //    không thuộc lớp, sai họ tên) → CÙNG một lỗi chung, không tạo bản ghi, không lộ trường nào sai.
+        //    Không có sinh viên vãng lai.
         Student student = studentRepository.findByStudentCodeIgnoreCase(studentCode)
                 .filter(s -> classStudentRepository.existsByIdClassIdAndIdStudentId(cs.getClassId(), s.getId()))
-                .orElseThrow(() -> new AppException(ErrorCode.FORBIDDEN,
-                        "Sinh viên " + studentCode + " không nằm trong danh sách lớp học phần này"));
+                .filter(s -> NameNormalizer.matches(request.getFullName(), s.getFullName()))
+                .orElseThrow(() -> new AppException(ErrorCode.IDENTITY_MISMATCH));
         Long studentId = student.getId();
         String fullName = student.getFullName();
 
-        // 2. Evaluate Geofence
+        // 2. B3 trong buổi (R1.4b, A32): cùng MSSV mà bản ghi đã có deviceId KHÁC → 409 + cờ + cảnh báo GV,
+        //    KHÔNG đổi trạng thái. Thứ tự server: B1 → thiết bị → GPS (docs/04 §10.2).
+        String deviceId = normalizeDeviceId(request.getDeviceId());
+        Optional<AttendanceRecord> existingOpt = attendanceRecordRepository
+                .findBySessionIdAndStudentCodeIgnoreCase(session.getId(), studentCode);
+        if (existingOpt.isPresent() && deviceId != null) {
+            AttendanceRecord existing = existingOpt.get();
+            String recordedDevice = normalizeDeviceId(existing.getDeviceId());
+            if (recordedDevice != null && !recordedDevice.equals(deviceId)) {
+                throw rejectDeviceConflict(session, existing);
+            }
+        }
+
+        // 3. Evaluate Geofence
         LocationEvaluation eval;
         if (Boolean.TRUE.equals(session.getGeoRequired())) {
             eval = geoService.evaluate(
@@ -103,7 +129,7 @@ public class AttendanceCheckInService {
                     .build();
         }
 
-        // 3. Determine status according to business rules
+        // 4. Determine status according to business rules
         LocalDateTime now = TimeUtil.now();
         String recordStatus;
         List<String> flagList = new ArrayList<>();
@@ -116,34 +142,34 @@ public class AttendanceCheckInService {
                     recordStatus = "PRESENT";
                 }
             }
+            case OUT_OF_RANGE_NEAR -> {
+                // R1.6: vùng đệm r < d ≤ 2r → ô trống, GV quyết định (không tự phạt)
+                recordStatus = "PENDING";
+                flagList.add(GeoService.FLAG_OUT_OF_RANGE_NEAR);
+            }
             case OUT_OF_RANGE -> {
+                // d > 2r
                 recordStatus = "UNEXCUSED";
-                flagList.add("OUT_OF_RANGE");
+                flagList.add(GeoService.FLAG_OUT_OF_RANGE);
             }
             case MISSING -> {
                 recordStatus = "PENDING";
-                flagList.add("NO_GPS");
+                flagList.add(GeoService.FLAG_NO_GPS);
             }
             case INACCURATE -> {
                 recordStatus = "PENDING";
-                flagList.add("LOW_ACCURACY");
+                flagList.add(GeoService.FLAG_LOW_ACCURACY);
             }
             default -> recordStatus = "PRESENT";
         }
 
-        // 4. Device duplication check
-        if (request.getDeviceId() != null && !request.getDeviceId().isBlank()) {
-            if (attendanceRecordRepository.existsOtherStudentWithSameDevice(session.getId(), request.getDeviceId().trim(), studentCode)) {
-                flagList.add("DEVICE_DUP");
-            }
+        // 5. Device duplication check (một thiết bị – nhiều MSSV)
+        if (deviceId != null
+                && attendanceRecordRepository.existsOtherStudentWithSameDevice(session.getId(), deviceId, studentCode)) {
+            flagList.add("DEVICE_DUP");
         }
 
-        String flagsStr = flagList.isEmpty() ? null : String.join(",", flagList);
-
-        // 5. Existing record check (Upgrade / re-attendance)
-        Optional<AttendanceRecord> existingOpt = attendanceRecordRepository
-                .findBySessionIdAndStudentCodeIgnoreCase(session.getId(), studentCode);
-
+        // 6. Existing record check (Upgrade / re-attendance)
         AttendanceRecord record;
         if (existingOpt.isPresent()) {
             record = existingOpt.get();
@@ -158,16 +184,25 @@ public class AttendanceCheckInService {
                 return buildResponse(record, eval);
             }
 
-            // If existing is PENDING or OUT_OF_RANGE, and new is OK -> UPGRADE!
-            if (eval.getStatus() == GeoService.LocationStatus.OK) {
+            // Nâng cấp khi điểm danh lại (buổi còn OPEN), KHÔNG BAO GIỜ hạ cấp:
+            //  (a) lần này OK → PRESENT/LATE (kể cả từ PENDING / UNEXCUSED);
+            //  (b) R1.6 [A41]: bản ghi đang UNEXCUSED (ngoài 2r) mà nay đo được ở vùng đệm r < d ≤ 2r → PENDING cho GV quyết.
+            //  MISSING / INACCURATE không nâng cấp (tránh tắt GPS để thoát "vắng").
+            boolean upgrade = eval.getStatus() == GeoService.LocationStatus.OK
+                    || (eval.getStatus() == GeoService.LocationStatus.OUT_OF_RANGE_NEAR
+                    && "UNEXCUSED".equals(record.getStatus()));
+            if (upgrade) {
                 record.setStatus(recordStatus);
-                record.setFlags(flagsStr);
+                // R1.4a: cờ CỘNG DỒN — trước đây setFlags(flagsStr) ghi đè làm mất NO_GPS/LOW_ACCURACY/DEVICE_CONFLICT cũ
+                record.setFlags(RecordFlags.merge(record.getFlags(), flagList));
                 record.setCheckedInAt(now);
                 record.setLat(request.getLat());
                 record.setLng(request.getLng());
                 record.setAccuracyM(request.getAccuracyM());
                 record.setDistanceM(eval.getDistanceM());
-                record.setDeviceId(request.getDeviceId());
+                if (deviceId != null) { // không bao giờ xoá thiết bị đã ghi bằng null
+                    record.setDeviceId(deviceId);
+                }
                 record.setIpAddress(ipAddress);
                 record.setUserAgent(userAgent);
                 record = attendanceRecordRepository.save(record);
@@ -189,14 +224,14 @@ public class AttendanceCheckInService {
                 .source("QR")
                 .isGuest(false)
                 .checkedInAt(now)
-                .deviceId(request.getDeviceId() != null ? request.getDeviceId().trim() : null)
+                .deviceId(deviceId)
                 .ipAddress(ipAddress)
                 .userAgent(userAgent)
                 .lat(request.getLat())
                 .lng(request.getLng())
                 .accuracyM(request.getAccuracyM())
                 .distanceM(eval.getDistanceM())
-                .flags(flagsStr)
+                .flags(RecordFlags.merge(null, flagList))
                 .build();
 
         record = attendanceRecordRepository.save(record);
@@ -205,6 +240,40 @@ public class AttendanceCheckInService {
         realtimePublisher.publishCounters(session.getId(), sessionService.populateCounters(session));
 
         return buildResponse(record, eval);
+    }
+
+    /**
+     * Ghi cờ {@code DEVICE_CONFLICT} vào bản ghi CŨ (không đổi {@code status}), đẩy realtime cho GV, rồi trả lỗi
+     * 409 {@code DEVICE_MISMATCH}. Cảnh báo chỉ phát lần đầu có cờ (tránh dội toast khi SV bấm gửi liên tục);
+     * các lần sau cờ đã có sẵn trên bảng live. [ASSUMPTION] — R2.4 sẽ có rate limit thật.
+     */
+    private AppException rejectDeviceConflict(AttendanceSession session, AttendanceRecord existing) {
+        if (!RecordFlags.contains(existing.getFlags(), FLAG_DEVICE_CONFLICT)) {
+            existing.setFlags(RecordFlags.merge(existing.getFlags(), List.of(FLAG_DEVICE_CONFLICT)));
+            AttendanceRecord saved = attendanceRecordRepository.save(existing);
+            realtimePublisher.publishRecordUpdated(session.getId(), saved);
+            realtimePublisher.publishDeviceAlert(
+                    session.getId(),
+                    saved.getStudentCode(),
+                    saved.getFullName(),
+                    FLAG_DEVICE_CONFLICT,
+                    "MSSV " + saved.getStudentCode() + " vừa điểm danh lại từ một thiết bị khác với lần trước trong buổi này");
+        }
+        return new AppException(
+                ErrorCode.DEVICE_MISMATCH,
+                HttpStatus.CONFLICT, // điểm danh: 409 (A32); luồng thi vẫn dùng 403 mặc định của ErrorCode
+                "MSSV này đã điểm danh bằng một thiết bị khác trong buổi học. "
+                        + "Nếu là bạn, hãy báo giảng viên để xác nhận trực tiếp.",
+                Map.of("reason", FLAG_DEVICE_CONFLICT));
+    }
+
+    /** trim; rỗng → null (client không gửi/không lưu được deviceId thì coi như không có tín hiệu thiết bị). */
+    private static String normalizeDeviceId(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String t = raw.trim();
+        return t.isEmpty() ? null : t;
     }
 
     private CheckInResponse buildResponse(AttendanceRecord record, LocationEvaluation eval) {

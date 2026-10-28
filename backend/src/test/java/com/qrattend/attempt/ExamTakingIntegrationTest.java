@@ -258,6 +258,7 @@ class ExamTakingIntegrationTest {
         // 1. Student 1 joins with valid GPS
         JoinExamRequest joinReq = JoinExamRequest.builder()
                 .studentCode("210001")
+                .fullName("nguyen van mot") // B1: không phân biệt hoa/thường, bỏ dấu
                 .deviceId("device-one-uuid")
                 .lat(BigDecimal.valueOf(10.776890))
                 .lng(BigDecimal.valueOf(106.700805))
@@ -354,11 +355,53 @@ class ExamTakingIntegrationTest {
     }
 
     @Test
+    @DisplayName("B1 (T7): họ tên sai / MSSV sai / MSSV không tồn tại → cùng một phản hồi 422, không tạo lượt thi")
+    void testJoinRequiresMatchingIdentity() throws Exception {
+        String[][] bad = {
+                {"210001", "Ten Hoan Toan Sai"},   // MSSV có trong lớp, sai họ tên
+                {"210001", "Trần Thị Hai"},        // họ tên của SV khác
+                {"999999", "Nguyễn Văn Một"},      // MSSV không tồn tại
+        };
+        String firstMessage = null;
+        for (String[] id : bad) {
+            JoinExamRequest req = JoinExamRequest.builder()
+                    .studentCode(id[0])
+                    .fullName(id[1])
+                    .deviceId("device-bad")
+                    .lat(BigDecimal.valueOf(10.776890))
+                    .lng(BigDecimal.valueOf(106.700805))
+                    .accuracyM(10)
+                    .build();
+            MvcResult r = mockMvc.perform(post("/api/v1/public/exams/test-join-token-1234567890abcdef/join")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(req)))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code", is("IDENTITY_MISMATCH")))
+                    .andReturn();
+            String msg = objectMapper.readTree(r.getResponse().getContentAsString()).get("message").asText();
+            if (firstMessage == null) firstMessage = msg;
+            assertThat(msg).isEqualTo(firstMessage);
+            assertThat(msg).doesNotContain(id[0]);
+        }
+        assertThat(examAttemptRepository.count()).isZero();
+
+        // Thiếu họ tên → 400
+        JoinExamRequest noName = JoinExamRequest.builder()
+                .studentCode("210001").deviceId("device-bad").build();
+        mockMvc.perform(post("/api/v1/public/exams/test-join-token-1234567890abcdef/join")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(noName)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("VALIDATION_ERROR")));
+    }
+
+    @Test
     @DisplayName("Geofence HOLD Flow: Student joins outside range -> HOLD -> Teacher allows entry -> JOINED")
     void testGeofenceHoldAndTeacherAllowEntry() throws Exception {
         // 1. Student 2 joins with distant GPS (e.g. 500 meters away)
         JoinExamRequest joinReq = JoinExamRequest.builder()
                 .studentCode("210002")
+                .fullName("Trần Thị Hai")
                 .deviceId("device-two-uuid")
                 .lat(BigDecimal.valueOf(10.785000))
                 .lng(BigDecimal.valueOf(106.710000))

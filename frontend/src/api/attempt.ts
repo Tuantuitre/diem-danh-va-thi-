@@ -17,7 +17,7 @@ export interface PublicExamInfoDto {
 
 export interface JoinExamRequest {
   studentCode: string;
-  fullName?: string;
+  fullName: string; // B1: bắt buộc, phải khớp danh sách lớp
   deviceId: string;
   lat?: number;
   lng?: number;

@@ -47,27 +47,36 @@
 
         <div class="join-card">
           <h2 class="card-heading">Xác thực thông tin thí sinh</h2>
-          <p class="card-subheading">Vui lòng nhập chính xác Mã số sinh viên để hệ thống đối chiếu danh sách lớp học phần.</p>
+          <p class="card-subheading">Nhập đúng <strong>họ tên</strong> và <strong>Mã số sinh viên</strong> để hệ thống đối chiếu với danh sách lớp học phần.</p>
 
-          <el-form label-position="top" class="join-form" @submit.prevent="handleJoin">
+          <el-form label-position="top" class="join-form" autocomplete="off" @submit.prevent="handleJoin">
+            <el-form-item label="Họ và tên" required>
+              <el-input
+                v-model="fullName"
+                placeholder="Nhập họ tên đầy đủ (vd: Nguyễn Văn An)"
+                size="large"
+                clearable
+                autocomplete="off"
+                maxlength="150"
+                @input="identityError = ''"
+              />
+            </el-form-item>
+
             <el-form-item label="Mã số sinh viên (MSSV)" required>
               <el-input
                 v-model="studentCode"
                 placeholder="Ví dụ: 210001, 2021001..."
                 size="large"
                 clearable
+                autocomplete="off"
+                maxlength="30"
                 :prefix-icon="User"
+                @input="identityError = ''"
               />
             </el-form-item>
 
-            <el-form-item label="Họ và tên (tuỳ chọn)">
-              <el-input
-                v-model="fullName"
-                placeholder="Nhập họ và tên đầy đủ"
-                size="large"
-                clearable
-              />
-            </el-form-item>
+            <!-- B1: một thông báo chung, không chỉ ra trường nào sai -->
+            <el-alert v-if="identityError" :title="identityError" type="error" show-icon :closable="false" class="identity-alert" />
 
             <!-- Geolocation Status Box -->
             <div v-if="examInfo?.geoRequired" class="gps-status-card" :class="gpsCardClass">
@@ -94,7 +103,7 @@
               size="large"
               class="submit-join-btn"
               :loading="joining"
-              :disabled="joining"
+              :disabled="joining || !fullName.trim() || !studentCode.trim()"
               @click="handleJoin"
             >
               VÀO PHÒNG CHỜ THI
@@ -416,6 +425,8 @@ const submitResponse = ref<SubmitExamResponse | null>(null);
 const studentCode = ref(localStorage.getItem('qr_student_code') || '');
 const fullName = ref(localStorage.getItem('qr_full_name') || '');
 const joining = ref(false);
+// Lỗi định danh chung (B1) — không lộ trường nào sai
+const identityError = ref('');
 
 // GPS State
 const isLocating = ref(false);
@@ -574,6 +585,7 @@ const gpsStatusText = computed(() => {
 
 const holdReasonText = computed(() => {
   const flag = attemptInfo.value?.geoFlag;
+  if (flag === 'OUT_OF_RANGE_NEAR') return 'Bạn hơi xa vị trí phòng thi (trong vùng đệm) — chờ giảng viên xác nhận';
   if (flag === 'OUT_OF_RANGE') return 'Vị trí nằm ngoài phạm vi bán kính phòng thi';
   if (flag === 'LOW_ACCURACY') return 'Sai số GPS thiết bị quá lớn (> 30m)';
   if (flag === 'NO_GPS') return 'Thiết bị chưa cấp quyền GPS';
@@ -582,21 +594,20 @@ const holdReasonText = computed(() => {
 
 // --- Join Flow ---
 async function handleJoin() {
-  if (!studentCode.value.trim()) {
-    ElMessage.warning('Vui lòng nhập Mã số sinh viên');
+  if (!fullName.value.trim() || !studentCode.value.trim()) {
+    ElMessage.warning('Vui lòng nhập đầy đủ họ tên và Mã số sinh viên');
     return;
   }
 
   joining.value = true;
+  identityError.value = '';
   try {
     localStorage.setItem('qr_student_code', studentCode.value.trim());
-    if (fullName.value.trim()) {
-      localStorage.setItem('qr_full_name', fullName.value.trim());
-    }
+    localStorage.setItem('qr_full_name', fullName.value.trim());
 
     const res = await joinExam(joinToken.value, {
       studentCode: studentCode.value.trim(),
-      fullName: fullName.value.trim() || undefined,
+      fullName: fullName.value.trim(),
       deviceId: getOrCreateDeviceId(),
       lat: lat.value,
       lng: lng.value,
@@ -611,7 +622,11 @@ async function handleJoin() {
 
     routeToStep(res.attempt.status);
   } catch (err: any) {
-    ElMessage.error(err.message || 'Không thể vào phòng thi');
+    if (err?.code === 'IDENTITY_MISMATCH') {
+      identityError.value = err.message || 'Thông tin không khớp danh sách lớp';
+    } else {
+      ElMessage.error(err.message || 'Không thể vào phòng thi');
+    }
   } finally {
     joining.value = false;
   }

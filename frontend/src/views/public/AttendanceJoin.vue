@@ -35,7 +35,21 @@
           <span>Độ chính xác GPS hiện tại: {{ currentAccuracyM }}m (> 30m). Bạn nên ra gần cửa sổ hoặc bật Wi-Fi để tăng độ chính xác, tránh bị chuyển sang Chờ duyệt.</span>
         </div>
 
-        <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
+        <el-form ref="formRef" :model="form" :rules="rules" label-position="top" autocomplete="off" @submit.prevent>
+          <el-form-item label="Họ và tên" prop="fullName">
+            <el-input
+              v-model="form.fullName"
+              placeholder="Nhập họ tên đầy đủ (vd: Nguyễn Văn An)"
+              size="large"
+              clearable
+              class="large-input"
+              autocomplete="off"
+              maxlength="150"
+              @input="identityError = ''"
+              @blur="form.fullName = form.fullName.trim()"
+            />
+          </el-form-item>
+
           <el-form-item label="Mã số sinh viên (MSSV)" prop="studentCode">
             <el-input
               v-model="form.studentCode"
@@ -43,9 +57,15 @@
               size="large"
               clearable
               class="large-input"
+              autocomplete="off"
+              maxlength="30"
+              @input="identityError = ''"
               @change="form.studentCode = form.studentCode.trim().toUpperCase()"
             />
           </el-form-item>
+
+          <!-- B1: một thông báo chung, không chỉ ra trường nào sai -->
+          <el-alert v-if="identityError" :title="identityError" type="error" show-icon :closable="false" class="identity-alert" />
 
           <div class="geo-notice">
             <el-icon><LocationInformation /></el-icon>
@@ -58,6 +78,7 @@
               size="large"
               class="submit-checkin-btn"
               :loading="loading"
+              :disabled="!form.fullName.trim() || !form.studentCode.trim()"
               @click="handleCheckIn"
             >
               GỬI ĐIỂM DANH
@@ -111,6 +132,24 @@
         </el-button>
       </div>
 
+      <!-- 3b. Buffer zone (R1.6): r < d ≤ 2r → PENDING, GV quyết định — không tự phạt -->
+      <div v-else-if="viewState === 'NEAR'" class="public-result-card near-range">
+        <div class="result-icon-circle yellow-circle">
+          <el-icon><Clock /></el-icon>
+        </div>
+        <h2 class="result-title text-yellow">Bạn hơi xa vị trí lớp học</h2>
+        <p class="result-subtitle">
+          Bạn cách lớp <strong>{{ resultData.distanceM }} m</strong> (cho phép {{ sessionInfo.geoRadiusM || 20 }} m).
+          Điểm danh của bạn đã được lưu và <strong>đang chờ giảng viên xác nhận</strong>.
+        </p>
+        <p class="result-guide">
+          Nếu bạn đang ở trong phòng học, hãy bật GPS chính xác cao, đứng gần cửa sổ và bấm Thử lại để được ghi nhận tự động.
+        </p>
+        <el-button type="primary" size="large" class="retry-btn" @click="resetToForm">
+          Thử lại điểm danh
+        </el-button>
+      </div>
+
       <!-- 4. Pending / Missing GPS State -->
       <div v-else-if="viewState === 'PENDING'" class="public-result-card pending">
         <div class="result-icon-circle yellow-circle">
@@ -125,6 +164,22 @@
         </p>
         <el-button type="primary" size="large" class="retry-btn" @click="resetToForm">
           Bật vị trí & Thử lại
+        </el-button>
+      </div>
+      <!-- 5. Device conflict (R1.4b): MSSV này đã điểm danh bằng thiết bị khác trong buổi -->
+      <div v-else-if="viewState === 'DEVICE_CONFLICT'" class="public-result-card device-conflict">
+        <div class="result-icon-circle orange-circle">
+          <el-icon><Warning /></el-icon>
+        </div>
+        <h2 class="result-title text-orange">MSSV này đã điểm danh bằng thiết bị khác</h2>
+        <p class="result-subtitle">
+          {{ deviceConflictMessage }}
+        </p>
+        <p class="result-guide">
+          Giảng viên đã được báo. Nếu bạn vừa đổi điện thoại hoặc xoá dữ liệu trình duyệt, hãy báo trực tiếp để giảng viên xác nhận.
+        </p>
+        <el-button size="large" class="retry-btn" @click="resetToForm">
+          Quay lại
         </el-button>
       </div>
     </div>
@@ -142,7 +197,7 @@ import dayjs from 'dayjs';
 const route = useRoute();
 const token = route.params.qrToken as string;
 
-const viewState = ref<'FORM' | 'SUCCESS' | 'OUT_OF_RANGE' | 'PENDING'>('FORM');
+const viewState = ref<'FORM' | 'SUCCESS' | 'OUT_OF_RANGE' | 'NEAR' | 'PENDING' | 'DEVICE_CONFLICT'>('FORM');
 const loading = ref(false);
 const sessionClosed = ref(false);
 const formRef = ref();
@@ -160,11 +215,18 @@ const sessionInfo = ref<Partial<PublicSessionInfoResponse>>({
 });
 
 const form = reactive({
+  fullName: '',
   studentCode: '',
 });
 
+// Lỗi định danh chung (B1) — không lộ trường nào sai
+const identityError = ref('');
+// R1.4b: 409 DEVICE_MISMATCH — cùng MSSV nhưng thiết bị khác thiết bị đã điểm danh trong buổi
+const deviceConflictMessage = ref('');
+
 const rules = {
-  studentCode: [{ required: true, message: 'Vui lòng nhập MSSV', trigger: 'blur' }],
+  fullName: [{ required: true, whitespace: true, message: 'Vui lòng nhập họ tên', trigger: 'blur' }],
+  studentCode: [{ required: true, whitespace: true, message: 'Vui lòng nhập MSSV', trigger: 'blur' }],
 };
 
 const resultData = ref({
@@ -218,12 +280,14 @@ async function handleCheckIn() {
   }
 
   loading.value = true;
+  identityError.value = '';
   try {
     const geo = await getGeoLocation();
     const deviceId = getDeviceId();
 
     const res = await attendanceApi.checkIn(token, {
       studentCode: form.studentCode.trim().toUpperCase(),
+      fullName: form.fullName.trim(),
       deviceId,
       lat: geo.lat,
       lng: geo.lng,
@@ -240,13 +304,23 @@ async function handleCheckIn() {
 
     if (data.locationStatus === 'OUT_OF_RANGE') {
       viewState.value = 'OUT_OF_RANGE';
+    } else if (data.locationStatus === 'OUT_OF_RANGE_NEAR') {
+      viewState.value = 'NEAR';
     } else if (data.status === 'PENDING' || data.locationStatus === 'MISSING' || data.locationStatus === 'INACCURATE') {
       viewState.value = 'PENDING';
     } else {
       viewState.value = 'SUCCESS';
     }
   } catch (err: any) {
-    ElMessage.error(err.message || 'Lỗi khi điểm danh');
+    if (err?.code === 'IDENTITY_MISMATCH') {
+      identityError.value = err.message || 'Thông tin không khớp danh sách lớp';
+    } else if (err?.code === 'DEVICE_MISMATCH') {
+      deviceConflictMessage.value = err.message
+        || 'MSSV này đã điểm danh bằng một thiết bị khác trong buổi học.';
+      viewState.value = 'DEVICE_CONFLICT';
+    } else {
+      ElMessage.error(err.message || 'Lỗi khi điểm danh');
+    }
   } finally {
     loading.value = false;
   }
@@ -378,6 +452,10 @@ onMounted(async () => {
   .large-input :deep(.el-input__wrapper) {
     height: 48px;
     font-size: 16px;
+  }
+
+  .identity-alert {
+    margin: 4px 0 8px;
   }
 
   .geo-notice {

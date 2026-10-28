@@ -54,8 +54,6 @@ public class ExamDto {
     private Integer geoRadiusM;
     private Integer geoMaxAccuracyM;
 
-    private Boolean allowUnlisted;
-
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
     private LocalDateTime startedAt;
 
@@ -104,7 +102,6 @@ public class ExamDto {
                 .geoLng(e.getGeoLng())
                 .geoRadiusM(e.getGeoRadiusM())
                 .geoMaxAccuracyM(e.getGeoMaxAccuracyM())
-                .allowUnlisted(e.getAllowUnlisted())
                 .startedAt(e.getStartedAt())
                 .endedAt(e.getEndedAt())
                 .finalizedAt(e.getFinalizedAt())

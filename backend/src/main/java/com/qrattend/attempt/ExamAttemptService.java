@@ -9,6 +9,7 @@ import com.qrattend.catalog.*;
 import com.qrattend.common.AppException;
 import com.qrattend.common.ErrorCode;
 import com.qrattend.common.HashUtil;
+import com.qrattend.common.NameNormalizer;
 import com.qrattend.common.TimeUtil;
 import com.qrattend.exam.*;
 import lombok.RequiredArgsConstructor;
@@ -96,31 +97,21 @@ public class ExamAttemptService {
             }
         }
 
-        // 3. Roster validation
+        // 3. B1 (docs/02 §7.1): MSSV + họ tên phải khớp danh sách lớp của đề. Mọi nguyên nhân sai → CÙNG một lỗi chung,
+        //    không tạo lượt thi, không lộ trường nào sai / MSSV có tồn tại hay không. SV ngoài danh sách luôn bị từ chối
+        //    (không còn chế độ `allowUnlisted`; cột DB sẽ gỡ ở R1.8). B1 áp cả khi vào lại bài đang làm.
         CourseSection cs = courseSectionRepository.findById(exam.getCourseSectionId()).orElse(null);
         String studentCode = request.getStudentCode().trim().toUpperCase();
-        Optional<Student> studentOpt = studentRepository.findByStudentCodeIgnoreCase(studentCode);
 
-        boolean inRoster = false;
-        Long studentId = null;
-        String fullName = null;
-
-        if (studentOpt.isPresent()) {
-            Student s = studentOpt.get();
-            studentId = s.getId();
-            fullName = s.getFullName();
-            if (cs != null) {
-                inRoster = classStudentRepository.existsByIdClassIdAndIdStudentId(cs.getClassId(), studentId);
-            }
+        Student student = (cs == null) ? null : studentRepository.findByStudentCodeIgnoreCase(studentCode)
+                .filter(s -> classStudentRepository.existsByIdClassIdAndIdStudentId(cs.getClassId(), s.getId()))
+                .filter(s -> NameNormalizer.matches(request.getFullName(), s.getFullName()))
+                .orElse(null);
+        if (student == null) {
+            throw new AppException(ErrorCode.IDENTITY_MISMATCH);
         }
-
-        if (!inRoster && !Boolean.TRUE.equals(exam.getAllowUnlisted())) {
-            throw new AppException(ErrorCode.FORBIDDEN,
-                    "Sinh viên " + studentCode + " không có tên trong danh sách lớp học phần này");
-        }
-        if (fullName == null || fullName.isBlank()) {
-            fullName = request.getFullName() != null ? request.getFullName().trim() : studentCode;
-        }
+        Long studentId = student.getId();
+        String fullName = student.getFullName();
 
         // 4. Ban check from attendance
         if (cs != null && attendanceScoreService.isStudentBanned(cs.getId(), studentCode)) {
@@ -193,8 +184,8 @@ public class ExamAttemptService {
                 .examId(exam.getId())
                 .studentId(studentId)
                 .studentCode(studentCode)
-                .fullName(fullName != null ? fullName : (request.getFullName() != null ? request.getFullName().trim() : studentCode))
-                .isGuest(!inRoster)
+                .fullName(fullName)
+                .isGuest(false) // gỡ hẳn ở R1.8
                 .status(status)
                 .tokenHash(tokenHash)
                 .lookupCode(lookupCode)

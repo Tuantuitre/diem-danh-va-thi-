@@ -24,6 +24,13 @@ public enum ErrorCode {
     ACCOUNT_TEMP_LOCKED(HttpStatus.valueOf(423), "Tài khoản bị tạm khoá do nhập sai mật khẩu nhiều lần"),
     ACCOUNT_LOCKED(HttpStatus.FORBIDDEN, "Tài khoản đã bị quản trị viên khoá"),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "Bạn thao tác quá nhanh, vui lòng thử lại sau"),
+    // --- Đợt R (N2) ---
+    IDENTITY_MISMATCH(HttpStatus.UNPROCESSABLE_ENTITY, "Thông tin không khớp danh sách lớp"),
+    JOIN_CODE_INVALID(HttpStatus.NOT_FOUND, "Mã phòng không hợp lệ hoặc đã đóng"),
+    SERVER_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "Hệ thống đang bận, vui lòng thử lại"),
+    FACE_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "Hệ thống quét mặt đang bận, vui lòng thử lại"),
+    FACE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Dịch vụ quét mặt tạm thời không khả dụng"),
+    DEVICE_NOT_ALLOWED(HttpStatus.FORBIDDEN, "Buổi này yêu cầu dùng điện thoại để thực hiện"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Đã xảy ra lỗi hệ thống, vui lòng thử lại sau");
 
     private final HttpStatus httpStatus;

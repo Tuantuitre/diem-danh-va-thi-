@@ -86,6 +86,7 @@ class AttendanceIntegrationTest {
     private Student student1;
     private Student student2;
     private Student student3;
+    private ClassGroup classGroup;
 
     // Room center: 10.7769, 106.7009 (radius 20m)
     private static final BigDecimal ROOM_LAT = BigDecimal.valueOf(10.7769000);
@@ -135,7 +136,7 @@ class AttendanceIntegrationTest {
                 .name("Khoa Cong Nghe Thong Tin")
                 .build());
 
-        ClassGroup classGroup = classGroupRepository.save(ClassGroup.builder()
+        classGroup = classGroupRepository.save(ClassGroup.builder()
                 .code("CNTT-K18A")
                 .name("Lop CNTT K18A")
                 .facultyId(faculty.getId())
@@ -230,6 +231,7 @@ class AttendanceIntegrationTest {
         // 4. Student 1 checks in inside geofence (~5m away) -> PRESENT
         CheckInRequest checkIn1 = new CheckInRequest();
         checkIn1.setStudentCode("SV001");
+        checkIn1.setFullName("Nguyen Van A");
         checkIn1.setLat(BigDecimal.valueOf(10.7769300));
         checkIn1.setLng(BigDecimal.valueOf(106.7009300));
         checkIn1.setAccuracyM(5);
@@ -242,9 +244,49 @@ class AttendanceIntegrationTest {
                 .andExpect(jsonPath("$.status").value("PRESENT"))
                 .andExpect(jsonPath("$.locationStatus").value("OK"));
 
+        // 4b. B1 (T7): họ tên sai / MSSV sai / MSSV không tồn tại → CÙNG một phản hồi, không tạo bản ghi
+        String[][] badIdentities = {
+                {"SV004", "Ten Hoan Toan Sai"},      // MSSV có trong lớp nhưng sai họ tên
+                {"SV004", "Pham Van"},               // thiếu từ
+                {"SV999", "Pham Van D"},             // MSSV không tồn tại
+        };
+        String firstBody = null;
+        for (String[] id : badIdentities) {
+            CheckInRequest bad = new CheckInRequest();
+            bad.setStudentCode(id[0]);
+            bad.setFullName(id[1]);
+            bad.setLat(BigDecimal.valueOf(10.7769300));
+            bad.setLng(BigDecimal.valueOf(106.7009300));
+            bad.setAccuracyM(5);
+            String body = mockMvc.perform(post("/api/v1/public/attendance/" + qrToken + "/check-in")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(bad)))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code").value("IDENTITY_MISMATCH"))
+                    .andReturn().getResponse().getContentAsString();
+            String msg = objectMapper.readTree(body).get("message").asText();
+            if (firstBody == null) firstBody = msg;
+            assertThat(msg).isEqualTo(firstBody); // cùng thông báo cho mọi nguyên nhân
+            assertThat(msg).doesNotContain(id[0]); // không lộ MSSV
+        }
+        assertThat(attendanceRecordRepository
+                .findBySessionIdAndStudentCodeIgnoreCase(sessionId, "SV004")).isEmpty();
+        assertThat(attendanceRecordRepository
+                .findBySessionIdAndStudentCodeIgnoreCase(sessionId, "SV999")).isEmpty();
+
+        // 4c. Thiếu họ tên → 400 VALIDATION_ERROR (họ tên bắt buộc)
+        CheckInRequest noName = new CheckInRequest();
+        noName.setStudentCode("SV004");
+        mockMvc.perform(post("/api/v1/public/attendance/" + qrToken + "/check-in")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(noName)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
         // 5. Student 2 checks in outside geofence (300m away) -> UNEXCUSED, OUT_OF_RANGE
         CheckInRequest checkIn2 = new CheckInRequest();
         checkIn2.setStudentCode("SV002");
+        checkIn2.setFullName("tran thi b"); // B1: không phân biệt hoa/thường
         checkIn2.setLat(BigDecimal.valueOf(10.7795000));
         checkIn2.setLng(BigDecimal.valueOf(106.7009000));
         checkIn2.setAccuracyM(10);
@@ -260,6 +302,7 @@ class AttendanceIntegrationTest {
         // 6. Student 3 checks in with no GPS -> PENDING, NO_GPS
         CheckInRequest checkIn3 = new CheckInRequest();
         checkIn3.setStudentCode("SV003");
+        checkIn3.setFullName("Le Van C");
         checkIn3.setDeviceId("device-3");
 
         mockMvc.perform(post("/api/v1/public/attendance/" + qrToken + "/check-in")
@@ -272,6 +315,7 @@ class AttendanceIntegrationTest {
         // 7. Student 3 re-checks in with valid GPS -> UPGRADED from PENDING to PRESENT
         CheckInRequest checkIn3Upgrade = new CheckInRequest();
         checkIn3Upgrade.setStudentCode("SV003");
+        checkIn3Upgrade.setFullName("  Le   Van C "); // B1: khoảng trắng thừa vẫn khớp
         checkIn3Upgrade.setLat(BigDecimal.valueOf(10.7769100));
         checkIn3Upgrade.setLng(BigDecimal.valueOf(106.7009100));
         checkIn3Upgrade.setAccuracyM(8);
@@ -374,5 +418,261 @@ class AttendanceIntegrationTest {
         mockMvc.perform(post("/api/v1/attendance/sessions/" + sessionId + "/complete")
                         .header("Authorization", "Bearer " + tokenTeacherB))
                 .andExpect(status().isForbidden());
+    }
+
+    // ---------------------------------------------------------------- R1.4
+
+    @Test
+    @DisplayName("R1.4: cờ cộng dồn khi nâng cấp PENDING→PRESENT; cùng MSSV khác thiết bị → 409 DEVICE_MISMATCH + cờ DEVICE_CONFLICT, không đổi trạng thái")
+    void testCumulativeFlagsAndDeviceConflict() throws Exception {
+        String qrToken = createAndOpenSession();
+        Long sessionId = attendanceSessionRepository.findAll().get(0).getId();
+
+        BigDecimal nearLat = BigDecimal.valueOf(10.7769300);
+        BigDecimal nearLng = BigDecimal.valueOf(106.7009300);
+
+        // (a) SV003: không GPS -> PENDING + NO_GPS; điểm danh lại cùng thiết bị có GPS -> PRESENT, cờ NO_GPS VẬN CÒN
+        checkInAs(qrToken, "SV003", "Le Van C", null, null, null, "device-3")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        checkInAs(qrToken, "SV003", "Le Van C", nearLat, nearLng, 5, "device-3")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PRESENT"));
+        AttendanceRecord sv3 = recordOf(sessionId, "SV003");
+        assertThat(sv3.getStatus()).isEqualTo("PRESENT");
+        assertThat(RecordFlags.contains(sv3.getFlags(), "NO_GPS")).as("cờ NO_GPS phải còn sau khi nâng cấp").isTrue();
+
+        // (b) SV001: đã PRESENT bằng device-1; gửi lại từ device-9 -> 409 DEVICE_MISMATCH
+        checkInAs(qrToken, "SV001", "Nguyen Van A", nearLat, nearLng, 5, "device-1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PRESENT"));
+        checkInAs(qrToken, "SV001", "Nguyen Van A", nearLat, nearLng, 5, "device-9")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_MISMATCH"))
+                .andExpect(jsonPath("$.extra.reason").value("DEVICE_CONFLICT"));
+        AttendanceRecord sv1 = recordOf(sessionId, "SV001");
+        assertThat(sv1.getStatus()).as("không đổi trạng thái").isEqualTo("PRESENT");
+        assertThat(sv1.getDeviceId()).as("không ghi đè thiết bị đã ghi").isEqualTo("device-1");
+        assertThat(RecordFlags.contains(sv1.getFlags(), "DEVICE_CONFLICT")).isTrue();
+
+        // Gửi 409 lặp lại không nhân đôi cờ
+        checkInAs(qrToken, "SV001", "Nguyen Van A", nearLat, nearLng, 5, "device-9")
+                .andExpect(status().isConflict());
+        assertThat(recordOf(sessionId, "SV001").getFlags().split(","))
+                .containsOnlyOnce("DEVICE_CONFLICT");
+
+        // Thiết bị gốc gửi lại -> vẫn idempotent 200
+        checkInAs(qrToken, "SV001", "Nguyen Van A", nearLat, nearLng, 5, "device-1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PRESENT"));
+
+        // (c) SV002: PENDING (không GPS) bằng device-2; thiết bị khác có GPS -> 409, vẫn PENDING (không được nâng cấp hộ)
+        checkInAs(qrToken, "SV002", "Tran Thi B", null, null, null, "device-2")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        checkInAs(qrToken, "SV002", "Tran Thi B", nearLat, nearLng, 5, "device-7")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_MISMATCH"));
+        AttendanceRecord sv2 = recordOf(sessionId, "SV002");
+        assertThat(sv2.getStatus()).isEqualTo("PENDING");
+        assertThat(sv2.getDeviceId()).isEqualTo("device-2");
+        assertThat(RecordFlags.contains(sv2.getFlags(), "NO_GPS")).isTrue();
+        assertThat(RecordFlags.contains(sv2.getFlags(), "DEVICE_CONFLICT")).isTrue();
+
+        // Thiết bị gốc bật GPS rồi điểm danh lại -> PRESENT; cả NO_GPS lẫn DEVICE_CONFLICT đều còn (cộng dồn)
+        checkInAs(qrToken, "SV002", "Tran Thi B", nearLat, nearLng, 5, "device-2")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PRESENT"));
+        sv2 = recordOf(sessionId, "SV002");
+        assertThat(sv2.getStatus()).isEqualTo("PRESENT");
+        assertThat(RecordFlags.contains(sv2.getFlags(), "NO_GPS")).isTrue();
+        assertThat(RecordFlags.contains(sv2.getFlags(), "DEVICE_CONFLICT")).isTrue();
+
+        // (d) Không gửi deviceId: không coi là xung đột và KHÔNG xoá thiết bị đã ghi
+        checkInAs(qrToken, "SV001", "Nguyen Van A", nearLat, nearLng, 5, null)
+                .andExpect(status().isOk());
+        assertThat(recordOf(sessionId, "SV001").getDeviceId()).isEqualTo("device-1");
+    }
+
+    // ---------------------------------------------------------------- R1.5
+
+    @Test
+    @DisplayName("R1.5 (B2): số bản ghi ≤ sĩ số; SV bị xoá khỏi lớp sau khi điểm danh → cờ NOT_IN_ROSTER ở buổi chưa chốt (không đổi trạng thái, không đụng buổi đã chốt); thêm lại → gỡ cờ")
+    void testRosterBoundAndNotInRosterFlag() throws Exception {
+        String qrToken = createAndOpenSession();
+        Long sessionId = attendanceSessionRepository.findAll().get(0).getId();
+        BigDecimal nearLat = BigDecimal.valueOf(10.7769300);
+        BigDecimal nearLng = BigDecimal.valueOf(106.7009300);
+
+        // B2: 4 SV trong danh sách, mỗi SV gửi 3 lần (cùng thiết bị) → đúng 4 bản ghi, không vượt sĩ số
+        String[][] roster = {
+                {"SV001", "Nguyen Van A"}, {"SV002", "Tran Thi B"}, {"SV003", "Le Van C"}, {"SV004", "Pham Van D"}
+        };
+        for (int round = 0; round < 3; round++) {
+            for (String[] sv : roster) {
+                checkInAs(qrToken, sv[0], sv[1], nearLat, nearLng, 5, "dev-" + sv[0])
+                        .andExpect(status().isOk());
+            }
+        }
+        // SV ngoài danh sách không thể tạo thêm bản ghi
+        checkInAs(qrToken, "SV999", "Nguoi La", nearLat, nearLng, 5, "dev-x")
+                .andExpect(status().isUnprocessableEntity());
+        long rosterSize = classStudentRepository.countByIdClassId(classGroup.getId());
+        assertThat(rosterSize).isEqualTo(4L);
+        assertThat(attendanceRecordRepository.countBySessionId(sessionId))
+                .as("tổng bản ghi không được vượt sĩ số").isLessThanOrEqualTo(rosterSize).isEqualTo(4L);
+
+        // Buổi đã CHỐT (dựng trực tiếp qua repository để không phụ thuộc luồng chuyển trạng thái) có bản ghi của SV003
+        AttendanceSession finalized = attendanceSessionRepository.save(AttendanceSession.builder()
+                .courseSectionId(courseSection.getId())
+                .sessionNo(2)
+                .title("Buổi đã chốt")
+                .status("FINALIZED")
+                .createdBy(teacherA.getId())
+                .build());
+        attendanceRecordRepository.save(AttendanceRecord.builder()
+                .sessionId(finalized.getId())
+                .studentId(student3.getId())
+                .studentCode("SV003")
+                .fullName("Le Van C")
+                .status("PRESENT")
+                .source("QR")
+                .build());
+
+        // Xoá SV002 và SV003 khỏi danh sách lớp
+        removeFromClass(student2);
+        removeFromClass(student3);
+
+        AttendanceRecord sv2 = recordOf(sessionId, "SV002");
+        assertThat(RecordFlags.contains(sv2.getFlags(), "NOT_IN_ROSTER")).as("SV002 bị đánh dấu").isTrue();
+        assertThat(sv2.getStatus()).as("không tự đổi trạng thái").isEqualTo("PRESENT");
+        assertThat(RecordFlags.contains(recordOf(sessionId, "SV003").getFlags(), "NOT_IN_ROSTER")).isTrue();
+        assertThat(RecordFlags.contains(recordOf(sessionId, "SV001").getFlags(), "NOT_IN_ROSTER"))
+                .as("SV còn trong danh sách không bị đánh dấu").isFalse();
+        assertThat(RecordFlags.contains(recordOf(finalized.getId(), "SV003").getFlags(), "NOT_IN_ROSTER"))
+                .as("buổi FINALIZED đã khoá dữ liệu, không đánh dấu").isFalse();
+
+        // Xoá lặp lại (SV đã không còn trong lớp) không nhân đôi cờ
+        removeFromClass(student2);
+        assertThat(recordOf(sessionId, "SV002").getFlags().split(",")).containsOnlyOnce("NOT_IN_ROSTER");
+
+        // Thêm SV002 lại vào lớp → gỡ cờ (SV003 vẫn bị đánh dấu)
+        mockMvc.perform(post("/api/v1/classes/" + classGroup.getId() + "/students")
+                        .header("Authorization", "Bearer " + tokenTeacherA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(java.util.Map.of("studentId", student2.getId()))))
+                .andExpect(status().isCreated());
+        assertThat(RecordFlags.contains(recordOf(sessionId, "SV002").getFlags(), "NOT_IN_ROSTER")).isFalse();
+        assertThat(RecordFlags.contains(recordOf(sessionId, "SV003").getFlags(), "NOT_IN_ROSTER")).isTrue();
+    }
+
+    private void removeFromClass(Student student) throws Exception {
+        mockMvc.perform(delete("/api/v1/classes/" + classGroup.getId() + "/students/" + student.getId())
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isNoContent());
+    }
+
+    // ---------------------------------------------------------------- R1.6
+
+    @Test
+    @DisplayName("R1.6: r=20m → 35m PENDING+OUT_OF_RANGE_NEAR; 60m UNEXCUSED+OUT_OF_RANGE; nâng cấp UNEXCUSED→PENDING→PRESENT, không hạ cấp, cờ cộng dồn")
+    void testBufferZoneStatuses() throws Exception {
+        String qrToken = createAndOpenSession();
+        Long sessionId = attendanceSessionRepository.findAll().get(0).getId();
+
+        BigDecimal lng = BigDecimal.valueOf(106.7009000);
+        BigDecimal at5m = BigDecimal.valueOf(10.7769450);   // ~5 m
+        BigDecimal at35m = BigDecimal.valueOf(10.7772148);  // ~35 m  (r < d ≤ 2r)
+        BigDecimal at60m = BigDecimal.valueOf(10.7774396);  // ~60 m  (d > 2r)
+
+        // SV001: 35 m → PENDING (không tự phạt), locationStatus OUT_OF_RANGE_NEAR
+        checkInAs(qrToken, "SV001", "Nguyen Van A", at35m, lng, 5, "device-1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.locationStatus").value("OUT_OF_RANGE_NEAR"));
+        AttendanceRecord sv1 = recordOf(sessionId, "SV001");
+        assertThat(RecordFlags.contains(sv1.getFlags(), "OUT_OF_RANGE_NEAR")).isTrue();
+        assertThat(RecordFlags.contains(sv1.getFlags(), "OUT_OF_RANGE")).as("cờ NEAR không được là OUT_OF_RANGE").isFalse();
+
+        // Điểm danh lại ở 60 m KHÔNG hạ cấp PENDING xuống UNEXCUSED
+        checkInAs(qrToken, "SV001", "Nguyen Van A", at60m, lng, 5, "device-1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.locationStatus").value("OUT_OF_RANGE"));
+        assertThat(recordOf(sessionId, "SV001").getStatus()).isEqualTo("PENDING");
+
+        // SV002: 60 m → UNEXCUSED + OUT_OF_RANGE
+        checkInAs(qrToken, "SV002", "Tran Thi B", at60m, lng, 5, "device-2")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNEXCUSED"))
+                .andExpect(jsonPath("$.locationStatus").value("OUT_OF_RANGE"));
+        assertThat(RecordFlags.contains(recordOf(sessionId, "SV002").getFlags(), "OUT_OF_RANGE")).isTrue();
+
+        // SV002 quay lại vùng đệm → nâng UNEXCUSED → PENDING (A41), cả hai cờ cùng còn
+        checkInAs(qrToken, "SV002", "Tran Thi B", at35m, lng, 5, "device-2")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.locationStatus").value("OUT_OF_RANGE_NEAR"));
+        AttendanceRecord sv2 = recordOf(sessionId, "SV002");
+        assertThat(sv2.getStatus()).isEqualTo("PENDING");
+        assertThat(RecordFlags.contains(sv2.getFlags(), "OUT_OF_RANGE")).isTrue();
+        assertThat(RecordFlags.contains(sv2.getFlags(), "OUT_OF_RANGE_NEAR")).isTrue();
+
+        // Rồi vào hẳn trong phạm vi → PRESENT, cờ cũ vẫn còn (cộng dồn)
+        checkInAs(qrToken, "SV002", "Tran Thi B", at5m, lng, 5, "device-2")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PRESENT"));
+        sv2 = recordOf(sessionId, "SV002");
+        assertThat(sv2.getStatus()).isEqualTo("PRESENT");
+        assertThat(RecordFlags.contains(sv2.getFlags(), "OUT_OF_RANGE_NEAR")).isTrue();
+
+        // Ngược lại: đã PRESENT thì ra xa không bị hạ cấp
+        checkInAs(qrToken, "SV002", "Tran Thi B", at60m, lng, 5, "device-2")
+                .andExpect(status().isOk());
+        assertThat(recordOf(sessionId, "SV002").getStatus()).isEqualTo("PRESENT");
+    }
+
+    /** Tạo + mở buổi điểm danh có geofence quanh {@link #ROOM_LAT}/{@link #ROOM_LNG}; trả về qrToken. */
+    private String createAndOpenSession() throws Exception {
+        CreateSessionRequest createReq = new CreateSessionRequest();
+        createReq.setCourseSectionId(courseSection.getId());
+        createReq.setTitle("Buổi R1.4");
+        createReq.setGeoRequired(true);
+        createReq.setGeoRadiusM(20);
+        createReq.setGeoLat(ROOM_LAT);
+        createReq.setGeoLng(ROOM_LNG);
+
+        String createRes = mockMvc.perform(post("/api/v1/attendance/sessions")
+                        .header("Authorization", "Bearer " + tokenTeacherA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createReq)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        Long sessionId = objectMapper.readTree(createRes).get("id").asLong();
+
+        String openRes = mockMvc.perform(post("/api/v1/attendance/sessions/" + sessionId + "/open")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return objectMapper.readTree(openRes).get("qrToken").asText();
+    }
+
+    private org.springframework.test.web.servlet.ResultActions checkInAs(
+            String qrToken, String code, String name,
+            BigDecimal lat, BigDecimal lng, Integer accuracyM, String deviceId) throws Exception {
+        CheckInRequest req = new CheckInRequest();
+        req.setStudentCode(code);
+        req.setFullName(name);
+        req.setLat(lat);
+        req.setLng(lng);
+        req.setAccuracyM(accuracyM);
+        req.setDeviceId(deviceId);
+        return mockMvc.perform(post("/api/v1/public/attendance/" + qrToken + "/check-in")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(req)));
+    }
+
+    private AttendanceRecord recordOf(Long sessionId, String code) {
+        return attendanceRecordRepository
+                .findBySessionIdAndStudentCodeIgnoreCase(sessionId, code).orElseThrow();
     }
 }

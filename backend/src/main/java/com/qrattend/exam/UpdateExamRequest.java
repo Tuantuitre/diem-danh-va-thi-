@@ -47,6 +47,4 @@ public class UpdateExamRequest {
     private BigDecimal geoLng;
     private Integer geoRadiusM;
     private Integer geoMaxAccuracyM;
-
-    private Boolean allowUnlisted;
 }

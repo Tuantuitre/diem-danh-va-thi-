@@ -28,6 +28,8 @@ public class ClassGroupService {
     private final StudentRepository studentRepository;
     private final CourseSectionRepository courseSectionRepository;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+    /** R1.5: báo cho attendance biết danh sách lớp đổi (phát đồng bộ, cùng transaction). */
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public PageResponse<ClassGroupDto> getClasses(Long facultyId, String q, String term, Long subjectId,
@@ -244,6 +246,8 @@ public class ClassGroupService {
 
         if (!classStudentRepository.existsByIdClassIdAndIdStudentId(classId, student.getId())) {
             classStudentRepository.save(new ClassStudent(new ClassStudentId(classId, student.getId())));
+            // R1.5: SV được thêm (lại) vào lớp → gỡ cờ NOT_IN_ROSTER ở các bản ghi điểm danh chưa chốt
+            eventPublisher.publishEvent(new RosterChangedEvent(classId, student.getId(), student.getStudentCode(), false));
         }
 
         return StudentDto.from(student);
@@ -254,7 +258,13 @@ public class ClassGroupService {
         if (!classGroupRepository.existsById(classId)) {
             throw new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học có ID: " + classId);
         }
+        boolean wasMember = classStudentRepository.existsByIdClassIdAndIdStudentId(classId, studentId);
         classStudentRepository.deleteByClassIdAndStudentId(classId, studentId);
+        if (wasMember) {
+            // R1.5 (B2): SV bị xoá khỏi danh sách sau khi đã điểm danh → đánh dấu bản ghi cho GV rà soát
+            studentRepository.findById(studentId).ifPresent(s ->
+                    eventPublisher.publishEvent(new RosterChangedEvent(classId, studentId, s.getStudentCode(), true)));
+        }
     }
 
     @Transactional
@@ -365,6 +375,7 @@ public class ClassGroupService {
 
                 if (!classStudentRepository.existsByIdClassIdAndIdStudentId(classId, student.getId())) {
                     classStudentRepository.save(new ClassStudent(new ClassStudentId(classId, student.getId())));
+                    eventPublisher.publishEvent(new RosterChangedEvent(classId, student.getId(), student.getStudentCode(), false));
                 }
             }
 
