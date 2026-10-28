@@ -169,7 +169,6 @@ class AttendanceExportTest {
                 .fullName(s1.getFullName())
                 .status("PRESENT")
                 .source("QR")
-                .isGuest(false)
                 .build());
 
         attendanceRecordRepository.save(AttendanceRecord.builder()
@@ -179,7 +178,6 @@ class AttendanceExportTest {
                 .fullName(s2.getFullName())
                 .status("UNEXCUSED")
                 .source("AUTO_ABSENT")
-                .isGuest(false)
                 .build());
     }
 

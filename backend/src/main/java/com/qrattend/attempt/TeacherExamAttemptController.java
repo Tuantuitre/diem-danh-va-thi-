@@ -64,6 +64,16 @@ public class TeacherExamAttemptController {
         return ResponseEntity.ok(examAttemptService.allowEntry(id, aid, currentUser.getId()));
     }
 
+    @PostMapping({"/{id}/monitor/hold/approve-all", "/{id}/attempts/allow-entry-all"})
+    public ResponseEntity<List<LobbyStudentDto>> allowAllHoldEntries(
+            @PathVariable Long id,
+            @RequestBody(required = false) java.util.Map<String, String> body,
+            @AuthenticationPrincipal CurrentUser currentUser
+    ) {
+        String reason = body != null ? body.get("reason") : null;
+        return ResponseEntity.ok(examAttemptService.allowAllHoldEntries(id, reason, currentUser.getId()));
+    }
+
     @PostMapping("/{id}/attempts/{aid}/deny-entry")
     public ResponseEntity<LobbyStudentDto> denyEntry(
             @PathVariable Long id,
@@ -140,6 +150,15 @@ public class TeacherExamAttemptController {
     ) {
         examMonitoringService.resetAttempt(id, aid, currentUser.getId());
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping({"/{id}/attempts/{aid}/approve-device-unlock", "/{id}/attempts/{aid}/approve-device-reset"})
+    public ResponseEntity<LobbyStudentDto> approveDeviceUnlock(
+            @PathVariable Long id,
+            @PathVariable Long aid,
+            @AuthenticationPrincipal CurrentUser currentUser
+    ) {
+        return ResponseEntity.ok(examAttemptService.approveDeviceUnlock(id, aid, currentUser.getId()));
     }
 
     // --- Grading & Finalize ---

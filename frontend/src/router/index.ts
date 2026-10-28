@@ -146,6 +146,11 @@ const routes: RouteRecordRaw[] = [
         name: 'TeacherReports',
         component: () => import('@/views/teacher/report/Reports.vue'),
       },
+      {
+        path: 'face',
+        name: 'FaceManagement',
+        component: () => import('@/views/teacher/face/FaceManagement.vue'),
+      },
     ],
   },
   {
@@ -153,6 +158,24 @@ const routes: RouteRecordRaw[] = [
     name: 'AttendancePresent',
     component: () => import('@/views/teacher/attendance/AttendancePresent.vue'),
     meta: { requiresAuth: true, role: 'TEACHER' },
+  },
+  {
+    path: '/join',
+    name: 'PublicJoin',
+    component: () => import('@/views/public/JoinView.vue'),
+    meta: { public: true },
+  },
+  {
+    path: '/j/:code',
+    name: 'PublicJoinCode',
+    component: () => import('@/views/public/JoinView.vue'),
+    meta: { public: true },
+  },
+  {
+    path: '/diag',
+    name: 'PublicDiag',
+    component: () => import('@/views/public/DiagView.vue'),
+    meta: { public: true },
   },
   {
     path: '/a/:qrToken',

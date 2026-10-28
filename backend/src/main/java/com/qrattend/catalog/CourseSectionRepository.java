@@ -40,6 +40,8 @@ public interface CourseSectionRepository extends JpaRepository<CourseSection, Lo
 
     List<CourseSection> findByTeacherIdOrderByCreatedAtDesc(Long teacherId);
 
+    List<CourseSection> findByClassId(Long classId);
+
     List<CourseSection> findByClassIdIn(List<Long> classIds);
 
     @Query("SELECT DISTINCT cs.term FROM CourseSection cs WHERE cs.classId = :classId ORDER BY cs.term DESC")

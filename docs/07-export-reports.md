@@ -58,7 +58,7 @@ Câu hỏi, đáp án SV, đúng/sai (MCQ), điểm + nhận xét (TL). Dùng kh
 | `PENDING` + `OUT_OF_RANGE_NEAR` | **Chờ xác nhận vị trí (hơi xa)** | |
 | `PENDING` + `NO_GPS` / `LOW_ACCURACY` | **Chờ xác nhận vị trí** | |
 | `UNEXCUSED` + `OUT_OF_RANGE` | Nghỉ không phép *(ngoài phạm vi)* | |
-| cờ `NEW_DEVICE` | Thiết bị mới | cột Cờ |
+| cờ `NEW_DEVICE` | Thiết bị mới *(chưa duyệt / đã duyệt)* — khi `cross-session-enforce=false` (D7) luôn tự ghi nhận nên chỉ in "Thiết bị mới" | cột Cờ |
 | cờ `DEVICE_DUP`, `DEVICE_CONFLICT`, `NOT_IN_ROSTER` | Trùng thiết bị · Xung đột thiết bị · Không còn trong danh sách | cột Cờ |
 - Khi GV đã đặt trạng thái thủ công cho ô `PENDING`: cột **Trạng thái** hiển thị trạng thái GV chọn; cột **Ghi chú** ghi lý do (từ `audit_log`/`note`), vẫn giữ nhãn gốc ở cột Khuôn mặt/Cờ để truy vết.
 
@@ -75,7 +75,3 @@ R3 thêm cột **Khuôn mặt** (kèm số lần quét lại giữa giờ thất
 - T15: SV từ chối camera → file ghi **Thiếu quét khuôn mặt**, vẫn xuất được khi `REVIEW`, nhưng **không** chốt được buổi.
 - 3 định dạng: tiếng Việt có dấu đúng ở các nhãn mới; nhãn giống hệt giữa Excel/PDF/Word; màu `PENDING` khớp UI.
 - `NoFaceLeakTest`: file xuất **không** chứa ảnh, vector, hay `face_score`.
-
-## Đợt R — lưu ý bổ sung cho xuất báo cáo
-- **Không còn SV vãng lai** (D22): bỏ ghi chú "Sinh viên vãng lai" ở bảng điểm danh buổi và dấu "(*)" cạnh họ tên ở bảng tổng hợp (R1.8); `AttendanceExportTest` cập nhật theo.
-- **Lịch sử thiết bị & khuôn mặt (B7) KHÔNG đưa vào file xuất** (Excel/PDF/Word): chỉ xem ở màn Rà soát của GV. File xuất chỉ giữ nhãn trạng thái đã có (vd "Thiếu quét khuôn mặt" khi chưa xử lý).

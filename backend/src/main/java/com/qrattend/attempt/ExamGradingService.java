@@ -87,7 +87,6 @@ public class ExamGradingService {
                     .studentId(a.getStudentId())
                     .studentCode(a.getStudentCode())
                     .fullName(a.getFullName())
-                    .isGuest(a.getIsGuest())
                     .status(a.getStatus())
                     .submitReason(a.getSubmitReason())
                     .submittedAt(a.getSubmittedAt())
@@ -99,6 +98,9 @@ public class ExamGradingService {
                     .essayScore(a.getEssayScore())
                     .totalScore(a.getTotalScore())
                     .gradingStatus(a.getGradingStatus())
+                    .deviceClass(a.getDeviceClass())
+                    .deviceChanged(Boolean.TRUE.equals(a.getDeviceChanged()))
+                    .faceStatus(a.getFaceStatus())
                     .build());
         }
 
@@ -196,8 +198,10 @@ public class ExamGradingService {
                 .examId(exam.getId())
                 .studentCode(attempt.getStudentCode())
                 .fullName(attempt.getFullName())
-                .isGuest(attempt.getIsGuest())
                 .status(attempt.getStatus())
+                .deviceClass(attempt.getDeviceClass())
+                .deviceChanged(Boolean.TRUE.equals(attempt.getDeviceChanged()))
+                .faceStatus(attempt.getFaceStatus())
                 .submitReason(attempt.getSubmitReason())
                 .submittedAt(attempt.getSubmittedAt())
                 .violationCount(attempt.getViolationCount())

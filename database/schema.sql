@@ -3,8 +3,7 @@
 -- MySQL 8 · utf8mb4 · InnoDB · chạy THỦ CÔNG (ứng dụng chỉ validate).
 -- Quy tắc: sửa trực tiếp file này; ghi thay đổi ngắn ở database/SQL-NOTES.md.
 --          KHÔNG tạo schema_v2.sql / 1.sql / 2.sql.
--- Trạng thái: DRAFT thiết kế (2026-10-24) · rev3 (2026-10-25): subject.total_sessions, bỏ geo_* khỏi course_section
---            · rev6 (2026-10-28): attendance_record.flags VARCHAR(160) (cờ cộng dồn, R1.4)
+-- Trạng thái: rev6 (2026-10-28, Đợt R): QR xoay, mã phòng active_join_code, thiết bị student_device, khuôn mặt face_*, version, client_seq, bỏ exam.allow_unlisted
 -- =====================================================================
 
 -- DROP DATABASE IF EXISTS qr_attend_exam;   -- bỏ comment nếu muốn tạo lại từ đầu (MẤT DỮ LIỆU)
@@ -136,13 +135,17 @@ CREATE TABLE IF NOT EXISTS attendance_session (
   title              VARCHAR(150) NULL,
   status             VARCHAR(20) NOT NULL DEFAULT 'DRAFT',   -- DRAFT|OPEN|REVIEW|FINALIZED
   qr_token           CHAR(32) NULL UNIQUE,
-  join_code          CHAR(6)  NULL,                           -- hiển thị dưới QR (chưa dùng nhập)
+  join_code          CHAR(6)  NULL,                           -- mã phòng 6 số (duy nhất toàn hệ thống khi đang mở, quản lý qua active_join_code)
+  qr_rotate_seconds  INT NOT NULL DEFAULT 30,                 -- chu kỳ xoay QR điểm danh (giây; 0 = QR cố định)
+  allow_manual_code  TINYINT(1) NOT NULL DEFAULT 1,           -- 1 = cho phép nhập mã 6 số thủ công; 0 = chỉ quét QR
+  room_label         VARCHAR(80) NULL,                        -- tên ca/phòng hiển thị lớn cạnh QR
   late_after         DATETIME(3) NULL,
   geo_required       TINYINT(1) NOT NULL DEFAULT 1,           -- bắt buộc kiểm tra vị trí khi điểm danh
   geo_lat            DECIMAL(9,6) NULL,                       -- toạ độ phòng học của BUỔI NÀY (giảng viên tự đặt trong "Vào phòng")
   geo_lng            DECIMAL(9,6) NULL,
   geo_radius_m       INT NOT NULL DEFAULT 20,                 -- bán kính cho phép (m)
   geo_max_accuracy_m INT NOT NULL DEFAULT 30,                 -- sai số GPS tối đa chấp nhận (m); lớn hơn → PENDING
+  desktop_policy     VARCHAR(10) NOT NULL DEFAULT 'PENDING',  -- PENDING | RELAXED | BLOCK cho máy tính/laptop
   opened_at          DATETIME(3) NULL,
   completed_at       DATETIME(3) NULL,
   finalized_at       DATETIME(3) NULL,
@@ -164,18 +167,21 @@ CREATE TABLE IF NOT EXISTS attendance_record (
   full_name      VARCHAR(100) NOT NULL,
   status         VARCHAR(20)  NOT NULL,                 -- PRESENT|LATE|EXCUSED|UNEXCUSED|PENDING (PENDING = ô trống chờ GV quyết định)
   source         VARCHAR(20)  NOT NULL,                 -- QR|MANUAL|AUTO_ABSENT
-  is_guest       TINYINT(1)   NOT NULL DEFAULT 0,
   checked_in_at  DATETIME(3) NULL,
   device_id      VARCHAR(64) NULL,
   ip_address     VARCHAR(45) NULL,
   user_agent     VARCHAR(255) NULL,
+  device_class   VARCHAR(10) NULL,                      -- phone | tablet | desktop | unknown (server suy từ User-Agent)
   lat            DECIMAL(9,6) NULL,                     -- vị trí SV lúc điểm danh (không theo dõi liên tục)
   lng            DECIMAL(9,6) NULL,
   accuracy_m     INT NULL,
   distance_m     INT NULL,                              -- khoảng cách tới lớp học
-  flags          VARCHAR(160) NULL,                     -- cờ CỘNG DỒN (không ghi đè): DEVICE_DUP | DEVICE_CONFLICT | OUT_OF_RANGE | NO_GPS | LOW_ACCURACY | ... (R1.4)
+  flags          VARCHAR(160) NULL,                     -- DEVICE_DUP | DEVICE_CONFLICT | NEW_DEVICE | OUT_OF_RANGE_NEAR | OUT_OF_RANGE | NO_GPS | LOW_ACCURACY | NOT_IN_ROSTER
+  face_status    VARCHAR(16) NULL,                      -- OK | ENROLLED | FACE_MISSING | FACE_FAILED | FACE_EXEMPT
+  face_score     DECIMAL(5,4) NULL,
   note           VARCHAR(255) NULL,
   updated_by     BIGINT NULL,
+  version        BIGINT NOT NULL DEFAULT 0,             -- @Version optimistic locking
   created_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   UNIQUE KEY uq_ar (session_id, student_code),
@@ -199,6 +205,8 @@ CREATE TABLE IF NOT EXISTS exam (
   close_at                DATETIME(3) NULL,
   join_token              CHAR(32) NULL UNIQUE,
   join_code               CHAR(6)  NULL,
+  allow_manual_code       TINYINT(1) NOT NULL DEFAULT 1,
+  room_label              VARCHAR(80) NULL,
   shuffle_questions       TINYINT(1) NOT NULL DEFAULT 1,
   shuffle_options         TINYINT(1) NOT NULL DEFAULT 1,
   answers_hidden          TINYINT(1) NOT NULL DEFAULT 1,
@@ -214,7 +222,8 @@ CREATE TABLE IF NOT EXISTS exam (
   geo_lng                 DECIMAL(9,6) NULL,
   geo_radius_m            INT NOT NULL DEFAULT 20,
   geo_max_accuracy_m      INT NOT NULL DEFAULT 30,
-  allow_unlisted          TINYINT(1) NOT NULL DEFAULT 0,
+  desktop_policy          VARCHAR(10) NOT NULL DEFAULT 'PENDING',
+  face_recheck_count      TINYINT NOT NULL DEFAULT 0,           -- 0..5 lần quét lại ngẫu nhiên trong giờ thi
   started_at              DATETIME(3) NULL,
   ended_at                DATETIME(3) NULL,
   finalized_at            DATETIME(3) NULL,
@@ -260,7 +269,6 @@ CREATE TABLE IF NOT EXISTS exam_attempt (
   student_id       BIGINT NULL,
   student_code     VARCHAR(30)  NOT NULL,
   full_name        VARCHAR(100) NOT NULL,
-  is_guest         TINYINT(1) NOT NULL DEFAULT 0,
   status           VARCHAR(20) NOT NULL DEFAULT 'JOINED',  -- JOINED|IN_PROGRESS|SUBMITTED|HOLD|DENIED
   submit_reason    VARCHAR(20) NULL,                       -- MANUAL|TIME_UP|FORCED_BY_TEACHER|VIOLATION_LIMIT|EXAM_ENDED
   token_hash       CHAR(64) NOT NULL UNIQUE,               -- SHA-256 của attempt token
@@ -268,12 +276,18 @@ CREATE TABLE IF NOT EXISTS exam_attempt (
   device_id        VARCHAR(64) NULL,
   ip_address       VARCHAR(45) NULL,
   user_agent       VARCHAR(255) NULL,
+  device_class     VARCHAR(10) NULL,                        -- phone | tablet | desktop | unknown
+  first_join_ip    VARCHAR(45) NULL,
+  first_join_ua    VARCHAR(255) NULL,
+  device_changed   TINYINT(1) NOT NULL DEFAULT 0,          -- 1 = thiết bị đã thay đổi so với lần đầu (R12.2)
   lat              DECIMAL(9,6) NULL,                      -- vị trí lúc vào thi
   lng              DECIMAL(9,6) NULL,
   accuracy_m       INT NULL,
   distance_m       INT NULL,
-  geo_flag         VARCHAR(20) NULL,                       -- NULL=OK | NO_GPS | LOW_ACCURACY | OUT_OF_RANGE (HOLD)
+  geo_flag         VARCHAR(20) NULL,                       -- NULL=OK | NO_GPS | LOW_ACCURACY | OUT_OF_RANGE_NEAR | OUT_OF_RANGE (HOLD)
   geo_override     TINYINT(1) NOT NULL DEFAULT 0,          -- GV cho phép vào dù chưa đạt vị trí
+  face_status      VARCHAR(16) NULL,                       -- OK | ENROLLED | FACE_MISSING | FACE_FAILED | FACE_EXEMPT
+  face_score       DECIMAL(5,4) NULL,
   shuffle_seed     BIGINT NULL,
   joined_at        DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   started_at       DATETIME(3) NULL,
@@ -288,6 +302,7 @@ CREATE TABLE IF NOT EXISTS exam_attempt (
   essay_score      DECIMAL(7,2) NULL,
   total_score      DECIMAL(7,2) NULL,
   grading_status   VARCHAR(20) NOT NULL DEFAULT 'NONE',    -- NONE|PENDING|GRADED|FINAL
+  version          BIGINT NOT NULL DEFAULT 0,              -- @Version optimistic locking
   UNIQUE KEY uq_attempt (exam_id, student_code),
   KEY ix_attempt_exam (exam_id, status),
   CONSTRAINT fk_att_exam    FOREIGN KEY (exam_id)    REFERENCES exam(id),
@@ -317,6 +332,7 @@ CREATE TABLE IF NOT EXISTS attempt_answer (
   graded_by            BIGINT NULL,
   graded_at            DATETIME(3) NULL,
   answered_at          DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  client_seq           BIGINT NOT NULL DEFAULT 0,
   UNIQUE KEY uq_answer (attempt_id, question_id),
   CONSTRAINT fk_ans_attempt  FOREIGN KEY (attempt_id)  REFERENCES exam_attempt(id) ON DELETE CASCADE,
   CONSTRAINT fk_ans_question FOREIGN KEY (question_id) REFERENCES question(id)
@@ -380,5 +396,65 @@ CREATE TABLE IF NOT EXISTS activity_log (
   KEY ix_al_user (user_id, created_at),
   KEY ix_al_action (action, created_at),
   KEY ix_al_entity (entity_type, entity_id)
+) ENGINE=InnoDB;
+
+-- ---------- 7. Đợt R: Mã phòng toàn cục, Thiết bị & Khuôn mặt ----------
+CREATE TABLE IF NOT EXISTS active_join_code (
+  code        CHAR(6)     NOT NULL PRIMARY KEY,
+  kind        VARCHAR(12) NOT NULL,                 -- ATTENDANCE | EXAM
+  ref_id      BIGINT      NOT NULL,
+  created_at  DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_ajc_ref (kind, ref_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS student_device (
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  student_code  VARCHAR(32) NOT NULL,
+  device_id     VARCHAR(64) NOT NULL,
+  device_class  VARCHAR(16) NOT NULL DEFAULT 'unknown',
+  user_agent    VARCHAR(255) NULL,
+  first_seen_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  last_seen_at  DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  note          VARCHAR(255) NULL,
+  UNIQUE KEY uq_student_device_code_dev (student_code, device_id),
+  KEY ix_sd_device (device_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS face_profile (
+  id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+  student_code    VARCHAR(32)  NOT NULL UNIQUE,
+  template_enc    VARBINARY(2500) NOT NULL,
+  ref_image_enc   VARCHAR(255) NULL,
+  enrolled_at     DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  enrolled_source VARCHAR(32)  NOT NULL DEFAULT 'FIRST_ATTENDANCE',
+  reset_by        BIGINT       NULL,
+  reset_at        DATETIME(3)  NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS face_check (
+  id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+  kind            VARCHAR(16) NOT NULL,               -- ATTENDANCE | EXAM | EXAM_RECHECK
+  ref_id          BIGINT      NOT NULL,
+  student_code    VARCHAR(32) NOT NULL,
+  status          VARCHAR(16) NOT NULL,               -- ENROLLED | VERIFIED | MISMATCH | MISSING | EXEMPT
+  score           DECIMAL(5,4) NULL,
+  reason          VARCHAR(64) NULL,
+  override_by     BIGINT      NULL,
+  override_action VARCHAR(16) NULL,
+  override_note   VARCHAR(255) NULL,
+  checked_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY ix_fc_ref (kind, ref_id, student_code)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS face_exemption (
+  id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+  student_code      VARCHAR(32) NOT NULL,
+  course_section_id BIGINT      NOT NULL,
+  scope             VARCHAR(16) NOT NULL DEFAULT 'SEMESTER', -- TODAY | SEMESTER
+  expires_at        DATETIME(3) NULL,
+  reason            VARCHAR(255) NOT NULL,
+  created_by        BIGINT      NOT NULL,
+  created_at        DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_face_exemption (student_code, course_section_id)
 ) ENGINE=InnoDB;
 -- Kết thúc schema.sql

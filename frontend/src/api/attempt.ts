@@ -10,18 +10,27 @@ export interface PublicExamInfoDto {
   rules?: string;
   geoRequired: boolean;
   geoRadiusM: number;
+  roomLabel?: string;
+  desktopPolicy?: string;
+  faceEnabled?: boolean;
+  faceRecheckCount?: number;
+  captureNonce?: string;
   maxViolations?: number;
   serverNow: string;
   courseSectionName: string;
+  subjectName?: string;
+  className?: string;
 }
 
 export interface JoinExamRequest {
   studentCode: string;
-  fullName: string; // B1: bắt buộc, phải khớp danh sách lớp
+  fullName: string;
   deviceId: string;
   lat?: number;
   lng?: number;
   accuracyM?: number;
+  faceImage?: string;
+  captureNonce?: string;
 }
 
 export interface StudentQuestionOptionDto {
@@ -46,7 +55,13 @@ export interface AttemptInfoDto {
   studentCode: string;
   fullName: string;
   status: 'JOINED' | 'HOLD' | 'IN_PROGRESS' | 'SUBMITTED' | 'DENIED';
-  geoFlag?: 'OK' | 'NO_GPS' | 'LOW_ACCURACY' | 'OUT_OF_RANGE';
+  geoFlag?: 'OK' | 'NO_GPS' | 'LOW_ACCURACY' | 'OUT_OF_RANGE' | 'DESKTOP_NO_GPS';
+  deviceClass?: string;
+  faceStatus?: string;
+  roomLabel?: string;
+  desktopPolicy?: string;
+  faceEnabled?: boolean;
+  faceRecheckCount?: number;
   joinedAt: string;
   startedAt?: string;
   expiresAt?: string;
@@ -71,12 +86,21 @@ export interface JoinExamResponse {
 export interface SaveAnswerRequest {
   selectedOptionIds?: number[];
   essayText?: string;
+  clientSeq?: number;
 }
 
 export interface SaveAnswerResponse {
   questionId: number;
   answeredCount: number;
+  clientSeq?: number;
   savedAt: string;
+}
+
+export interface AnswerPayload {
+  questionId: number;
+  selectedOptionIds?: number[];
+  essayText?: string;
+  clientSeq?: number;
 }
 
 export interface RetryLocationRequest {
@@ -87,6 +111,7 @@ export interface RetryLocationRequest {
 
 export interface SubmitExamRequest {
   reason?: string;
+  answers?: AnswerPayload[];
 }
 
 export interface SubmitExamResponse {
@@ -111,6 +136,8 @@ export interface LobbyStudentDto {
   fullName: string;
   status: 'JOINED' | 'HOLD' | 'IN_PROGRESS' | 'SUBMITTED' | 'DENIED';
   geoFlag?: string;
+  deviceClass?: string;
+  faceStatus?: string;
   distanceM?: number;
   accuracyM?: number;
   joinedAt: string;
@@ -207,6 +234,11 @@ export async function getLobby(id: number): Promise<LobbyStudentDto[]> {
 
 export async function allowEntry(examId: number, attemptId: number): Promise<LobbyStudentDto> {
   const res = await api.post<LobbyStudentDto>(`/exams/${examId}/attempts/${attemptId}/allow-entry`);
+  return res.data;
+}
+
+export async function allowAllHoldEntries(examId: number, reason?: string): Promise<LobbyStudentDto[]> {
+  const res = await api.post<LobbyStudentDto[]>(`/exams/${examId}/monitor/hold/approve-all`, { reason });
   return res.data;
 }
 
@@ -318,4 +350,18 @@ export async function extendStudent(examId: number, attemptId: number, minutes: 
 export async function resetAttempt(examId: number, attemptId: number): Promise<void> {
   await api.post(`/exams/${examId}/attempts/${attemptId}/reset`);
 }
+
+export async function requestDeviceUnlock(
+  tokenOrCode: string,
+  payload: { studentCode: string; fullName?: string; deviceId: string; reason?: string }
+): Promise<{ message: string; attemptId: number }> {
+  const res = await api.post<{ message: string; attemptId: number }>(`/public/exams/${tokenOrCode}/request-device-unlock`, payload);
+  return res.data;
+}
+
+export async function approveDeviceReset(examId: number, attemptId: number): Promise<LobbyStudentDto> {
+  const res = await api.post<LobbyStudentDto>(`/exams/${examId}/attempts/${attemptId}/approve-device-reset`);
+  return res.data;
+}
+
 

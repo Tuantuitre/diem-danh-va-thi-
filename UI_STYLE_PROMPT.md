@@ -460,7 +460,7 @@ Tạo `styles/element-overrides.scss` (nhập **sau** `element-plus/dist/index.c
 |---|---|
 | Buổi điểm danh | `DRAFT` xám · `OPEN` xanh lá + pulse · `REVIEW` xanh dương (info) · `FINALIZED` tím (`--c-violet` soft) |
 | Bài thi | `DRAFT` xám · `PUBLISHED` info · `RUNNING` xanh lá + pulse · `ENDED` xám đậm (`--c-dark` soft) · `GRADING` vàng · `FINALIZED` tím |
-| Lượt thi | `JOINED` info · `HOLD` cam · `IN_PROGRESS` xanh lá · `SUBMITTED` xanh ngọc (`--c-teal` soft) · `DENIED` đỏ outline · `NOT_ADMITTED` xám outline |
+| Lượt thi | `JOINED` info · `HOLD` cam · `IN_PROGRESS` xanh lá · `SUBMITTED` xanh ngọc (`--c-teal` soft) · `DENIED` đỏ outline |
 | Chấm | `Chưa chấm` vàng · `Đã chấm` xanh lá · `FINAL` tím |
 | Tài khoản | Hoạt động xanh lá · Khoá tạm cam · Bị khoá đỏ |
 

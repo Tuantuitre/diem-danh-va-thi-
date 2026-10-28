@@ -20,8 +20,6 @@ public class StudentService {
 
     private final StudentRepository studentRepository;
     private final ClassStudentRepository classStudentRepository;
-    /** R1.5: báo cho attendance biết danh sách lớp đổi (phát đồng bộ, cùng transaction). */
-    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public PageResponse<StudentDto> getStudents(String q, Long classId, String term, Long subjectId,
@@ -102,19 +100,8 @@ public class StudentService {
         student = studentRepository.save(student);
 
         if (request.getClassId() != null) {
-            // R1.5: đổi lớp = xoá khỏi các lớp cũ (trừ lớp mới) + thêm vào lớp mới → đánh dấu / gỡ cờ tương ứng
-            List<Long> oldClassIds = classStudentRepository.findClassIdsByStudentId(student.getId());
-            Long newClassId = request.getClassId();
             classStudentRepository.deleteByStudentId(student.getId());
-            classStudentRepository.save(new ClassStudent(new ClassStudentId(newClassId, student.getId())));
-            for (Long oldId : oldClassIds) {
-                if (!oldId.equals(newClassId)) {
-                    eventPublisher.publishEvent(new RosterChangedEvent(oldId, student.getId(), student.getStudentCode(), true));
-                }
-            }
-            if (!oldClassIds.contains(newClassId)) {
-                eventPublisher.publishEvent(new RosterChangedEvent(newClassId, student.getId(), student.getStudentCode(), false));
-            }
+            classStudentRepository.save(new ClassStudent(new ClassStudentId(request.getClassId(), student.getId())));
         }
 
         StudentDto dto = StudentDto.from(student);
@@ -130,13 +117,8 @@ public class StudentService {
         Student student = studentRepository.findById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy sinh viên có ID: " + id));
 
-        List<Long> oldClassIds = classStudentRepository.findClassIdsByStudentId(id);
         classStudentRepository.deleteByStudentId(id);
         studentRepository.delete(student);
-        // R1.5: SV bị xoá hẳn → bản ghi điểm danh chưa chốt ở mọi lớp của SV được đánh dấu (MSSV còn trên bản ghi)
-        for (Long classId : oldClassIds) {
-            eventPublisher.publishEvent(new RosterChangedEvent(classId, id, student.getStudentCode(), true));
-        }
     }
 }
 

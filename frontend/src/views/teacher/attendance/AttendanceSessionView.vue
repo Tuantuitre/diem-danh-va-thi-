@@ -129,49 +129,61 @@
         <StatCard variant="gradient" gradientType="cyan" label="Tổng bản ghi" :value="stats.total" subLabel="Đã ghi nhận" />
       </div>
 
-      <!-- Banner cảnh báo còn ô trống ở REVIEW -->
-      <div v-if="session.status === 'REVIEW' && stats.pending > 0" class="pending-warning-banner">
+      <!-- Banner cảnh báo còn ô trống ở OPEN hoặc REVIEW (BA-T1 / NEW-019) -->
+      <div v-if="session.status !== 'FINALIZED' && stats.pending > 0" class="pending-warning-banner">
         <el-icon class="banner-icon"><WarningFilled /></el-icon>
         <div class="banner-body">
           <div class="banner-title">
-            Còn <strong>{{ stats.pending }}</strong> ô chưa quyết định trạng thái (PENDING)!
+            Còn <strong>{{ stats.pending }}</strong> sinh viên đang ở trạng thái chờ xử lý (PENDING)!
           </div>
           <div class="banner-desc">
             Quy định hệ thống: Vui lòng chọn trạng thái (Có mặt / Trễ / Phép / Vắng) cho tất cả sinh viên PENDING trước khi Chốt buổi.
           </div>
         </div>
         <div class="banner-actions">
-          <el-button size="small" type="success" plain @click="batchResolvePending('PRESENT')">
-            Duyệt tất cả Có mặt
+          <el-button size="small" type="primary" @click="openBatchResolveDialog('PRESENT')">
+            Duyệt nhanh {{ stats.pending }} SV chờ xử lý
           </el-button>
-          <el-button size="small" type="danger" plain @click="batchResolvePending('UNEXCUSED')">
-            Gán tất cả Vắng
+          <el-button size="small" type="success" plain @click="openBatchResolveDialog('PRESENT')">
+            Tất cả Có mặt
           </el-button>
-        </div>
-      </div>
-
-      <!-- R1.5: SV bị xoá khỏi danh sách lớp sau khi đã điểm danh (cờ NOT_IN_ROSTER) -->
-      <div v-if="session.status !== 'FINALIZED' && notInRosterRecords.length > 0" class="pending-warning-banner roster-warning-banner">
-        <el-icon class="banner-icon"><WarningFilled /></el-icon>
-        <div class="banner-body">
-          <div class="banner-title">
-            <strong>{{ notInRosterRecords.length }}</strong> sinh viên đã bị xoá khỏi danh sách lớp sau khi điểm danh
-          </div>
-          <div class="banner-desc">
-            {{ notInRosterRecords.map((r) => r.studentCode).join(', ') }} — hệ thống không tự đổi trạng thái. Hãy kiểm tra và xóa hoặc giữ bản ghi trước khi Chốt buổi.
-          </div>
+          <el-button size="small" type="warning" plain @click="openBatchResolveDialog('LATE')">
+            Tất cả Đi trễ
+          </el-button>
+          <el-button size="small" type="danger" plain @click="openBatchResolveDialog('UNEXCUSED')">
+            Tất cả Vắng KP
+          </el-button>
         </div>
       </div>
 
       <!-- 2 Cột: Trái QrCard, Phải Bảng Live -->
       <div class="attendance-main-grid">
         <div class="grid-left">
+          <RotatingQrCard
+            v-if="qrDetails"
+            :join-url="qrDetails.joinUrl || joinUrl"
+            :join-code="qrDetails.joinCode || session.joinCode"
+            :rotating="Boolean(qrDetails.rotating)"
+            :rotate-seconds="qrDetails.rotateSeconds || 30"
+            :subject-name="qrDetails.subjectName || session.subjectName"
+            :class-name="qrDetails.className || session.className"
+            :room-label="qrDetails.roomLabel || session.roomLabel"
+            :qr-url-warning="qrDetails.qrUrlWarning"
+            @refresh="refreshQrDetails"
+          />
           <QrCard
+            v-else
             :joinUrl="joinUrl"
             :joinCode="session.joinCode || '------'"
             :status="session.status"
             :showPresent="session.status === 'OPEN'"
             @present="$router.push(`/attendance/${session.id}/present`)"
+          />
+
+          <GeoStatsChart
+            :stats="geoStats"
+            :current-radius-m="session.geoRadiusM"
+            @apply-radius="handleApplyRecommendedRadius"
           />
 
           <div class="session-info-card">
@@ -247,19 +259,19 @@
                 </template>
               </el-table-column>
 
-              <el-table-column label="Vị trí & Khoảng cách" width="180">
+              <el-table-column label="Vị trí & Thiết bị" width="210">
                 <template #default="{ row }">
                   <div class="geo-status-cell">
-                    <span v-if="hasRecordFlag(row.flags, 'OUT_OF_RANGE')" class="text-orange">
+                    <span v-if="row.flags && row.flags.includes('OUT_OF_RANGE')" class="text-orange">
                       ⚠️ Ngoài phạm vi ({{ row.distanceM }}m)
                     </span>
-                    <span v-else-if="hasRecordFlag(row.flags, 'OUT_OF_RANGE_NEAR')" class="text-yellow">
-                      ⚠️ Hơi xa ({{ row.distanceM }}m) — chờ GV quyết
+                    <span v-else-if="row.flags && row.flags.includes('DESKTOP_NO_GPS')" class="text-yellow">
+                      💻 Máy tính chờ duyệt
                     </span>
-                    <span v-else-if="hasRecordFlag(row.flags, 'NO_GPS')" class="text-muted">
+                    <span v-else-if="row.flags && row.flags.includes('NO_GPS')" class="text-muted">
                       ❌ Không có GPS
                     </span>
-                    <span v-else-if="hasRecordFlag(row.flags, 'LOW_ACCURACY')" class="text-yellow">
+                    <span v-else-if="row.flags && row.flags.includes('LOW_ACCURACY')" class="text-yellow">
                       ⚠️ Sai số GPS lớn
                     </span>
                     <span v-else-if="row.distanceM != null" class="text-success">
@@ -269,14 +281,19 @@
                       {{ row.source === 'AUTO_ABSENT' ? 'Tự động vắng' : 'Thủ công' }}
                     </span>
 
+                    <div style="margin-top: 3px; display: flex; flex-wrap: wrap; gap: 4px;">
+                      <el-tag v-if="row.deviceClass" size="small" type="info">{{ row.deviceClass }}</el-tag>
+                      <el-tag
+                        v-if="row.faceStatus"
+                        size="small"
+                        :type="row.faceStatus === 'VERIFIED' || row.faceStatus === 'ENROLLED' ? 'success' : (row.faceStatus === 'EXEMPT' ? 'info' : 'warning')"
+                      >
+                        Mặt: {{ row.faceStatus }}
+                      </el-tag>
+                    </div>
+
                     <span v-if="row.flags && row.flags.includes('DEVICE_DUP')" class="dup-badge">
                       Trùng thiết bị!
-                    </span>
-                    <span v-if="row.flags && row.flags.includes('DEVICE_CONFLICT')" class="dup-badge">
-                      Đổi thiết bị trong buổi!
-                    </span>
-                    <span v-if="row.flags && row.flags.includes('NOT_IN_ROSTER')" class="dup-badge">
-                      Đã bị xoá khỏi danh sách lớp!
                     </span>
                   </div>
                 </template>
@@ -358,6 +375,54 @@
         <el-button @click="manualAddModalVisible = false">Huỷ</el-button>
         <el-button type="primary" :loading="addingRecord" @click="handleManualAddRecord">
           Lưu sinh viên
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- Modal Duyệt Nhanh Hàng Loạt PENDING (BA-T1 / NEW-019) -->
+    <el-dialog
+      v-model="batchResolveModalVisible"
+      :title="`Duyệt hàng loạt ${stats.pending} sinh viên chờ xử lý (PENDING)`"
+      width="500px"
+      destroy-on-close
+    >
+      <el-form label-position="top">
+        <el-form-item label="Chuyển tất cả bản ghi PENDING sang trạng thái *" required>
+          <el-radio-group v-model="batchResolveForm.targetStatus" size="default">
+            <el-radio-button value="PRESENT">Có mặt (PRESENT)</el-radio-button>
+            <el-radio-button value="LATE">Đi trễ (LATE)</el-radio-button>
+            <el-radio-button value="EXCUSED">Có phép (EXCUSED)</el-radio-button>
+            <el-radio-button value="UNEXCUSED">Vắng KP (UNEXCUSED)</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item label="Gợi ý lý do nhanh (bấm để chọn)">
+          <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+            <el-tag
+              v-for="preset in batchReasonPresets"
+              :key="preset"
+              effect="plain"
+              style="cursor: pointer;"
+              @click="batchResolveForm.note = preset"
+            >
+              + {{ preset }}
+            </el-tag>
+          </div>
+        </el-form-item>
+
+        <el-form-item label="Lý do xử lý hàng loạt (lưu vào Audit Log) *" required>
+          <el-input
+            v-model="batchResolveForm.note"
+            type="textarea"
+            :rows="2"
+            placeholder="Nhập lý do duyệt hàng loạt..."
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchResolveModalVisible = false">Huỷ</el-button>
+        <el-button type="primary" :loading="batchResolving" @click="submitBatchResolve">
+          Xác nhận xử lý ({{ stats.pending }} SV)
         </el-button>
       </template>
     </el-dialog>
@@ -503,6 +568,8 @@ import { useRoute, useRouter } from 'vue-router';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import StatCard from '@/components/ui/StatCard.vue';
 import QrCard from '@/components/ui/QrCard.vue';
+import RotatingQrCard from '@/components/ui/RotatingQrCard.vue';
+import GeoStatsChart from '@/components/ui/GeoStatsChart.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import {
   FullScreen, Check, Lock, Unlock, WarningFilled, Plus,
@@ -514,8 +581,10 @@ import {
   attendanceApi,
   type AttendanceSessionDto,
   type AttendanceRecordDto,
-  type AttendanceSummaryResponse
+  type AttendanceSummaryResponse,
+  type SessionQrResponse
 } from '@/api/attendance';
+import { geoStatsApi, type GeoStatsResponse } from '@/api/face';
 import { formatTerm } from '@/utils/term';
 import { useAttendanceSocket, type SocketEventEnvelope } from '@/composables/useAttendanceSocket';
 import dayjs from 'dayjs';
@@ -529,7 +598,43 @@ const finalizing = ref(false);
 const exporting = ref(false);
 const session = ref<AttendanceSessionDto | null>(null);
 const records = ref<AttendanceRecordDto[]>([]);
+const qrDetails = ref<SessionQrResponse | null>(null);
+const geoStats = ref<GeoStatsResponse | null>(null);
 const newlyAddedIds = ref<Set<number>>(new Set());
+
+async function refreshQrDetails() {
+  if (!session.value || session.value.status !== 'OPEN') return;
+  try {
+    const res = await attendanceApi.getQrInfo(sessionId);
+    qrDetails.value = res.data;
+  } catch {
+    // ignore
+  }
+}
+
+async function refreshGeoStats() {
+  try {
+    const res = await geoStatsApi.getSessionGeoStats(sessionId);
+    geoStats.value = res.data;
+  } catch {
+    // ignore
+  }
+}
+
+async function handleApplyRecommendedRadius(radiusM: number) {
+  if (!session.value) return;
+  try {
+    const res = await attendanceApi.updateLocation(sessionId, {
+      geoRadiusM: radiusM,
+      geoLat: session.value.geoLat,
+      geoLng: session.value.geoLng,
+    });
+    session.value = res.data;
+    ElMessage.success(`Đã áp dụng bán kính ${radiusM}m`);
+  } catch (err: any) {
+    ElMessage.error(err.message || 'Không thể cập nhật bán kính');
+  }
+}
 
 async function handleExportSession(format: string) {
   exporting.value = true;
@@ -591,11 +696,6 @@ const stats = computed(() => {
   };
 });
 
-// R1.5: bản ghi của SV đã bị xoá khỏi danh sách lớp sau khi điểm danh (GV rà soát trước khi Chốt)
-const notInRosterRecords = computed(() =>
-  records.value.filter((r) => !!r.flags && r.flags.split(',').includes('NOT_IN_ROSTER'))
-);
-
 const filteredRecords = computed(() => {
   return records.value.filter((r) => {
     const matchStatus = filterStatus.value === 'ALL' || r.status === filterStatus.value;
@@ -637,36 +737,6 @@ function handleSocketEvent(event: SocketEventEnvelope) {
     }
   } else if (event.type === 'RECORD_DELETED') {
     records.value = records.value.filter((r) => r.id !== event.data.recordId);
-  } else if (event.type === 'DEVICE_ALERT') {
-    // R1.4b / R12.4: SV điểm danh lại bằng thiết bị khác — chỉ báo cho GV, không chặn
-    ElMessage({
-      type: 'warning',
-      showClose: true,
-      duration: 8000,
-      message: event.data?.message || `MSSV ${event.data?.studentCode ?? ''} đổi thiết bị`,
-    });
-  } else if (event.type === 'ROSTER_CHANGED') {
-    // R1.5: danh sách lớp đổi ở SV đã điểm danh — bản ghi đã được RECORD_UPDATED cập nhật; tải lại qua REST
-    // (REST là nguồn sự thật) để chắc chắn không lỡ sự kiện, rồi báo cho GV
-    const removed = !!event.data?.removed;
-    ElMessage({
-      type: removed ? 'warning' : 'info',
-      showClose: true,
-      duration: 8000,
-      message: removed
-        ? `${event.data?.studentCode ?? ''} đã bị xoá khỏi danh sách lớp sau khi điểm danh`
-        : `${event.data?.studentCode ?? ''} được thêm lại vào danh sách lớp`,
-    });
-    void reloadRecords();
-  }
-}
-
-async function reloadRecords() {
-  try {
-    const recRes = await attendanceApi.getRecords(sessionId);
-    records.value = recRes.data;
-  } catch {
-    // lần tải sau (hoặc event kế tiếp) sẽ đồng bộ lại
   }
 }
 
@@ -679,6 +749,7 @@ async function loadData() {
     ]);
     session.value = sessRes.data;
     records.value = recRes.data;
+    await Promise.all([refreshQrDetails(), refreshGeoStats()]);
   } catch (err: any) {
     ElMessage.error(err.message || 'Lỗi khi tải thông tin buổi điểm danh');
   } finally {
@@ -897,20 +968,52 @@ async function handleRecordStatusChange(row: AttendanceRecordDto) {
   }
 }
 
-async function batchResolvePending(targetStatus: 'PRESENT' | 'UNEXCUSED') {
-  const pendingRecords = records.value.filter((r) => r.status === 'PENDING');
-  if (pendingRecords.length === 0) return;
+const batchResolveModalVisible = ref(false);
+const batchResolving = ref(false);
+const batchResolveForm = ref({
+  targetStatus: 'PRESENT' as 'PRESENT' | 'LATE' | 'EXCUSED' | 'UNEXCUSED',
+  note: 'Có mặt tại lớp, sóng GPS phòng học yếu',
+});
+const batchReasonPresets = [
+  'Có mặt tại lớp, sóng GPS phòng học yếu',
+  'Giảng viên điểm danh xác nhận trực tiếp tại lớp',
+  'Sinh viên dùng laptop tại phòng máy thực hành',
+  'Quét ngoài phạm vi / không có mặt tại phòng học',
+];
 
+function openBatchResolveDialog(defaultStatus: 'PRESENT' | 'LATE' | 'EXCUSED' | 'UNEXCUSED' = 'PRESENT') {
+  batchResolveForm.value.targetStatus = defaultStatus;
+  if (defaultStatus === 'UNEXCUSED') {
+    batchResolveForm.value.note = 'Quét ngoài phạm vi / không có mặt tại phòng học';
+  } else {
+    batchResolveForm.value.note = 'Có mặt tại lớp, sóng GPS phòng học yếu';
+  }
+  batchResolveModalVisible.value = true;
+}
+
+async function submitBatchResolve() {
+  const note = batchResolveForm.value.note.trim();
+  if (!note) {
+    ElMessage.warning('Vui lòng nhập lý do xử lý hàng loạt');
+    return;
+  }
+  batchResolving.value = true;
   try {
-    await Promise.all(
-      pendingRecords.map((r) => {
-        r.status = targetStatus;
-        return attendanceApi.updateRecord(r.id, { status: targetStatus });
-      })
+    const res = await attendanceApi.batchResolvePending(sessionId, {
+      targetStatus: batchResolveForm.value.targetStatus,
+      note,
+    });
+    const updatedList = res.data || [];
+    const updatedMap = new Map(updatedList.map((u) => [u.id, u]));
+    records.value = records.value.map((r) => updatedMap.get(r.id) || r);
+    batchResolveModalVisible.value = false;
+    ElMessage.success(
+      `Đã duyệt hàng loạt ${updatedList.length} sinh viên PENDING -> ${getStatusLabel(batchResolveForm.value.targetStatus)}`
     );
-    ElMessage.success(`Đã gán ${pendingRecords.length} sinh viên PENDING thành ${getStatusLabel(targetStatus)}`);
   } catch (err: any) {
-    ElMessage.error(err.message || 'Lỗi khi cập nhật hàng loạt');
+    ElMessage.error(err.response?.data?.message || err.message || 'Lỗi khi xử lý hàng loạt');
+  } finally {
+    batchResolving.value = false;
   }
 }
 
@@ -953,11 +1056,6 @@ async function handleManualAddRecord() {
   } finally {
     addingRecord.value = false;
   }
-}
-
-// R1.6: so khớp NGUYÊN cờ (OUT_OF_RANGE là tiền tố của OUT_OF_RANGE_NEAR nên không dùng includes trên chuỗi)
-function hasRecordFlag(flags: string | null | undefined, flag: string): boolean {
-  return !!flags && flags.split(',').some((f) => f.trim() === flag);
 }
 
 function tableRowClassName({ row }: { row: AttendanceRecordDto }) {
@@ -1088,16 +1186,6 @@ onMounted(async () => {
   .banner-actions {
     display: flex;
     gap: 8px;
-  }
-}
-
-.roster-warning-banner {
-  background-color: var(--c-orange-soft);
-  border-left-color: var(--c-orange);
-  color: var(--c-text);
-
-  .banner-icon {
-    color: var(--c-orange);
   }
 }
 

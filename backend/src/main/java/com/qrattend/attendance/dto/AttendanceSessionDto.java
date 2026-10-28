@@ -30,6 +30,10 @@ public class AttendanceSessionDto {
     private String status;
     private String qrToken;
     private String joinCode;
+    private Boolean allowManualCode;
+    private Boolean qrRotating;
+    private String roomLabel;
+    private String desktopPolicy;
     private LocalDateTime lateAfter;
     private Boolean geoRequired;
     private BigDecimal geoLat;
@@ -61,6 +65,10 @@ public class AttendanceSessionDto {
                 .status(s.getStatus())
                 .qrToken(s.getQrToken())
                 .joinCode(s.getJoinCode())
+                .allowManualCode(s.getAllowManualCode())
+                .qrRotating(s.getQrRotating())
+                .roomLabel(s.getRoomLabel())
+                .desktopPolicy(s.getDesktopPolicy())
                 .lateAfter(s.getLateAfter())
                 .geoRequired(s.getGeoRequired())
                 .geoLat(s.getGeoLat())

@@ -31,7 +31,11 @@ export interface ExamDto {
   geoLng?: number;
   geoRadiusM: number;
   geoMaxAccuracyM: number;
-  allowUnlisted: boolean;
+  allowManualCode?: boolean;
+  qrRotating?: boolean;
+  roomLabel?: string;
+  desktopPolicy?: string;
+  faceRecheckCount?: number;
   startedAt?: string;
   endedAt?: string;
   finalizedAt?: string;
@@ -82,7 +86,11 @@ export interface CreateExamRequest {
   geoLng?: number;
   geoRadiusM?: number;
   geoMaxAccuracyM?: number;
-  allowUnlisted?: boolean;
+  allowManualCode?: boolean;
+  qrRotating?: boolean;
+  roomLabel?: string;
+  desktopPolicy?: string;
+  faceRecheckCount?: number;
 }
 
 export interface UpdateExamRequest {
@@ -107,7 +115,11 @@ export interface UpdateExamRequest {
   geoLng?: number;
   geoRadiusM?: number;
   geoMaxAccuracyM?: number;
-  allowUnlisted?: boolean;
+  allowManualCode?: boolean;
+  qrRotating?: boolean;
+  roomLabel?: string;
+  desktopPolicy?: string;
+  faceRecheckCount?: number;
 }
 
 export interface UpdateExamLocationRequest {
@@ -116,12 +128,21 @@ export interface UpdateExamLocationRequest {
   geoLng?: number;
   geoRadiusM?: number;
   geoMaxAccuracyM?: number;
+  allowManualCode?: boolean;
+  qrRotating?: boolean;
+  roomLabel?: string;
+  desktopPolicy?: string;
 }
 
 export interface ExamQrResponse {
   joinUrl: string;
   joinCode: string;
   joinToken: string;
+  roomLabel?: string;
+  subjectName?: string;
+  className?: string;
+  qrUrlWarning?: string;
+  serverNow?: string;
 }
 
 export interface ExamPreviewDto {

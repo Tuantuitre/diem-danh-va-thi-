@@ -69,7 +69,7 @@ public class ExamMonitoringService {
         Optional<ExamEvent> lastCountedOpt = examEventRepository.findLastCountedEvent(attempt.getId());
         LocalDateTime lastCountedTs = lastCountedOpt.map(ExamEvent::getServerTs).orElse(null);
 
-        boolean attemptModified = false;
+        int countedDelta = 0;
 
         for (ClientEventDto dto : clientEvents) {
             if (dto.getType() == null || dto.getType().isBlank()) continue;
@@ -104,9 +104,8 @@ public class ExamMonitoringService {
             toSave.add(event);
 
             if (counted) {
-                int newCount = (attempt.getViolationCount() != null ? attempt.getViolationCount() : 0) + 1;
-                attempt.setViolationCount(newCount);
-                attemptModified = true;
+                countedDelta++;
+                int newCount = (attempt.getViolationCount() != null ? attempt.getViolationCount() : 0) + countedDelta;
 
                 // Create warning message
                 String msgText = "Cảnh báo: Phát hiện hành vi " + getVietnameseLabel(type) +
@@ -137,38 +136,35 @@ public class ExamMonitoringService {
                         "meta", dto.getMeta() != null ? dto.getMeta() : "",
                         "serverTs", TimeUtil.formatIso(now)
                 ));
-
-                // Check auto submit threshold
-                if (newCount >= exam.getMaxViolations()) {
-                    log.warn("Attempt {} exceeded max violations ({}/{}). AutoSubmitOnMax={}",
-                            attempt.getId(), newCount, exam.getMaxViolations(), exam.getAutoSubmitOnMax());
-
-                    if (Boolean.TRUE.equals(exam.getAutoSubmitOnMax())) {
-                        try {
-                            examAttemptService.submitExam(attempt, "VIOLATION_LIMIT");
-                            realtimePublisher.sendForceSubmit(attempt.getId(), "VIOLATION_LIMIT");
-                            attempt.setStatus("SUBMITTED");
-                            attempt.setSubmitReason("VIOLATION_LIMIT");
-
-                            auditLogRepository.save(AuditLog.builder()
-                                    .actorId(null)
-                                    .action("AUTO_SUBMIT_VIOLATION")
-                                    .entity("EXAM_ATTEMPT")
-                                    .entityId(attempt.getId())
-                                    .detail("Tự động nộp bài do vượt quá số lần vi phạm (" + newCount + "/" + exam.getMaxViolations() + ")")
-                                    .build());
-                        } catch (Exception e) {
-                            log.error("Failed to auto-submit attempt {} on max violations: {}", attempt.getId(), e.getMessage());
-                        }
-                    }
-                }
             }
         }
 
         examEventRepository.saveAll(toSave);
 
-        if (attemptModified) {
-            examAttemptRepository.save(attempt);
+        if (countedDelta > 0) {
+            // R4.2: Atomic SQL increment for violation_count
+            examAttemptRepository.incrementViolationCountAtomic(attempt.getId(), countedDelta);
+            attempt = examAttemptRepository.findById(attempt.getId()).orElse(attempt);
+            int currentCount = attempt.getViolationCount() != null ? attempt.getViolationCount() : 0;
+
+            if (currentCount >= exam.getMaxViolations() && Boolean.TRUE.equals(exam.getAutoSubmitOnMax())) {
+                try {
+                    examAttemptService.submitExam(attempt, "VIOLATION_LIMIT");
+                    realtimePublisher.sendForceSubmit(attempt.getId(), "VIOLATION_LIMIT");
+                    attempt.setStatus("SUBMITTED");
+                    attempt.setSubmitReason("VIOLATION_LIMIT");
+
+                    auditLogRepository.save(AuditLog.builder()
+                            .actorId(null)
+                            .action("AUTO_SUBMIT_VIOLATION")
+                            .entity("EXAM_ATTEMPT")
+                            .entityId(attempt.getId())
+                            .detail("Tự động nộp bài do vượt quá số lần vi phạm (" + currentCount + "/" + exam.getMaxViolations() + ")")
+                            .build());
+                } catch (Exception e) {
+                    log.error("Failed to auto-submit attempt {} on max violations: {}", attempt.getId(), e.getMessage());
+                }
+            }
             realtimePublisher.publishAttemptUpdated(exam.getId(), examAttemptService.toLobbyDto(attempt));
         }
 

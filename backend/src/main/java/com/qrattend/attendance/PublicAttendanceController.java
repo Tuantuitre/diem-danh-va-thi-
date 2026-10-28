@@ -3,6 +3,7 @@ package com.qrattend.attendance;
 import com.qrattend.attendance.dto.PublicAttendanceDtos.CheckInRequest;
 import com.qrattend.attendance.dto.PublicAttendanceDtos.CheckInResponse;
 import com.qrattend.attendance.dto.PublicAttendanceDtos.PublicSessionInfoResponse;
+import com.qrattend.device.ClientIpResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 public class PublicAttendanceController {
 
     private final AttendanceCheckInService checkInService;
+    private final ClientIpResolver clientIpResolver;
 
     @GetMapping("/{qrToken}")
     public ResponseEntity<PublicSessionInfoResponse> getPublicSessionInfo(@PathVariable String qrToken) {
@@ -27,7 +29,7 @@ public class PublicAttendanceController {
             @Valid @RequestBody CheckInRequest request,
             HttpServletRequest httpRequest
     ) {
-        String ip = httpRequest.getRemoteAddr();
+        String ip = clientIpResolver.resolve(httpRequest);
         String userAgent = httpRequest.getHeader("User-Agent");
         return ResponseEntity.ok(checkInService.checkIn(qrToken, request, ip, userAgent));
     }

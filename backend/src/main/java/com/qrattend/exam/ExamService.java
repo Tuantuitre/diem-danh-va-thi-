@@ -42,6 +42,7 @@ public class ExamService {
     private final ClassGroupRepository classGroupRepository;
     private final AuditLogRepository auditLogRepository;
     private final AppProperties appProperties;
+    private final com.qrattend.join.JoinCodeService joinCodeService;
 
 
     private final SecureRandom secureRandom = new SecureRandom();
@@ -81,6 +82,11 @@ public class ExamService {
             throw new AppException(ErrorCode.FORBIDDEN, "Bạn không có quyền tạo bài thi cho lớp học phần của giảng viên khác");
         }
 
+        int defaultRadius = request.getGeoRadiusM() != null ? request.getGeoRadiusM() : 20;
+        int defaultMaxAccuracy = request.getGeoMaxAccuracyM() != null
+                ? request.getGeoMaxAccuracyM()
+                : Math.max(30, defaultRadius * 2);
+
         Exam exam = Exam.builder()
                 .courseSectionId(request.getCourseSectionId())
                 .title(request.getTitle().trim())
@@ -102,9 +108,12 @@ public class ExamService {
                 .geoRequired(request.getGeoRequired() != null ? request.getGeoRequired() : true)
                 .geoLat(request.getGeoLat())
                 .geoLng(request.getGeoLng())
-                .geoRadiusM(request.getGeoRadiusM() != null ? request.getGeoRadiusM() : 20)
-                .geoMaxAccuracyM(request.getGeoMaxAccuracyM() != null ? request.getGeoMaxAccuracyM() : 30)
-                .allowUnlisted(request.getAllowUnlisted() != null ? request.getAllowUnlisted() : false)
+                .geoRadiusM(defaultRadius)
+                .geoMaxAccuracyM(defaultMaxAccuracy)
+                .allowManualCode(request.getAllowManualCode() != null ? request.getAllowManualCode() : true)
+                .roomLabel(request.getRoomLabel() != null && !request.getRoomLabel().isBlank() ? request.getRoomLabel().trim() : null)
+                .desktopPolicy(request.getDesktopPolicy() != null && !request.getDesktopPolicy().isBlank() ? request.getDesktopPolicy().trim().toUpperCase() : "PENDING")
+                .faceRecheckCount(request.getFaceRecheckCount() != null ? request.getFaceRecheckCount() : 0)
                 .createdBy(teacherId)
                 .build();
 
@@ -146,7 +155,12 @@ public class ExamService {
         if (request.getGeoLng() != null) exam.setGeoLng(request.getGeoLng());
         if (request.getGeoRadiusM() != null) exam.setGeoRadiusM(request.getGeoRadiusM());
         if (request.getGeoMaxAccuracyM() != null) exam.setGeoMaxAccuracyM(request.getGeoMaxAccuracyM());
-        if (request.getAllowUnlisted() != null) exam.setAllowUnlisted(request.getAllowUnlisted());
+        if (request.getAllowManualCode() != null) exam.setAllowManualCode(request.getAllowManualCode());
+        if (request.getRoomLabel() != null) exam.setRoomLabel(request.getRoomLabel().isBlank() ? null : request.getRoomLabel().trim());
+        if (request.getDesktopPolicy() != null && !request.getDesktopPolicy().isBlank()) {
+            exam.setDesktopPolicy(request.getDesktopPolicy().trim().toUpperCase());
+        }
+        if (request.getFaceRecheckCount() != null) exam.setFaceRecheckCount(request.getFaceRecheckCount());
 
         exam = examRepository.save(exam);
         return populateExamDto(exam);
@@ -163,6 +177,7 @@ public class ExamService {
             throw new AppException(ErrorCode.STATE_INVALID, "Không thể xoá bài thi đang diễn ra (RUNNING)");
         }
 
+        joinCodeService.releaseCode(com.qrattend.join.JoinCodeService.KIND_EXAM, exam.getId());
         exam.setDeletedAt(TimeUtil.now());
         examRepository.save(exam);
     }
@@ -182,7 +197,17 @@ public class ExamService {
         if (request.getGeoLat() != null) exam.setGeoLat(request.getGeoLat());
         if (request.getGeoLng() != null) exam.setGeoLng(request.getGeoLng());
         if (request.getGeoRadiusM() != null) exam.setGeoRadiusM(request.getGeoRadiusM());
-        if (request.getGeoMaxAccuracyM() != null) exam.setGeoMaxAccuracyM(request.getGeoMaxAccuracyM());
+        if (request.getGeoMaxAccuracyM() != null) {
+            exam.setGeoMaxAccuracyM(request.getGeoMaxAccuracyM());
+        } else if (request.getGeoRadiusM() != null) {
+            exam.setGeoMaxAccuracyM(Math.max(30, request.getGeoRadiusM() * 2));
+        }
+        if (request.getAllowManualCode() != null) exam.setAllowManualCode(request.getAllowManualCode());
+        if (request.getRoomLabel() != null) exam.setRoomLabel(request.getRoomLabel().isBlank() ? null : request.getRoomLabel().trim());
+        if (request.getDesktopPolicy() != null && !request.getDesktopPolicy().isBlank()) {
+            exam.setDesktopPolicy(request.getDesktopPolicy().trim().toUpperCase());
+        }
+        if (request.getFaceRecheckCount() != null) exam.setFaceRecheckCount(request.getFaceRecheckCount());
 
         exam = examRepository.save(exam);
         return populateExamDto(exam);
@@ -426,8 +451,11 @@ public class ExamService {
             exam.setJoinToken(generateSecureHex(16));
         }
 
-        if (exam.getJoinCode() == null || !"PUBLISHED".equals(exam.getStatus())) {
-            exam.setJoinCode(generateUniqueJoinCode());
+        if (Boolean.TRUE.equals(exam.getAllowManualCode()) && appProperties.isJoinByCodeEnabled()) {
+            exam.setJoinCode(joinCodeService.allocateCode(com.qrattend.join.JoinCodeService.KIND_EXAM, exam.getId()));
+        } else {
+            joinCodeService.releaseCode(com.qrattend.join.JoinCodeService.KIND_EXAM, exam.getId());
+            exam.setJoinCode(null);
         }
 
         exam.setStatus("PUBLISHED");
@@ -447,6 +475,8 @@ public class ExamService {
             throw new AppException(ErrorCode.STATE_INVALID, "Chỉ có thể huỷ xuất bản khi bài thi đang ở trạng thái PUBLISHED");
         }
 
+        joinCodeService.releaseCode(com.qrattend.join.JoinCodeService.KIND_EXAM, exam.getId());
+
         exam.setStatus("DRAFT");
         exam.setJoinToken(null);
         exam.setJoinCode(null);
@@ -458,7 +488,7 @@ public class ExamService {
     // --- QR Code ---
 
     @Transactional(readOnly = true)
-    public ExamQrResponse getQrInfo(Long examId, Long teacherId) {
+    public ExamQrResponse getQrInfo(Long examId, Long teacherId, jakarta.servlet.http.HttpServletRequest httpRequest) {
         Exam exam = examRepository.findByIdAndDeletedAtIsNull(examId)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi có ID: " + examId));
 
@@ -468,14 +498,24 @@ public class ExamService {
             throw new AppException(ErrorCode.STATE_INVALID, "Bài thi chưa được xuất bản nên chưa có mã QR");
         }
 
-        String baseUrl = appProperties.getEffectivePublicBaseUrl();
-        String joinUrl = baseUrl + "/e/" + exam.getJoinToken();
+        AppProperties.ResolvedBaseUrl resolved = appProperties.resolvePublicBaseUrl(httpRequest);
+        String joinUrl = resolved.baseUrl() + "/e/" + exam.getJoinToken();
+        String exposedJoinCode = (Boolean.TRUE.equals(exam.getAllowManualCode()) && appProperties.isJoinByCodeEnabled())
+                ? exam.getJoinCode() : null;
 
         return ExamQrResponse.builder()
                 .joinUrl(joinUrl)
-                .joinCode(exam.getJoinCode())
+                .joinCode(exposedJoinCode)
                 .joinToken(exam.getJoinToken())
+                .allowManualCode(exam.getAllowManualCode())
+                .roomLabel(exam.getRoomLabel())
+                .warning(resolved.warning())
                 .build();
+    }
+
+    @Transactional(readOnly = true)
+    public ExamQrResponse getQrInfo(Long examId, Long teacherId) {
+        return getQrInfo(examId, teacherId, null);
     }
 
     public byte[] generateQrCodePng(String text, int width, int height) {

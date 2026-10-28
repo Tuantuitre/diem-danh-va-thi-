@@ -74,7 +74,6 @@ public class ReportService {
                         s.getStudentId(),
                         s.getStudentCode(),
                         s.getFullName(),
-                        s.isGuest(),
                         totalSessions,
                         s.getPresentCount(),
                         s.getLateCount(),

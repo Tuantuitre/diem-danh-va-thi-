@@ -62,6 +62,13 @@ public class Exam {
     @JdbcTypeCode(Types.CHAR)
     private String joinCode;
 
+    @Column(name = "allow_manual_code", nullable = false)
+    @Builder.Default
+    private Boolean allowManualCode = true;
+
+    @Column(name = "room_label", length = 80)
+    private String roomLabel;
+
     @Column(name = "shuffle_questions", nullable = false)
     @Builder.Default
     private Boolean shuffleQuestions = true;
@@ -118,11 +125,16 @@ public class Exam {
 
     @Column(name = "geo_max_accuracy_m", nullable = false)
     @Builder.Default
-    private Integer geoMaxAccuracyM = 30;
+    private Integer geoMaxAccuracyM = 40;
 
-    @Column(name = "allow_unlisted", nullable = false)
+    @Column(name = "desktop_policy", nullable = false, length = 10)
     @Builder.Default
-    private Boolean allowUnlisted = false;
+    private String desktopPolicy = "PENDING"; // PENDING | RELAXED | BLOCK
+
+    @Column(name = "face_recheck_count", nullable = false)
+    @JdbcTypeCode(Types.TINYINT)
+    @Builder.Default
+    private Integer faceRecheckCount = 0;
 
     @Column(name = "started_at")
     private LocalDateTime startedAt;
@@ -152,6 +164,7 @@ public class Exam {
         this.updatedAt = now;
         if (this.status == null) this.status = "DRAFT";
         if (this.maxScore == null) this.maxScore = new BigDecimal("10.00");
+        if (this.allowManualCode == null) this.allowManualCode = true;
         if (this.shuffleQuestions == null) this.shuffleQuestions = true;
         if (this.shuffleOptions == null) this.shuffleOptions = true;
         if (this.answersHidden == null) this.answersHidden = true;
@@ -164,8 +177,9 @@ public class Exam {
         if (this.lateJoinMinutes == null) this.lateJoinMinutes = 5;
         if (this.geoRequired == null) this.geoRequired = true;
         if (this.geoRadiusM == null) this.geoRadiusM = 20;
-        if (this.geoMaxAccuracyM == null) this.geoMaxAccuracyM = 30;
-        if (this.allowUnlisted == null) this.allowUnlisted = false;
+        if (this.geoMaxAccuracyM == null) this.geoMaxAccuracyM = this.geoRadiusM * 2;
+        if (this.desktopPolicy == null || this.desktopPolicy.isBlank()) this.desktopPolicy = "PENDING";
+        if (this.faceRecheckCount == null) this.faceRecheckCount = 0;
     }
 
     @PreUpdate

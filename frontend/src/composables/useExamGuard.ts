@@ -29,9 +29,17 @@ export function useExamGuard(options: UseExamGuardOptions) {
   }
 
   function getRequireFullscreen(): boolean {
-    return typeof options.requireFullscreen === 'boolean'
+    const raw = typeof options.requireFullscreen === 'boolean'
       ? options.requireFullscreen
       : options.requireFullscreen.value;
+    if (!raw) return false;
+    // R3.5: Điện thoại / iOS Safari không hỗ trợ Fullscreen API cho trang web thông thường;
+    // chỉ cưỡng bức Fullscreen trên máy tính (Desktop/Laptop) có hỗ trợ API.
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    const isMobileOrTablet = /Mobi|Android|iPhone|iPad|iPod/i.test(ua);
+    const docEl = typeof document !== 'undefined' ? (document.documentElement as any) : null;
+    const fsSupported = Boolean(docEl && (docEl.requestFullscreen || docEl.webkitRequestFullscreen));
+    return !isMobileOrTablet && fsSupported;
   }
 
   // --- Offline Storage Queue Helpers ---

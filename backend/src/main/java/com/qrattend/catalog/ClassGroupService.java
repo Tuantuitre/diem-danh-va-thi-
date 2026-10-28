@@ -27,9 +27,10 @@ public class ClassGroupService {
     private final ClassStudentRepository classStudentRepository;
     private final StudentRepository studentRepository;
     private final CourseSectionRepository courseSectionRepository;
+    private final com.qrattend.attendance.AttendanceSessionRepository attendanceSessionRepository;
+    private final com.qrattend.attendance.AttendanceRecordRepository attendanceRecordRepository;
+    private final com.qrattend.attendance.AttendanceRealtimePublisher attendanceRealtimePublisher;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
-    /** R1.5: báo cho attendance biết danh sách lớp đổi (phát đồng bộ, cùng transaction). */
-    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public PageResponse<ClassGroupDto> getClasses(Long facultyId, String q, String term, Long subjectId,
@@ -246,8 +247,6 @@ public class ClassGroupService {
 
         if (!classStudentRepository.existsByIdClassIdAndIdStudentId(classId, student.getId())) {
             classStudentRepository.save(new ClassStudent(new ClassStudentId(classId, student.getId())));
-            // R1.5: SV được thêm (lại) vào lớp → gỡ cờ NOT_IN_ROSTER ở các bản ghi điểm danh chưa chốt
-            eventPublisher.publishEvent(new RosterChangedEvent(classId, student.getId(), student.getStudentCode(), false));
         }
 
         return StudentDto.from(student);
@@ -258,12 +257,35 @@ public class ClassGroupService {
         if (!classGroupRepository.existsById(classId)) {
             throw new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học có ID: " + classId);
         }
-        boolean wasMember = classStudentRepository.existsByIdClassIdAndIdStudentId(classId, studentId);
+        Optional<Student> studentOpt = studentRepository.findById(studentId);
         classStudentRepository.deleteByClassIdAndStudentId(classId, studentId);
-        if (wasMember) {
-            // R1.5 (B2): SV bị xoá khỏi danh sách sau khi đã điểm danh → đánh dấu bản ghi cho GV rà soát
-            studentRepository.findById(studentId).ifPresent(s ->
-                    eventPublisher.publishEvent(new RosterChangedEvent(classId, studentId, s.getStudentCode(), true)));
+
+        // R1.5: Gắn cờ NOT_IN_ROSTER cho các bản ghi điểm danh của SV này trong các buổi chưa FINALIZED thuộc lớp
+        if (studentOpt.isPresent()) {
+            String studentCode = studentOpt.get().getStudentCode().toUpperCase();
+            List<CourseSection> sections = courseSectionRepository.findByClassId(classId);
+            for (CourseSection cs : sections) {
+                List<com.qrattend.attendance.AttendanceSession> sessions =
+                        attendanceSessionRepository.findByCourseSectionIdAndStatus(cs.getId(), null);
+                for (com.qrattend.attendance.AttendanceSession session : sessions) {
+                    if (!"FINALIZED".equals(session.getStatus())) {
+                        attendanceRecordRepository.findBySessionIdAndStudentCodeIgnoreCase(session.getId(), studentCode)
+                                .ifPresent(rec -> {
+                                    Set<String> flags = new LinkedHashSet<>();
+                                    if (rec.getFlags() != null && !rec.getFlags().isBlank()) {
+                                        for (String f : rec.getFlags().split(",")) {
+                                            if (!f.trim().isEmpty()) flags.add(f.trim());
+                                        }
+                                    }
+                                    flags.add("NOT_IN_ROSTER");
+                                    rec.setFlags(String.join(",", flags));
+                                    attendanceRecordRepository.save(rec);
+                                    attendanceRealtimePublisher.publishRecordUpdated(session.getId(), rec);
+                                    attendanceRealtimePublisher.publishRosterChanged(session.getId(), studentCode, "REMOVED");
+                                });
+                    }
+                }
+            }
         }
     }
 
@@ -375,7 +397,6 @@ public class ClassGroupService {
 
                 if (!classStudentRepository.existsByIdClassIdAndIdStudentId(classId, student.getId())) {
                     classStudentRepository.save(new ClassStudent(new ClassStudentId(classId, student.getId())));
-                    eventPublisher.publishEvent(new RosterChangedEvent(classId, student.getId(), student.getStudentCode(), false));
                 }
             }
 

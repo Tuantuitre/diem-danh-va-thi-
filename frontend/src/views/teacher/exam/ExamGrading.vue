@@ -48,6 +48,11 @@
           </template>
         </el-dropdown>
 
+        <!-- B7 / R12.3: Lịch sử rà soát Thiết bị & Khuôn mặt của Đề thi trước khi Chốt điểm -->
+        <el-button type="info" plain @click="openReviewHistoryDrawer">
+          <span>Lịch sử rà soát Thiết bị &amp; Mặt (B7)</span>
+        </el-button>
+
         <!-- Finalize / Unlock Actions -->
         <el-button
           v-if="overview?.status === 'FINALIZED'"
@@ -160,6 +165,17 @@
                 <span v-if="c.violationCount > 0" class="violation-badge">
                   {{ c.violationCount }} vi phạm
                 </span>
+                <el-tag v-if="c.deviceChanged" type="warning" size="small" effect="plain">
+                  Đổi thiết bị
+                </el-tag>
+                <el-tag
+                  v-if="c.faceStatus && c.faceStatus !== 'NONE'"
+                  :type="faceBadgeType(c.faceStatus)"
+                  size="small"
+                  effect="plain"
+                >
+                  {{ formatFaceLabel(c.faceStatus) }}
+                </el-tag>
                 <span class="submit-time">{{ formatTime(c.submittedAt) }}</span>
               </div>
             </div>
@@ -179,6 +195,19 @@
                   <span class="st-meta-item">MSSV: <strong>{{ selectedAttempt.studentCode }}</strong></span>
                   <span class="st-meta-item">Giờ nộp: <strong>{{ formatDateTime(selectedAttempt.submittedAt) }}</strong></span>
                   <span class="st-meta-item">Lý do nộp: <strong>{{ selectedAttempt.submitReason || 'MANUAL' }}</strong></span>
+                  <span v-if="selectedAttempt.deviceClass" class="st-meta-item">
+                    Thiết bị: <strong>{{ selectedAttempt.deviceClass }}</strong>
+                  </span>
+                  <el-tag v-if="selectedAttempt.deviceChanged" type="warning" size="small">
+                    Thiết bị đã thay đổi so với lần đầu
+                  </el-tag>
+                  <el-tag
+                    v-if="selectedAttempt.faceStatus && selectedAttempt.faceStatus !== 'NONE'"
+                    :type="faceBadgeType(selectedAttempt.faceStatus)"
+                    size="small"
+                  >
+                    Khuôn mặt: {{ formatFaceLabel(selectedAttempt.faceStatus) }}
+                  </el-tag>
                   <el-tag v-if="selectedAttempt.violationCount > 0" type="danger" size="small">
                     {{ selectedAttempt.violationCount }} cảnh báo vi phạm
                   </el-tag>
@@ -204,16 +233,34 @@
                   </div>
                 </div>
 
-                <el-button
-                  type="primary"
-                  size="small"
-                  plain
-                  :disabled="overview?.status === 'FINALIZED'"
-                  @click="openOverrideDialog"
-                >
-                  <el-icon><Edit /></el-icon>
-                  <span>Sửa điểm tổng</span>
-                </el-button>
+                <div style="display: flex; gap: 6px; align-items: center;">
+                  <el-button
+                    size="small"
+                    plain
+                    :disabled="!hasPrevCandidate"
+                    @click="selectAdjacentCandidate(-1)"
+                  >
+                    ← SV trước
+                  </el-button>
+                  <el-button
+                    size="small"
+                    plain
+                    :disabled="!hasNextCandidate"
+                    @click="selectAdjacentCandidate(1)"
+                  >
+                    SV kế tiếp →
+                  </el-button>
+                  <el-button
+                    type="primary"
+                    size="small"
+                    plain
+                    :disabled="overview?.status === 'FINALIZED'"
+                    @click="openOverrideDialog"
+                  >
+                    <el-icon><Edit /></el-icon>
+                    <span>Sửa điểm tổng</span>
+                  </el-button>
+                </div>
               </div>
             </div>
 
@@ -302,6 +349,16 @@
                           size="default"
                           :disabled="overview?.status === 'FINALIZED'"
                         />
+                        <!-- BA-T4 / NEW-022: Mốc điểm nhanh -->
+                        <div v-if="overview?.status !== 'FINALIZED'" style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px;">
+                          <el-button size="small" plain @click="setQuickEssayScore(q, 0)">0đ</el-button>
+                          <el-button size="small" plain @click="setQuickEssayScore(q, 0.25)">25%</el-button>
+                          <el-button size="small" plain @click="setQuickEssayScore(q, 0.5)">50%</el-button>
+                          <el-button size="small" plain @click="setQuickEssayScore(q, 0.75)">75%</el-button>
+                          <el-button size="small" type="success" plain @click="setQuickEssayScore(q, 1)">
+                            100% ({{ q.scaledMaxScore }}đ)
+                          </el-button>
+                        </div>
                       </div>
 
                       <div class="comment-input-col">
@@ -315,14 +372,25 @@
                         />
                       </div>
 
-                      <div class="action-col">
+                      <div class="action-col" style="display: flex; flex-direction: column; gap: 6px;">
                         <el-button
                           type="primary"
                           :disabled="overview?.status === 'FINALIZED'"
                           :loading="savingEssay[q.questionId]"
-                          @click="saveEssayGrade(q)"
+                          @click="saveEssayGrade(q, false)"
                         >
                           Lưu điểm câu này
+                        </el-button>
+                        <el-button
+                          v-if="hasNextCandidate"
+                          type="success"
+                          plain
+                          size="small"
+                          :disabled="overview?.status === 'FINALIZED'"
+                          :loading="savingEssay[q.questionId]"
+                          @click="saveEssayGrade(q, true)"
+                        >
+                          Lưu &amp; Chuyển SV tiếp →
                         </el-button>
                       </div>
                     </div>
@@ -410,6 +478,52 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- B7 / R12.2 & R12.3: Ngăn kéo Lịch sử rà soát Thiết bị & Khuôn mặt của Đề thi trước khi Chốt điểm -->
+    <el-drawer
+      v-model="reviewDrawerVisible"
+      :title="`Lịch sử rà soát Thiết bị & Khuôn mặt — ${overview?.examTitle || 'Đề thi'}`"
+      size="720px"
+      append-to-body
+    >
+      <p style="margin: 0 0 12px; font-size: 13px; color: #64748b;">
+        Giảng viên xem đối chiếu thiết bị dùng, cảnh báo đổi máy so với lần đầu và kết quả quét khuôn mặt (lúc vào thi + các lần quét lại ngẫu nhiên trong giờ thi) trước khi bấm <strong>Chốt điểm bài thi</strong>. Dữ liệu này không xuất ra file và không chứa hình ảnh.
+      </p>
+      <el-table :data="examReviewHistory?.attempts || []" v-loading="loadingReviewHistory" stripe border size="small">
+        <el-table-column prop="studentCode" label="MSSV" width="115" />
+        <el-table-column prop="fullName" label="Họ và tên" min-width="150" />
+        <el-table-column label="Thiết bị dùng" width="165">
+          <template #default="{ row }">
+            <div>{{ row.deviceClass || 'Không rõ' }}</div>
+            <el-tag v-if="row.deviceChanged" type="warning" size="small" effect="plain">
+              Thiết bị đã thay đổi so với lần đầu
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="Quét mặt lúc vào thi" width="130" align="center">
+          <template #default="{ row }">
+            <el-tag :type="faceBadgeType(row.faceStatus)" size="small">
+              {{ formatFaceLabel(row.faceStatus) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="Quét lại trong giờ thi (EXAM_RECHECK)" min-width="180">
+          <template #default="{ row }">
+            <span v-if="!row.rechecks || row.rechecks.length === 0" style="color: #94a3b8; font-size: 12px;">
+              Không có lượt quét lại
+            </span>
+            <div v-else style="display: flex; flex-direction: column; gap: 3px;">
+              <div v-for="(rc, idx) in row.rechecks" :key="rc.checkId" style="font-size: 12px;">
+                Lần #{{ idx + 1 }}:
+                <el-tag :type="faceBadgeType(rc.status)" size="small">
+                  {{ formatFaceLabel(rc.status) }}
+                </el-tag>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
   </div>
 </template>
 
@@ -447,6 +561,7 @@ import {
   type AttemptGradingDetailDto,
   type AttemptGradingQuestionDto,
 } from '@/api/grading';
+import { faceManagementApi, type ExamReviewHistoryDto } from '@/api/face';
 import dayjs from 'dayjs';
 
 const route = useRoute();
@@ -479,6 +594,66 @@ const savingOverride = ref(false);
 // Unlock exam state
 const unlockDialogVisible = ref(false);
 const unlockReasonVal = ref('');
+
+// B7 / R12 Exam Review History drawer state
+const reviewDrawerVisible = ref(false);
+const loadingReviewHistory = ref(false);
+const examReviewHistory = ref<ExamReviewHistoryDto | null>(null);
+
+async function openReviewHistoryDrawer() {
+  reviewDrawerVisible.value = true;
+  loadingReviewHistory.value = true;
+  try {
+    const res = await faceManagementApi.getExamReviewHistory(examId);
+    examReviewHistory.value = res.data;
+  } catch (err: any) {
+    ElMessage.error(err.response?.data?.message || 'Không thể tải lịch sử rà soát đề thi');
+  } finally {
+    loadingReviewHistory.value = false;
+  }
+}
+
+function formatFaceLabel(st?: string) {
+  if (!st || st === 'NONE') return 'Chưa quét';
+  switch (st.toUpperCase()) {
+    case 'VERIFIED':
+    case 'OK':
+      return 'Khớp';
+    case 'ENROLLED':
+      return 'ĐK mới';
+    case 'MISMATCH':
+    case 'FACE_FAILED':
+      return 'Không khớp';
+    case 'MISSING':
+    case 'FACE_MISSING':
+      return 'Thiếu quét';
+    case 'EXEMPT':
+    case 'FACE_EXEMPT':
+      return 'Miễn quét';
+    default:
+      return st;
+  }
+}
+
+function faceBadgeType(st?: string): 'success' | 'warning' | 'danger' | 'info' {
+  if (!st || st === 'NONE') return 'info';
+  switch (st.toUpperCase()) {
+    case 'VERIFIED':
+    case 'OK':
+    case 'ENROLLED':
+      return 'success';
+    case 'EXEMPT':
+    case 'FACE_EXEMPT':
+      return 'warning';
+    case 'MISMATCH':
+    case 'FACE_FAILED':
+    case 'MISSING':
+    case 'FACE_MISSING':
+      return 'danger';
+    default:
+      return 'info';
+  }
+}
 
 const filteredCandidates = computed(() => {
   if (!overview.value?.candidates) return [];
@@ -538,7 +713,30 @@ function isOptionSelected(q: AttemptGradingQuestionDto, optId: number): boolean 
   return ids.includes(String(optId));
 }
 
-async function saveEssayGrade(q: AttemptGradingQuestionDto) {
+const currentCandidateIndex = computed(() => {
+  if (!selectedAttempt.value) return -1;
+  return filteredCandidates.value.findIndex((c) => c.attemptId === selectedAttempt.value?.attemptId);
+});
+
+const hasPrevCandidate = computed(() => currentCandidateIndex.value > 0);
+const hasNextCandidate = computed(
+  () => currentCandidateIndex.value >= 0 && currentCandidateIndex.value < filteredCandidates.value.length - 1
+);
+
+function selectAdjacentCandidate(offset: number) {
+  const nextIdx = currentCandidateIndex.value + offset;
+  if (nextIdx >= 0 && nextIdx < filteredCandidates.value.length) {
+    selectCandidate(filteredCandidates.value[nextIdx]);
+  }
+}
+
+function setQuickEssayScore(q: AttemptGradingQuestionDto, ratio: number) {
+  const max = Number(q.scaledMaxScore || 0);
+  const val = Math.round(max * ratio * 4) / 4; // làm tròn bậc 0.25đ
+  essayScores[q.questionId] = Math.min(max, Math.max(0, Number(val.toFixed(2))));
+}
+
+async function saveEssayGrade(q: AttemptGradingQuestionDto, advanceToNext = false) {
   if (!selectedAttempt.value) return;
   const attemptId = selectedAttempt.value.attemptId;
   const score = essayScores[q.questionId] || 0;
@@ -550,7 +748,10 @@ async function saveEssayGrade(q: AttemptGradingQuestionDto) {
     selectedAttempt.value = updated;
     ElMessage.success(`Đã lưu điểm cho Câu ${q.orderNo}`);
     // Refresh overview stats
-    loadOverview();
+    await loadOverview();
+    if (advanceToNext && hasNextCandidate.value) {
+      selectAdjacentCandidate(1);
+    }
   } catch (err: any) {
     ElMessage.error(err.response?.data?.message || 'Lỗi khi lưu điểm');
   } finally {

@@ -97,6 +97,16 @@
           <el-icon class="menu-icon"><TrendCharts /></el-icon>
           <span v-if="!isCollapsed" class="menu-text">Báo cáo & Thống kê</span>
         </router-link>
+
+        <router-link to="/face" class="menu-item" active-class="is-active">
+          <el-icon class="menu-icon"><Camera /></el-icon>
+          <span v-if="!isCollapsed" class="menu-text">Khuôn mặt & Thiết bị</span>
+        </router-link>
+
+        <router-link to="/diag" target="_blank" class="menu-item">
+          <el-icon class="menu-icon"><Connection /></el-icon>
+          <span v-if="!isCollapsed" class="menu-text">Chẩn đoán /diag</span>
+        </router-link>
       </nav>
     </aside>
 

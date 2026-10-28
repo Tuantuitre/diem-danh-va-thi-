@@ -18,7 +18,7 @@ public class AttemptDtos {
         @NotBlank(message = "Mã sinh viên không được để trống")
         private String studentCode;
 
-        @NotBlank(message = "Họ tên không được để trống")
+        @NotBlank(message = "Họ và tên không được để trống")
         private String fullName;
 
         @NotBlank(message = "Device ID không được để trống")
@@ -27,6 +27,8 @@ public class AttemptDtos {
         private BigDecimal lat;
         private BigDecimal lng;
         private Integer accuracyM;
+        private String faceImage;
+        private String captureNonce;
     }
 
     @Getter
@@ -51,6 +53,12 @@ public class AttemptDtos {
         private String fullName;
         private String status; // JOINED | HOLD | IN_PROGRESS | SUBMITTED | DENIED
         private String geoFlag;
+        private String deviceClass;
+        private String faceStatus;
+        private String roomLabel;
+        private String desktopPolicy;
+        private Boolean faceEnabled;
+        private Integer faceRecheckCount;
         private LocalDateTime joinedAt;
         private LocalDateTime startedAt;
         private LocalDateTime expiresAt;
@@ -101,6 +109,12 @@ public class AttemptDtos {
     public static class SaveAnswerRequest {
         private List<Long> selectedOptionIds;
         private String essayText;
+        private Integer clientSeq;
+
+        public SaveAnswerRequest(List<Long> selectedOptionIds, String essayText) {
+            this.selectedOptionIds = selectedOptionIds;
+            this.essayText = essayText;
+        }
     }
 
     @Getter
@@ -111,7 +125,20 @@ public class AttemptDtos {
     public static class SaveAnswerResponse {
         private Long questionId;
         private Integer answeredCount;
+        private Integer clientSeq;
         private LocalDateTime savedAt;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class AnswerPayload {
+        private Long questionId;
+        private List<Long> selectedOptionIds;
+        private String essayText;
+        private Integer clientSeq;
     }
 
     @Getter
@@ -132,6 +159,23 @@ public class AttemptDtos {
     @Builder
     public static class SubmitExamRequest {
         private String reason; // MANUAL | TIME_UP
+        private List<AnswerPayload> answers;
+
+        public SubmitExamRequest(String reason) {
+            this.reason = reason;
+        }
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class DeviceUnlockRequestDto {
+        private String studentCode;
+        private String fullName;
+        private String deviceId;
+        private String reason;
     }
 
     @Getter
@@ -169,8 +213,15 @@ public class AttemptDtos {
         private String rules;
         private Boolean geoRequired;
         private Integer geoRadiusM;
+        private String roomLabel;
+        private String desktopPolicy;
+        private Boolean faceEnabled;
+        private Integer faceRecheckCount;
+        private String captureNonce;
         private LocalDateTime serverNow;
         private String courseSectionName;
+        private String subjectName;
+        private String className;
     }
 
     @Getter
@@ -185,6 +236,8 @@ public class AttemptDtos {
         private String fullName;
         private String status; // JOINED | HOLD | IN_PROGRESS | SUBMITTED | DENIED
         private String geoFlag;
+        private String deviceClass;
+        private String faceStatus;
         private Integer distanceM;
         private Integer accuracyM;
         private LocalDateTime joinedAt;

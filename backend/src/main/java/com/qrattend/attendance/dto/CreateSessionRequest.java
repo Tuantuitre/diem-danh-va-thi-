@@ -29,4 +29,12 @@ public class CreateSessionRequest {
     private Integer geoRadiusM;
 
     private Integer geoMaxAccuracyM;
+
+    private Boolean allowManualCode;
+
+    private Boolean qrRotating;
+
+    private String roomLabel;
+
+    private String desktopPolicy;
 }

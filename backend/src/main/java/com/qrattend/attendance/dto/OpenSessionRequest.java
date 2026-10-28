@@ -18,4 +18,14 @@ public class OpenSessionRequest {
     private BigDecimal geoLat;
 
     private BigDecimal geoLng;
+
+    private Integer geoMaxAccuracyM;
+
+    private Boolean allowManualCode;
+
+    private Boolean qrRotating;
+
+    private String roomLabel;
+
+    private String desktopPolicy;
 }

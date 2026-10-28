@@ -253,7 +253,8 @@ public class ExamReportExportService {
                 cViolations.setCellStyle(centerCellStyle);
 
                 Cell cStatus = row.createCell(9);
-                cStatus.setCellValue(a.getStatus());
+                String faceLbl = AttendanceSessionExportService.formatFaceStatusLabel(a.getFaceStatus());
+                cStatus.setCellValue(faceLbl.isEmpty() ? a.getStatus() : (a.getStatus() + " (" + faceLbl + ")"));
                 cStatus.setCellStyle(centerCellStyle);
             }
 
@@ -398,7 +399,8 @@ public class ExamReportExportService {
                 row.getCell(5).setText(a.getEssayScore() != null ? a.getEssayScore().toString() : "—");
                 row.getCell(6).setText(a.getTotalScore() != null ? a.getTotalScore().toString() : "—");
                 row.getCell(7).setText(String.valueOf(a.getViolationCount() != null ? a.getViolationCount() : 0));
-                row.getCell(8).setText(a.getStatus());
+                String faceLbl = AttendanceSessionExportService.formatFaceStatusLabel(a.getFaceStatus());
+                row.getCell(8).setText(faceLbl.isEmpty() ? a.getStatus() : (a.getStatus() + " (" + faceLbl + ")"));
             }
 
             doc.write(bos);
@@ -504,7 +506,8 @@ public class ExamReportExportService {
                 cViolations.setHorizontalAlignment(Element.ALIGN_CENTER);
                 table.addCell(cViolations);
 
-                PdfPCell cStatus = new PdfPCell(new Phrase(a.getStatus(), fontCell));
+                String faceLbl = AttendanceSessionExportService.formatFaceStatusLabel(a.getFaceStatus());
+                PdfPCell cStatus = new PdfPCell(new Phrase(faceLbl.isEmpty() ? a.getStatus() : (a.getStatus() + " (" + faceLbl + ")"), fontCell));
                 cStatus.setHorizontalAlignment(Element.ALIGN_CENTER);
                 table.addCell(cStatus);
             }

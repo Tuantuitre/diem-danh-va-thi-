@@ -21,6 +21,8 @@ public class AttendanceRecordDto {
     private String source;
     private LocalDateTime checkedInAt;
     private String deviceId;
+    private String deviceClass;
+    private String faceStatus;
     private String ipAddress;
     private BigDecimal lat;
     private BigDecimal lng;
@@ -43,6 +45,8 @@ public class AttendanceRecordDto {
                 .source(r.getSource())
                 .checkedInAt(r.getCheckedInAt())
                 .deviceId(r.getDeviceId())
+                .deviceClass(r.getDeviceClass())
+                .faceStatus(r.getFaceStatus())
                 .ipAddress(r.getIpAddress())
                 .lat(r.getLat())
                 .lng(r.getLng())

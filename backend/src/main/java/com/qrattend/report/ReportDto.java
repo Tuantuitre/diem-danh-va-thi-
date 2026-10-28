@@ -24,7 +24,6 @@ public class ReportDto {
             Long studentId,
             String studentCode,
             String fullName,
-            boolean isGuest,
             int totalSessions,
             int presentCount,
             int lateCount,

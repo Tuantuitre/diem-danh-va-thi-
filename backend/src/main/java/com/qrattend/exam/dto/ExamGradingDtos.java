@@ -58,7 +58,6 @@ public class ExamGradingDtos {
         private Long studentId;
         private String studentCode;
         private String fullName;
-        private Boolean isGuest;
         private String status;
         private String submitReason;
         private LocalDateTime submittedAt;
@@ -70,6 +69,9 @@ public class ExamGradingDtos {
         private BigDecimal essayScore;
         private BigDecimal totalScore;
         private String gradingStatus; // NONE | PENDING | GRADED | FINAL
+        private String deviceClass;
+        private Boolean deviceChanged;
+        private String faceStatus;
     }
 
     @Getter
@@ -142,8 +144,10 @@ public class ExamGradingDtos {
         private Long examId;
         private String studentCode;
         private String fullName;
-        private Boolean isGuest;
         private String status;
+        private String deviceClass;
+        private Boolean deviceChanged;
+        private String faceStatus;
         private String submitReason;
         private LocalDateTime submittedAt;
         private Integer violationCount;

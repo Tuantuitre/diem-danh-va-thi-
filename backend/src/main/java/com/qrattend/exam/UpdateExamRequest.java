@@ -47,4 +47,9 @@ public class UpdateExamRequest {
     private BigDecimal geoLng;
     private Integer geoRadiusM;
     private Integer geoMaxAccuracyM;
+
+    private Boolean allowManualCode;
+    private String roomLabel;
+    private String desktopPolicy;
+    private Integer faceRecheckCount;
 }

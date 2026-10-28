@@ -3,6 +3,7 @@ package com.qrattend.attempt;
 import com.qrattend.common.TimeUtil;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 
 import java.math.BigDecimal;
@@ -10,6 +11,7 @@ import java.sql.Types;
 import java.time.LocalDateTime;
 
 @Entity
+@DynamicUpdate
 @Table(name = "exam_attempt", uniqueConstraints = {
         @UniqueConstraint(name = "uq_attempt", columnNames = {"exam_id", "student_code"})
 }, indexes = {
@@ -38,10 +40,6 @@ public class ExamAttempt {
     @Column(name = "full_name", nullable = false, length = 100)
     private String fullName;
 
-    @Column(name = "is_guest", nullable = false)
-    @Builder.Default
-    private Boolean isGuest = false;
-
     @Column(name = "status", nullable = false, length = 20)
     @Builder.Default
     private String status = "JOINED"; // JOINED | IN_PROGRESS | SUBMITTED | HOLD | DENIED
@@ -66,6 +64,19 @@ public class ExamAttempt {
     @Column(name = "user_agent", length = 255)
     private String userAgent;
 
+    @Column(name = "device_class", length = 10)
+    private String deviceClass;
+
+    @Column(name = "first_join_ip", length = 45)
+    private String firstJoinIp;
+
+    @Column(name = "first_join_ua", length = 255)
+    private String firstJoinUa;
+
+    @Column(name = "device_changed", nullable = false)
+    @Builder.Default
+    private Boolean deviceChanged = false;
+
     @Column(name = "lat", precision = 9, scale = 6)
     private BigDecimal lat;
 
@@ -79,11 +90,17 @@ public class ExamAttempt {
     private Integer distanceM;
 
     @Column(name = "geo_flag", length = 20)
-    private String geoFlag; // OK | NO_GPS | LOW_ACCURACY | OUT_OF_RANGE
+    private String geoFlag; // OK | NO_GPS | LOW_ACCURACY | OUT_OF_RANGE_NEAR | OUT_OF_RANGE
 
     @Column(name = "geo_override", nullable = false)
     @Builder.Default
     private Boolean geoOverride = false;
+
+    @Column(name = "face_status", length = 16)
+    private String faceStatus; // OK | ENROLLED | FACE_MISSING | FACE_FAILED | FACE_EXEMPT
+
+    @Column(name = "face_score", precision = 5, scale = 4)
+    private BigDecimal faceScore;
 
     @Column(name = "shuffle_seed")
     private Long shuffleSeed;
@@ -132,12 +149,17 @@ public class ExamAttempt {
     @Builder.Default
     private String gradingStatus = "NONE"; // NONE | PENDING | GRADED | FINAL
 
+    @Version
+    @Column(name = "version", nullable = false)
+    @Builder.Default
+    private Long version = 0L;
+
     @PrePersist
     public void prePersist() {
         if (this.joinedAt == null) {
             this.joinedAt = TimeUtil.now();
         }
-        if (this.isGuest == null) this.isGuest = false;
+        if (this.deviceChanged == null) this.deviceChanged = false;
         if (this.status == null) this.status = "JOINED";
         if (this.geoOverride == null) this.geoOverride = false;
         if (this.extraMinutes == null) this.extraMinutes = 0;
@@ -145,5 +167,6 @@ public class ExamAttempt {
         if (this.violationCount == null) this.violationCount = 0;
         if (this.online == null) this.online = false;
         if (this.gradingStatus == null) this.gradingStatus = "NONE";
+        if (this.version == null) this.version = 0L;
     }
 }

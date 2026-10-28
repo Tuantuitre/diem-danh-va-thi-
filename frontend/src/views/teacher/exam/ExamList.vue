@@ -380,6 +380,32 @@
             <el-slider v-model="examForm.geoRadiusM" :min="5" :max="500" :step="5" show-stops />
           </el-form-item>
         </div>
+
+        <el-divider content-position="left">Phòng học, Thiết bị &amp; Xác thực Khuôn mặt (Đợt R)</el-divider>
+
+        <div class="form-row-2">
+          <el-form-item label="Nhãn phòng học (Hiển thị chống vào nhầm phòng)">
+            <el-input v-model="examForm.roomLabel" placeholder="VD: B1-302, Phòng máy 4" />
+          </el-form-item>
+
+          <el-form-item label="Chính sách máy tính (Laptop / PC)">
+            <el-select v-model="examForm.desktopPolicy" style="width: 100%">
+              <el-option label="Chờ giám thị duyệt (PENDING)" value="PENDING" />
+              <el-option label="Nới lỏng sai số Wi-Fi (RELAXED)" value="RELAXED" />
+              <el-option label="Chặn máy tính, chỉ cho điện thoại (BLOCK)" value="BLOCK" />
+            </el-select>
+          </el-form-item>
+        </div>
+
+        <div class="form-row-2">
+          <el-form-item label="Cho phép nhập mã 6 số tại /join">
+            <el-switch v-model="examForm.allowManualCode" />
+          </el-form-item>
+
+          <el-form-item label="Số lần chụp lại khuôn mặt giữa giờ">
+            <el-input-number v-model="examForm.faceRecheckCount" :min="0" :max="3" />
+          </el-form-item>
+        </div>
       </el-form>
 
       <template #footer>
@@ -547,6 +573,10 @@ const examForm = ref({
   geoLng: undefined as number | undefined,
   geoRadiusM: 20,
   geoMaxAccuracyM: 30,
+  allowManualCode: true,
+  roomLabel: '',
+  desktopPolicy: 'PENDING',
+  faceRecheckCount: 0,
 });
 
 const examRules = {
@@ -623,6 +653,10 @@ function openCreateModal() {
     geoLng: undefined,
     geoRadiusM: 20,
     geoMaxAccuracyM: 30,
+    allowManualCode: true,
+    roomLabel: '',
+    desktopPolicy: 'PENDING',
+    faceRecheckCount: 0,
   };
 
   // Preset location from course section if available
@@ -661,6 +695,10 @@ function openEditModal(exam: ExamDto) {
     geoLng: exam.geoLng,
     geoRadiusM: exam.geoRadiusM || 20,
     geoMaxAccuracyM: exam.geoMaxAccuracyM || 30,
+    allowManualCode: exam.allowManualCode ?? true,
+    roomLabel: exam.roomLabel || '',
+    desktopPolicy: exam.desktopPolicy || 'PENDING',
+    faceRecheckCount: exam.faceRecheckCount ?? 0,
   };
   examModalVisible.value = true;
 }

@@ -11,15 +11,23 @@ public class PublicAttendanceDtos {
 
     @Getter
     @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
     public static class CheckInRequest {
         @NotBlank(message = "Mã sinh viên không được để trống")
         private String studentCode;
-        @NotBlank(message = "Họ tên không được để trống")
+
+        @NotBlank(message = "Họ và tên không được để trống")
         private String fullName;
+
         private String deviceId;
         private BigDecimal lat;
         private BigDecimal lng;
         private Integer accuracyM;
+        private String checkInTicket;
+        private String faceImage;
+        private String captureNonce;
     }
 
     @Getter
@@ -35,6 +43,8 @@ public class PublicAttendanceDtos {
         private String locationStatus; // OK | OUT_OF_RANGE_NEAR | OUT_OF_RANGE | MISSING | INACCURATE
         private Integer distanceM;
         private String warning;
+        private String faceStatus; // NONE | ENROLLED | VERIFIED | MISMATCH | MISSING | EXEMPT
+        private String flags;
     }
 
     @Getter
@@ -46,6 +56,12 @@ public class PublicAttendanceDtos {
         private String joinUrl;
         private String joinCode;
         private String qrToken;
+        private Boolean qrRotating;
+        private Integer qrRotateSeconds;
+        private Long validUntilEpochSec;
+        private Boolean allowManualCode;
+        private String roomLabel;
+        private String warning;
     }
 
     @Getter
@@ -54,6 +70,7 @@ public class PublicAttendanceDtos {
     @AllArgsConstructor
     @Builder
     public static class PublicSessionInfoResponse {
+        private Long id;
         private String courseName;
         private String className;
         private Integer sessionNo;
@@ -61,6 +78,11 @@ public class PublicAttendanceDtos {
         private String status;
         private Boolean geoRequired;
         private Integer geoRadiusM;
+        private String roomLabel;
+        private String desktopPolicy;
+        private Boolean faceEnabled;
+        private String checkInTicket;
+        private String captureNonce;
         private LocalDateTime serverNow;
     }
 

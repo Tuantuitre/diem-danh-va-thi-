@@ -5,7 +5,6 @@ export interface ExamGradingCandidateDto {
   studentId?: number;
   studentCode: string;
   fullName: string;
-  isGuest: boolean;
   status: string;
   submitReason?: string;
   submittedAt?: string;
@@ -17,6 +16,9 @@ export interface ExamGradingCandidateDto {
   essayScore?: number;
   totalScore?: number;
   gradingStatus: 'NONE' | 'PENDING' | 'GRADED' | 'FINAL';
+  deviceClass?: string;
+  deviceChanged?: boolean;
+  faceStatus?: string;
 }
 
 export interface ExamGradingOverviewDto {
@@ -69,8 +71,10 @@ export interface AttemptGradingDetailDto {
   examId: number;
   studentCode: string;
   fullName: string;
-  isGuest: boolean;
   status: string;
+  deviceClass?: string;
+  deviceChanged?: boolean;
+  faceStatus?: string;
   submitReason?: string;
   submittedAt?: string;
   violationCount: number;

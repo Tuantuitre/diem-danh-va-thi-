@@ -17,6 +17,10 @@ export interface AttendanceSessionDto {
   status: 'DRAFT' | 'OPEN' | 'REVIEW' | 'FINALIZED';
   qrToken?: string;
   joinCode?: string;
+  qrRotating?: boolean;
+  allowManualCode?: boolean;
+  roomLabel?: string;
+  desktopPolicy?: 'PENDING' | 'RELAXED' | 'BLOCK';
   lateAfter?: string;
   geoRequired: boolean;
   geoLat?: number;
@@ -46,9 +50,9 @@ export interface AttendanceRecordDto {
   fullName: string;
   status: 'PRESENT' | 'LATE' | 'EXCUSED' | 'UNEXCUSED' | 'PENDING';
   source: 'QR' | 'MANUAL' | 'AUTO_ABSENT';
-  isGuest: boolean;
   checkedInAt?: string;
   deviceId?: string;
+  deviceClass?: string;
   ipAddress?: string;
   userAgent?: string;
   lat?: number;
@@ -56,6 +60,7 @@ export interface AttendanceRecordDto {
   accuracyM?: number;
   distanceM?: number;
   flags?: string;
+  faceStatus?: string;
   note?: string;
   updatedBy?: number;
   createdAt: string;
@@ -72,19 +77,31 @@ export interface CreateSessionRequest {
   geoLng?: number;
   geoRadiusM?: number;
   geoMaxAccuracyM?: number;
+  allowManualCode?: boolean;
+  qrRotating?: boolean;
+  roomLabel?: string;
+  desktopPolicy?: string;
 }
 
 export interface SessionQrResponse {
   joinUrl: string;
   joinCode: string;
   qrToken: string;
+  rotating?: boolean;
+  rotateSeconds?: number;
+  slot?: number;
+  expiresAt?: string;
+  serverNow?: string;
+  roomLabel?: string;
+  subjectName?: string;
+  className?: string;
+  qrUrlWarning?: string;
 }
 
 export interface StudentAttendanceSummaryDto {
   studentId?: number;
   studentCode: string;
   fullName: string;
-  isGuest: boolean;
   presentCount: number;
   lateCount: number;
   excusedCount: number;
@@ -108,22 +125,31 @@ export interface AttendanceSummaryResponse {
 
 export interface PublicSessionInfoResponse {
   courseName: string;
+  subjectName?: string;
   className: string;
+  roomLabel?: string;
   sessionNo: number;
   title: string;
   status: string;
   geoRequired: boolean;
   geoRadiusM: number;
+  desktopPolicy?: string;
+  faceEnabled?: boolean;
+  checkinTicket?: string;
+  captureNonce?: string;
   serverNow: string;
 }
 
 export interface CheckInRequest {
   studentCode: string;
-  fullName: string; // B1: bắt buộc, phải khớp danh sách lớp
+  fullName?: string;
   deviceId?: string;
   lat?: number;
   lng?: number;
   accuracyM?: number;
+  ticket?: string;
+  faceImage?: string;
+  captureNonce?: string;
 }
 
 export interface CheckInResponse {
@@ -131,7 +157,8 @@ export interface CheckInResponse {
   checkedInAt: string;
   studentCode: string;
   fullName: string;
-  locationStatus: 'OK' | 'OUT_OF_RANGE_NEAR' | 'OUT_OF_RANGE' | 'MISSING' | 'INACCURATE';
+  locationStatus: 'OK' | 'OUT_OF_RANGE' | 'MISSING' | 'INACCURATE';
+  faceStatus?: string;
   distanceM?: number;
   warning?: string;
 }
@@ -186,6 +213,12 @@ export const attendanceApi = {
 
   deleteRecord: (recordId: number) =>
     api.delete(`/attendance/records/${recordId}`),
+
+  batchResolvePending: (
+    sessionId: number,
+    payload: { recordIds?: number[]; targetStatus: string; note: string }
+  ) =>
+    api.post<AttendanceRecordDto[]>(`/attendance/sessions/${sessionId}/records/batch-resolve`, payload),
 
   getSummary: (courseSectionId: number) =>
     api.get<AttendanceSummaryResponse>(`/course-sections/${courseSectionId}/attendance-summary`),

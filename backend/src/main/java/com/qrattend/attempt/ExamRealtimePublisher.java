@@ -5,18 +5,25 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.time.LocalDateTime;
 import java.util.Map;
 
+/**
+ * R4.7 — Toàn bộ STOMP broadcast phòng thi được đẩy sau khi transaction DB đã COMMIT thành công.
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class ExamRealtimePublisher {
 
     private final SimpMessagingTemplate messagingTemplate;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Getter
     @Builder
@@ -26,30 +33,43 @@ public class ExamRealtimePublisher {
         private Object data;
     }
 
-    private void sendTopic(String destination, String type, Object data) {
+    public record OutboundTopicEvent(String destination, EventEnvelope envelope) {}
+    public record OutboundUserEvent(String user, String destination, EventEnvelope envelope) {}
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onTopicAfterCommit(OutboundTopicEvent ev) {
         try {
-            EventEnvelope env = EventEnvelope.builder()
-                    .type(type)
-                    .ts(TimeUtil.formatIso(TimeUtil.now()))
-                    .data(data)
-                    .build();
-            messagingTemplate.convertAndSend(destination, env);
+            messagingTemplate.convertAndSend(ev.destination(), ev.envelope());
         } catch (Exception e) {
-            log.warn("Failed to publish topic message to {}: {}", destination, e.getMessage());
+            log.warn("Failed to publish topic message to {}: {}", ev.destination(), e.getMessage());
         }
     }
 
-    private void sendToAttempt(Long attemptId, String type, Object data) {
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onUserAfterCommit(OutboundUserEvent ev) {
         try {
-            EventEnvelope env = EventEnvelope.builder()
-                    .type(type)
-                    .ts(TimeUtil.formatIso(TimeUtil.now()))
-                    .data(data)
-                    .build();
-            messagingTemplate.convertAndSendToUser("attempt:" + attemptId, "/queue/exam", env);
+            messagingTemplate.convertAndSendToUser(ev.user(), ev.destination(), ev.envelope());
         } catch (Exception e) {
-            log.warn("Failed to publish private message to attempt {}: {}", attemptId, e.getMessage());
+            log.warn("Failed to publish private message to {}: {}", ev.user(), e.getMessage());
         }
+    }
+
+    private void sendTopic(String destination, String type, Object data) {
+        EventEnvelope env = EventEnvelope.builder()
+                .type(type)
+                .ts(TimeUtil.formatIso(TimeUtil.now()))
+                .data(data)
+                .build();
+        eventPublisher.publishEvent(new OutboundTopicEvent(destination, env));
+    }
+
+    private void sendToAttempt(Long attemptId, String type, Object data) {
+        EventEnvelope env = EventEnvelope.builder()
+                .type(type)
+                .ts(TimeUtil.formatIso(TimeUtil.now()))
+                .data(data)
+                .build();
+        eventPublisher.publishEvent(new OutboundUserEvent("attempt:" + attemptId, "/queue/exam", env));
     }
 
     // --- Lobby Events ---
@@ -103,6 +123,10 @@ public class ExamRealtimePublisher {
         sendTopic("/topic/exam/" + examId + "/monitor", "VIOLATION", violationData);
     }
 
+    public void publishDeviceAlert(Long examId, Object alertData) {
+        sendTopic("/topic/exam/" + examId + "/monitor", "DEVICE_ALERT", alertData);
+    }
+
     // --- Private Student Messages ---
 
     public void sendEntryApproved(Long attemptId) {
@@ -127,5 +151,12 @@ public class ExamRealtimePublisher {
 
     public void sendReset(Long attemptId) {
         sendToAttempt(attemptId, "RESET", Map.of("message", "Giảng viên đã thiết lập lại lượt thi cho bạn"));
+    }
+
+    public void sendFaceRecheckRequest(Long attemptId, String captureNonce) {
+        sendToAttempt(attemptId, "FACE_RECHECK_REQUEST", Map.of(
+                "captureNonce", captureNonce,
+                "message", "Vui lòng chụp ảnh khuôn mặt xác nhận trong quá trình làm bài"
+        ));
     }
 }

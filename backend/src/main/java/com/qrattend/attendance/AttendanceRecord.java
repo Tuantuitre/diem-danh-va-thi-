@@ -3,11 +3,13 @@ package com.qrattend.attendance;
 import com.qrattend.common.TimeUtil;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
+@DynamicUpdate
 @Table(name = "attendance_record", uniqueConstraints = {
         @UniqueConstraint(name = "uq_ar", columnNames = {"session_id", "student_code"})
 }, indexes = {
@@ -43,10 +45,6 @@ public class AttendanceRecord {
     @Column(name = "source", nullable = false, length = 20)
     private String source; // QR | MANUAL | AUTO_ABSENT
 
-    @Column(name = "is_guest", nullable = false)
-    @Builder.Default
-    private Boolean isGuest = false;
-
     @Column(name = "checked_in_at")
     private LocalDateTime checkedInAt;
 
@@ -58,6 +56,9 @@ public class AttendanceRecord {
 
     @Column(name = "user_agent", length = 255)
     private String userAgent;
+
+    @Column(name = "device_class", length = 10)
+    private String deviceClass; // phone | tablet | desktop | unknown
 
     @Column(name = "lat", precision = 9, scale = 6)
     private BigDecimal lat;
@@ -72,13 +73,24 @@ public class AttendanceRecord {
     private Integer distanceM;
 
     @Column(name = "flags", length = 160)
-    private String flags; // cộng dồn (RecordFlags): DEVICE_DUP | DEVICE_CONFLICT | OUT_OF_RANGE | NO_GPS | LOW_ACCURACY | ...
+    private String flags; // DEVICE_DUP | DEVICE_CONFLICT | NEW_DEVICE | OUT_OF_RANGE_NEAR | OUT_OF_RANGE | NO_GPS | LOW_ACCURACY | NOT_IN_ROSTER
+
+    @Column(name = "face_status", length = 16)
+    private String faceStatus; // OK | ENROLLED | FACE_MISSING | FACE_FAILED | FACE_EXEMPT
+
+    @Column(name = "face_score", precision = 5, scale = 4)
+    private BigDecimal faceScore;
 
     @Column(name = "note", length = 255)
     private String note;
 
     @Column(name = "updated_by")
     private Long updatedBy;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    @Builder.Default
+    private Long version = 0L;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -91,7 +103,7 @@ public class AttendanceRecord {
         if (studentCode != null) {
             studentCode = studentCode.trim().toUpperCase();
         }
-        if (isGuest == null) isGuest = false;
+        if (version == null) version = 0L;
         LocalDateTime now = TimeUtil.now();
         this.createdAt = now;
         this.updatedAt = now;

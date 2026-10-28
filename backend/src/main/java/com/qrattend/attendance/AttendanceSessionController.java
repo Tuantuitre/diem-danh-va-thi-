@@ -25,6 +25,7 @@ public class AttendanceSessionController {
 
     private final AttendanceSessionService attendanceSessionService;
     private final AttendanceScoreService attendanceScoreService;
+    private final GeoStatsService geoStatsService;
     private final CourseSectionRepository courseSectionRepository;
 
     @GetMapping("/api/v1/attendance/sessions")
@@ -80,14 +81,23 @@ public class AttendanceSessionController {
         return ResponseEntity.ok(attendanceSessionService.updateLocation(id, request, currentUser.getId()));
     }
 
+    @GetMapping("/api/v1/attendance/sessions/{id}/geo-stats")
+    public ResponseEntity<GeoStatsService.GeoStatsResponseDto> getSessionGeoStats(
+            @PathVariable Long id,
+            @AuthenticationPrincipal CurrentUser currentUser
+    ) {
+        return ResponseEntity.ok(geoStatsService.getSessionGeoStats(id, currentUser.getId()));
+    }
+
     @GetMapping("/api/v1/attendance/sessions/{id}/qr")
     public ResponseEntity<?> getQr(
             @PathVariable Long id,
             @RequestParam(defaultValue = "json") String format,
             @RequestParam(defaultValue = "400") int size,
-            @AuthenticationPrincipal CurrentUser currentUser
+            @AuthenticationPrincipal CurrentUser currentUser,
+            jakarta.servlet.http.HttpServletRequest httpRequest
     ) {
-        SessionQrResponse info = attendanceSessionService.getQrInfo(id, currentUser.getId());
+        SessionQrResponse info = attendanceSessionService.getQrInfo(id, currentUser.getId(), httpRequest);
         if ("png".equalsIgnoreCase(format)) {
             byte[] imageBytes = attendanceSessionService.generateQrCodePng(info.getJoinUrl(), size, size);
             return ResponseEntity.ok()
@@ -167,6 +177,15 @@ public class AttendanceSessionController {
     ) {
         attendanceSessionService.deleteRecord(id, currentUser.getId());
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/api/v1/attendance/sessions/{id}/records/batch-resolve")
+    public ResponseEntity<List<AttendanceRecordDto>> batchResolvePending(
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateSessionLocationRequest.BatchResolvePayload request,
+            @AuthenticationPrincipal CurrentUser currentUser
+    ) {
+        return ResponseEntity.ok(attendanceSessionService.batchResolvePending(id, request, currentUser.getId()));
     }
 
     // --- Summary ---

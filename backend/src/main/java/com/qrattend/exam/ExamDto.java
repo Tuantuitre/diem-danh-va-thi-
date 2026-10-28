@@ -54,6 +54,11 @@ public class ExamDto {
     private Integer geoRadiusM;
     private Integer geoMaxAccuracyM;
 
+    private Boolean allowManualCode;
+    private String roomLabel;
+    private String desktopPolicy;
+    private Integer faceRecheckCount;
+
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
     private LocalDateTime startedAt;
 
@@ -102,6 +107,10 @@ public class ExamDto {
                 .geoLng(e.getGeoLng())
                 .geoRadiusM(e.getGeoRadiusM())
                 .geoMaxAccuracyM(e.getGeoMaxAccuracyM())
+                .allowManualCode(e.getAllowManualCode())
+                .roomLabel(e.getRoomLabel())
+                .desktopPolicy(e.getDesktopPolicy())
+                .faceRecheckCount(e.getFaceRecheckCount())
                 .startedAt(e.getStartedAt())
                 .endedAt(e.getEndedAt())
                 .finalizedAt(e.getFinalizedAt())

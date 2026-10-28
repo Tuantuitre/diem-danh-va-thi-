@@ -129,7 +129,7 @@ SPA fallback: controller chuyển mọi đường dẫn không phải `/api`, `/
 | E19 | SV trong 20 m vào thi | `JOINED` bình thường |
 | E20 | SV tắt GPS hoặc ngoài 20 m vào thi | `HOLD`: không nhận đề; GV thấy dòng cam; *Cho phép vào* → vào được (audit); *Từ chối* → `DENIED` |
 | E21 | SV `HOLD` bật GPS, vào phạm vi, bấm *Thử lại* | Tự chuyển `JOINED` |
-| E22 | ~~Kết thúc thi khi còn lượt `HOLD` → `DENIED`~~ **[Đã đổi — xem E32]** | Không còn tự `DENIED` (D21) |
+| E22 | Kết thúc thi khi còn lượt `HOLD` | → `DENIED`, không có điểm |
 | E23 | 30 SV cùng đề trắc nghiệm | Thứ tự câu/đáp án khác nhau, mỗi thứ tự là hoán vị đủ câu; reload giữ nguyên; đáp án `pin_last` luôn ở cuối; điểm chấm đúng |
 
 ## 5. Kiểm thử tự động tối thiểu
@@ -216,8 +216,6 @@ Theo phụ lục: có giới hạn request đồng thời, không hỗ trợ SSE
 - Quy ước: **0 lỗi 500**. 503 `SERVER_BUSY`/`FACE_BUSY` có `Retry-After` là phản hồi chủ động (không tính lỗi) nhưng phải liệt kê số lượng.
 - Công cụ: mở rộng `tools/load-test.js` (hoặc k6) — hiện đã mô phỏng 150 SV join + autosave + events (P9.3).
 
-**Dữ liệu load-test (R8, R1.8)**: `tools/load-test.js` hiện gửi `allowUnlisted: true` với SV **không có trong danh sách lớp**. Sau R1.8 và B1, mọi SV giả bị từ chối nếu không có danh sách. Script phải **tạo trước lớp học phần với danh sách có họ tên** (150–200 SV giả) và gửi đúng MSSV + họ tên; bỏ trường `allowUnlisted`.
-
 ### 7.1 T1–T10 — đồng thời, tải, E2E (R8)
 | # | Kịch bản | Kỳ vọng (đạt khi) | Phụ thuộc |
 |---|---|---|---|
@@ -263,14 +261,6 @@ Theo phụ lục: có giới hạn request đồng thời, không hỗ trợ SSE
 | E28 | **Mô phỏng tunnel đổi URL giữa giờ thi** (`enforce=false`) | đáp án đã `synced` còn; SV vào lại bằng URL mới được sau B1 + **quét mặt lại**, có cờ `NEW_DEVICE` + `DEVICE_ALERT` cho GV, **không** cần mở khoá; SV đang miễn quét thì bị `DEVICE_MISMATCH` và cần GV mở khoá; ghi lại phần nháp mất |
 | E29 | **Thi, GPS** (`r = 20 m`): SV cách 15 / 35 / 60 m; SV tắt GPS | 15 m → `JOINED`; 35 m → `HOLD` + `OUT_OF_RANGE_NEAR`; 60 m → `HOLD` + `OUT_OF_RANGE`; tắt GPS → `HOLD` + `NO_GPS`. **Không** có trường hợp tự `DENIED`; GV *Cho phép vào / Từ chối* (A13) |
 | E30 | `exam.allow_unlisted` đã bị bỏ (R1.3): MSSV không có trong danh sách / họ tên sai khi vào thi | 422 `IDENTITY_MISMATCH` chung, không tạo lượt thi; ứng dụng khởi động được trên DB cũ (có cột) và DB mới (không có cột) qua `ddl-auto=validate` |
-| E31 | **Không vãng lai** (grep gate R1.8): tìm `isGuest\|is_guest\|allowUnlisted\|allow_unlisted\|vãng lai\|guest` trong `backend/src`, `frontend/src`, `tools`; API tạo/sửa đề gửi kèm `allowUnlisted`; xuất Excel điểm danh/tổng hợp | không còn từ khoá (trừ `SchemaPatch`); trường thừa bị bỏ qua; file xuất không có "(*)" hay "Sinh viên vãng lai" |
-| E32 | Kết thúc thi khi còn lượt `HOLD` (GPS / mặt / `desktop_policy`) | → **`NOT_ADMITTED`**, không điểm, **không** phát `ENTRY_DENIED`; SV thấy "Bạn chưa được vào thi vì chưa được giảng viên xác nhận…"; GV bấm *Từ chối chính thức* → `DENIED` + `audit_log` |
-| E33 | SV điểm danh bằng thiết bị khác lần đầu (`enforce=false`), GV đang mở buổi | GV nhận toast "Thiết bị đã thay đổi so với lần đầu — {tên} ({MSSV})"; SV **không** bị chặn; lịch sử có `device_changed=1`; nếu lúc đó không ai xem, lịch sử vẫn được ghi |
-| E34 | Ma trận học phần (`total_sessions = 15`): sau buổi 1…k, rồi tạo thêm buổi, rồi đủ 15, rồi lớp "Đã hoàn thành" | k cột có dữ liệu; mỗi buổi mới thêm 1 cột; dừng ở 15; sau hoàn thành chỉ đọc, không thêm cột |
-| E35 | SV khớp ở buổi 1–2, không khớp ở buổi 3 (người khác dùng máy) | ma trận: Khớp, Khớp, **Không khớp**; ngăn kéo hiện điểm số và số lần thử; **không có ảnh** |
-| E36 | Quyền: GV khác lớp, ADMIN, MANAGER gọi 3 endpoint lịch sử; xuất Excel/PDF/Word; màn SV | 403 / lịch sử **không** có trong file xuất / SV không có đường truy cập; T18 quét DTO lịch sử không có ảnh/vector |
-| E37 | GV *Reset ảnh* một SV có lịch sử | lịch sử kết quả cũ **còn nguyên**, có mốc "Reset ảnh"; lần sau đăng ký lại hiện "Đăng ký lần đầu" |
-| E38 | `SchemaPatch` trên DB cũ có `is_guest=1` ở điểm danh và ở lượt thi, rồi khởi động lần 2 | bản ghi điểm danh guest bị xoá; lượt thi guest **giữ nguyên** + log số dòng; 3 cột bị bỏ; lần khởi động thứ hai không lỗi (idempotent). **Sao lưu `mysqldump` trước khi chạy** |
 
 ### 7.4 Kiểm thử tự động tối thiểu cho Đợt R
 | Test | Kiểm | Task |

@@ -35,6 +35,8 @@ public class AttendanceSessionService {
     private final AuditLogRepository auditLogRepository;
     private final AttendanceRealtimePublisher realtimePublisher;
     private final AppProperties appProperties;
+    private final com.qrattend.join.JoinCodeService joinCodeService;
+    private final com.qrattend.join.RotatingQrService rotatingQrService;
     private final com.qrattend.activity.ActivityLogService activityLogService;
     private final com.qrattend.user.UserRepository userRepository;
 
@@ -124,6 +126,13 @@ public class AttendanceSessionService {
             }
         }
 
+        int defaultRadius = request.getGeoRadiusM() != null
+                ? request.getGeoRadiusM()
+                : appProperties.getAttendance().getGeo().getDefaultRadiusM();
+        int defaultMaxAccuracy = request.getGeoMaxAccuracyM() != null
+                ? request.getGeoMaxAccuracyM()
+                : Math.max(30, defaultRadius * 2);
+
         AttendanceSession session = AttendanceSession.builder()
                 .courseSectionId(cs.getId())
                 .sessionNo(sessionNo)
@@ -135,8 +144,12 @@ public class AttendanceSessionService {
                 // giảng viên tự đặt vị trí (GPS) của từng buổi trong "Vào phòng" trước khi mở QR.
                 .geoLat(request.getGeoLat())
                 .geoLng(request.getGeoLng())
-                .geoRadiusM(request.getGeoRadiusM() != null ? request.getGeoRadiusM() : appProperties.getAttendance().getGeo().getDefaultRadiusM())
-                .geoMaxAccuracyM(request.getGeoMaxAccuracyM() != null ? request.getGeoMaxAccuracyM() : 30)
+                .geoRadiusM(defaultRadius)
+                .geoMaxAccuracyM(defaultMaxAccuracy)
+                .allowManualCode(request.getAllowManualCode() != null ? request.getAllowManualCode() : true)
+                .qrRotating(request.getQrRotating() != null ? request.getQrRotating() : appProperties.getAttendance().getQr().isRotatingDefault())
+                .roomLabel(request.getRoomLabel() != null && !request.getRoomLabel().isBlank() ? request.getRoomLabel().trim() : null)
+                .desktopPolicy(request.getDesktopPolicy() != null && !request.getDesktopPolicy().isBlank() ? request.getDesktopPolicy().trim().toUpperCase() : "PENDING")
                 .createdBy(teacherId)
                 .build();
 
@@ -161,6 +174,13 @@ public class AttendanceSessionService {
             if (request.getGeoRadiusM() != null) session.setGeoRadiusM(request.getGeoRadiusM());
             if (request.getGeoLat() != null) session.setGeoLat(request.getGeoLat());
             if (request.getGeoLng() != null) session.setGeoLng(request.getGeoLng());
+            if (request.getGeoMaxAccuracyM() != null) session.setGeoMaxAccuracyM(request.getGeoMaxAccuracyM());
+            if (request.getAllowManualCode() != null) session.setAllowManualCode(request.getAllowManualCode());
+            if (request.getQrRotating() != null) session.setQrRotating(request.getQrRotating());
+            if (request.getRoomLabel() != null) session.setRoomLabel(request.getRoomLabel().isBlank() ? null : request.getRoomLabel().trim());
+            if (request.getDesktopPolicy() != null && !request.getDesktopPolicy().isBlank()) {
+                session.setDesktopPolicy(request.getDesktopPolicy().trim().toUpperCase());
+            }
         }
 
         if (Boolean.TRUE.equals(session.getGeoRequired()) && (session.getGeoLat() == null || session.getGeoLng() == null)) {
@@ -168,14 +188,21 @@ public class AttendanceSessionService {
                     "Buổi điểm danh yêu cầu vị trí nhưng chưa đặt vị trí cho buổi này. Hãy vào phòng và bấm \"Vị trí\" để lấy GPS trước khi mở QR");
         }
 
-        // Generate static qrToken if not yet set
+        // Generate static qrToken and qrSecret if not yet set
         if (session.getQrToken() == null) {
             session.setQrToken(generateSecureHex(16));
         }
+        if (session.getQrSecret() == null) {
+            session.setQrSecret(generateSecureHex(32));
+        }
 
-        // Generate 6-digit joinCode unique among all currently OPEN sessions
-        if (session.getJoinCode() == null || !"OPEN".equals(session.getStatus())) {
-            session.setJoinCode(generateUniqueJoinCode());
+        // R2.2: Allocate 6-digit joinCode via active_join_code if allowManualCode is enabled
+        if (Boolean.TRUE.equals(session.getAllowManualCode()) && appProperties.isJoinByCodeEnabled()) {
+            String allocated = joinCodeService.allocateCode(com.qrattend.join.JoinCodeService.KIND_ATTENDANCE, session.getId());
+            session.setJoinCode(allocated);
+        } else {
+            joinCodeService.releaseCode(com.qrattend.join.JoinCodeService.KIND_ATTENDANCE, session.getId());
+            session.setJoinCode(null);
         }
 
         session.setStatus("OPEN");
@@ -207,6 +234,9 @@ public class AttendanceSessionService {
         session.setCompletedAt(TimeUtil.now());
         session = attendanceSessionRepository.save(session);
 
+        // R2.2: Release 6-digit joinCode when session closes
+        joinCodeService.releaseCode(com.qrattend.join.JoinCodeService.KIND_ATTENDANCE, session.getId());
+
         // Auto create UNEXCUSED records for roster students who have not checked in
         CourseSection cs = courseSectionRepository.findById(session.getCourseSectionId()).orElse(null);
         if (cs != null) {
@@ -220,7 +250,6 @@ public class AttendanceSessionService {
                             .fullName(student.getFullName())
                             .status("UNEXCUSED")
                             .source("AUTO_ABSENT")
-                            .isGuest(false)
                             .build();
                     attendanceRecordRepository.save(autoAbsent);
                 }
@@ -250,6 +279,10 @@ public class AttendanceSessionService {
 
         // Delete AUTO_ABSENT records so students can scan QR again
         attendanceRecordRepository.deleteAutoAbsentRecords(session.getId());
+
+        if (Boolean.TRUE.equals(session.getAllowManualCode()) && appProperties.isJoinByCodeEnabled()) {
+            session.setJoinCode(joinCodeService.allocateCode(com.qrattend.join.JoinCodeService.KIND_ATTENDANCE, session.getId()));
+        }
 
         session.setStatus("OPEN");
         session = attendanceSessionRepository.save(session);
@@ -344,6 +377,8 @@ public class AttendanceSessionService {
             throw new AppException(ErrorCode.STATE_INVALID, "Không thể xoá buổi điểm danh đã chốt (FINALIZED)");
         }
 
+        joinCodeService.releaseCode(com.qrattend.join.JoinCodeService.KIND_ATTENDANCE, session.getId());
+
         long recordCount = attendanceRecordRepository.countBySessionId(session.getId());
         if ("DRAFT".equals(session.getStatus()) || recordCount == 0) {
             attendanceRecordRepository.deleteBySessionId(session.getId());
@@ -372,6 +407,17 @@ public class AttendanceSessionService {
         session.setGeoRadiusM(request.getGeoRadiusM());
         session.setGeoLat(request.getGeoLat());
         session.setGeoLng(request.getGeoLng());
+        if (request.getGeoMaxAccuracyM() != null) {
+            session.setGeoMaxAccuracyM(request.getGeoMaxAccuracyM());
+        } else if (request.getGeoRadiusM() != null) {
+            session.setGeoMaxAccuracyM(Math.max(30, request.getGeoRadiusM() * 2));
+        }
+        if (request.getAllowManualCode() != null) session.setAllowManualCode(request.getAllowManualCode());
+        if (request.getQrRotating() != null) session.setQrRotating(request.getQrRotating());
+        if (request.getRoomLabel() != null) session.setRoomLabel(request.getRoomLabel().isBlank() ? null : request.getRoomLabel().trim());
+        if (request.getDesktopPolicy() != null && !request.getDesktopPolicy().isBlank()) {
+            session.setDesktopPolicy(request.getDesktopPolicy().trim().toUpperCase());
+        }
 
         session = attendanceSessionRepository.save(session);
         logTeacherAction(teacherId, "UPDATE_SESSION_LOCATION", "ATTENDANCE_SESSION", session.getId(),
@@ -383,20 +429,47 @@ public class AttendanceSessionService {
     }
 
     @Transactional(readOnly = true)
-    public SessionQrResponse getQrInfo(Long id, Long teacherId) {
+    public SessionQrResponse getQrInfo(Long id, Long teacherId, jakarta.servlet.http.HttpServletRequest httpRequest) {
         AttendanceSession session = attendanceSessionRepository.findByIdAndDeletedAtIsNull(id)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy buổi điểm danh có ID: " + id));
 
         verifyOwnership(session, teacherId);
 
-        String baseUrl = appProperties.getEffectivePublicBaseUrl();
-        String joinUrl = baseUrl + "/a/" + session.getQrToken();
+        AppProperties.ResolvedBaseUrl resolved = appProperties.resolvePublicBaseUrl(httpRequest);
+        String baseUrl = resolved.baseUrl();
+
+        String activeToken = session.getQrToken();
+        Long validUntil = null;
+        Integer rotateSec = null;
+
+        if (Boolean.TRUE.equals(session.getQrRotating()) && "OPEN".equals(session.getStatus())) {
+            String secret = session.getQrSecret() != null ? session.getQrSecret() : session.getQrToken();
+            var rotInfo = rotatingQrService.generateRotatingToken(session.getId(), secret);
+            activeToken = rotInfo.token();
+            validUntil = rotInfo.validUntilEpochSec();
+            rotateSec = rotInfo.rotateSeconds();
+        }
+
+        String joinUrl = baseUrl + "/a/" + activeToken;
+        String exposedJoinCode = (Boolean.TRUE.equals(session.getAllowManualCode()) && appProperties.isJoinByCodeEnabled())
+                ? session.getJoinCode() : null;
 
         return SessionQrResponse.builder()
                 .joinUrl(joinUrl)
-                .joinCode(session.getJoinCode())
-                .qrToken(session.getQrToken())
+                .joinCode(exposedJoinCode)
+                .qrToken(activeToken)
+                .qrRotating(session.getQrRotating())
+                .qrRotateSeconds(rotateSec)
+                .validUntilEpochSec(validUntil)
+                .allowManualCode(session.getAllowManualCode())
+                .roomLabel(session.getRoomLabel())
+                .warning(resolved.warning())
                 .build();
+    }
+
+    @Transactional(readOnly = true)
+    public SessionQrResponse getQrInfo(Long id, Long teacherId) {
+        return getQrInfo(id, teacherId, null);
     }
 
     public byte[] generateQrCodePng(String text, int width, int height) {
@@ -463,7 +536,6 @@ public class AttendanceSessionService {
                 .fullName(name)
                 .status(request.getStatus().trim().toUpperCase())
                 .source("MANUAL")
-                .isGuest(false)
                 .note(request.getNote())
                 .updatedBy(teacherId)
                 .build();
@@ -528,6 +600,65 @@ public class AttendanceSessionService {
         realtimePublisher.publishCounters(session.getId(), populateCounters(session));
     }
 
+    @Transactional
+    public List<AttendanceRecordDto> batchResolvePending(
+            Long sessionId,
+            UpdateSessionLocationRequest.BatchResolvePayload request,
+            Long teacherId
+    ) {
+        AttendanceSession session = attendanceSessionRepository.findByIdAndDeletedAtIsNull(sessionId)
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy buổi điểm danh có ID: " + sessionId));
+
+        verifyOwnership(session, teacherId);
+
+        if ("FINALIZED".equals(session.getStatus())) {
+            throw new AppException(ErrorCode.STATE_INVALID, "Không thể xử lý hàng loạt khi buổi điểm danh đã chốt");
+        }
+
+        String target = request.getTargetStatus() != null ? request.getTargetStatus().trim().toUpperCase() : "";
+        if (!Set.of("PRESENT", "LATE", "EXCUSED", "UNEXCUSED").contains(target)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Trạng thái đích phải là PRESENT, LATE, EXCUSED hoặc UNEXCUSED");
+        }
+        String note = request.getNote() != null ? request.getNote().trim() : "";
+        if (note.isEmpty()) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Bắt buộc nhập lý do xử lý hàng loạt");
+        }
+
+        List<AttendanceRecord> pendingList = attendanceRecordRepository
+                .findBySessionIdAndStatusOrderByStudentCodeAsc(sessionId, "PENDING");
+        if (request.getRecordIds() != null && !request.getRecordIds().isEmpty()) {
+            Set<Long> filterIds = new HashSet<>(request.getRecordIds());
+            pendingList = pendingList.stream().filter(r -> filterIds.contains(r.getId())).toList();
+        }
+
+        List<AttendanceRecordDto> updatedDtos = new ArrayList<>();
+        for (AttendanceRecord r : pendingList) {
+            r.setStatus(target);
+            r.setSource("MANUAL");
+            r.setUpdatedBy(teacherId);
+            r.setNote(note);
+            r = attendanceRecordRepository.save(r);
+            realtimePublisher.publishRecordUpdated(sessionId, r);
+            updatedDtos.add(AttendanceRecordDto.from(r));
+        }
+
+        if (!updatedDtos.isEmpty()) {
+            auditLogRepository.save(AuditLog.builder()
+                    .actorId(teacherId)
+                    .action("BATCH_RESOLVE_PENDING")
+                    .entity("attendance_session")
+                    .entityId(sessionId)
+                    .detail("Xử lý hàng loạt " + updatedDtos.size() + " bản ghi PENDING -> " + target + ": " + note)
+                    .build());
+
+            logTeacherAction(teacherId, "BATCH_RESOLVE_PENDING", "ATTENDANCE_SESSION", sessionId,
+                    "Xử lý hàng loạt " + updatedDtos.size() + " SV PENDING -> " + target + " (" + note + ")");
+        }
+
+        realtimePublisher.publishCounters(sessionId, populateCounters(session));
+        return updatedDtos;
+    }
+
     // --- Helpers ---
 
     private void verifyOwnership(AttendanceSession session, Long teacherId) {
@@ -563,10 +694,9 @@ public class AttendanceSessionService {
         dto.setPendingCount(attendanceRecordRepository.countBySessionIdAndStatus(s.getId(), "PENDING"));
         dto.setTotalRecords(attendanceRecordRepository.countBySessionId(s.getId()));
 
-        // Count out of range: chỉ cờ NGUYÊN `OUT_OF_RANGE` (d > 2r). Không dùng contains("OUT_OF_RANGE") vì nó còn trùng
-        // tiền tố của OUT_OF_RANGE_NEAR (vùng đệm, đang PENDING chờ GV — đã đếm ở pendingCount).
+        // Count out of range
         long outOfRange = attendanceRecordRepository.findBySessionIdOrderByStudentCodeAsc(s.getId()).stream()
-                .filter(r -> RecordFlags.contains(r.getFlags(), GeoService.FLAG_OUT_OF_RANGE))
+                .filter(r -> r.getFlags() != null && r.getFlags().contains("OUT_OF_RANGE"))
                 .count();
         dto.setOutOfRangeCount(outOfRange);
 

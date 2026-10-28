@@ -45,6 +45,17 @@ public class AttendanceSession {
     @org.hibernate.annotations.JdbcTypeCode(java.sql.Types.CHAR)
     private String joinCode;
 
+    @Column(name = "qr_rotate_seconds", nullable = false)
+    @Builder.Default
+    private Integer qrRotateSeconds = 30;
+
+    @Column(name = "allow_manual_code", nullable = false)
+    @Builder.Default
+    private Boolean allowManualCode = true;
+
+    @Column(name = "room_label", length = 80)
+    private String roomLabel;
+
     @Column(name = "late_after")
     private LocalDateTime lateAfter;
 
@@ -64,7 +75,11 @@ public class AttendanceSession {
 
     @Column(name = "geo_max_accuracy_m", nullable = false)
     @Builder.Default
-    private Integer geoMaxAccuracyM = 30;
+    private Integer geoMaxAccuracyM = 40;
+
+    @Column(name = "desktop_policy", nullable = false, length = 10)
+    @Builder.Default
+    private String desktopPolicy = "PENDING"; // PENDING | RELAXED | BLOCK
 
     @Column(name = "opened_at")
     private LocalDateTime openedAt;
@@ -90,9 +105,12 @@ public class AttendanceSession {
     @PrePersist
     public void prePersist() {
         if (status == null) status = "DRAFT";
+        if (qrRotateSeconds == null) qrRotateSeconds = 30;
+        if (allowManualCode == null) allowManualCode = true;
         if (geoRequired == null) geoRequired = true;
         if (geoRadiusM == null) geoRadiusM = 20;
-        if (geoMaxAccuracyM == null) geoMaxAccuracyM = 30;
+        if (geoMaxAccuracyM == null) geoMaxAccuracyM = geoRadiusM * 2;
+        if (desktopPolicy == null || desktopPolicy.isBlank()) desktopPolicy = "PENDING";
         LocalDateTime now = TimeUtil.now();
         this.createdAt = now;
         this.updatedAt = now;
@@ -101,5 +119,33 @@ public class AttendanceSession {
     @PreUpdate
     public void preUpdate() {
         this.updatedAt = TimeUtil.now();
+    }
+
+    public Boolean getQrRotating() {
+        return qrRotateSeconds != null && qrRotateSeconds > 0;
+    }
+
+    public void setQrRotating(Boolean qrRotating) {
+        this.qrRotateSeconds = Boolean.TRUE.equals(qrRotating)
+                ? (this.qrRotateSeconds != null && this.qrRotateSeconds > 0 ? this.qrRotateSeconds : 30)
+                : 0;
+    }
+
+    public String getQrSecret() {
+        return this.qrToken;
+    }
+
+    public void setQrSecret(String qrSecret) {
+        if (this.qrToken == null && qrSecret != null) {
+            this.qrToken = qrSecret.length() > 32 ? qrSecret.substring(0, 32) : qrSecret;
+        }
+    }
+
+    public static class AttendanceSessionBuilder {
+        public AttendanceSessionBuilder qrRotating(Boolean qrRotating) {
+            this.qrRotateSeconds$value = Boolean.TRUE.equals(qrRotating) ? 30 : 0;
+            this.qrRotateSeconds$set = true;
+            return this;
+        }
     }
 }

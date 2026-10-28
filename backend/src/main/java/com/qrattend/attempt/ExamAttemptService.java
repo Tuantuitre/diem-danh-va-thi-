@@ -11,11 +11,23 @@ import com.qrattend.common.ErrorCode;
 import com.qrattend.common.HashUtil;
 import com.qrattend.common.NameNormalizer;
 import com.qrattend.common.TimeUtil;
+import com.qrattend.common.TxRetry;
+import com.qrattend.config.AppProperties;
+import com.qrattend.device.StudentDeviceService;
+import com.qrattend.device.UserAgentClassifier;
 import com.qrattend.exam.*;
+import com.qrattend.face.FaceService;
+import com.qrattend.join.JoinCodeService;
+import com.qrattend.join.RotatingQrService;
+import com.qrattend.ratelimit.RateLimitService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -46,6 +58,14 @@ public class ExamAttemptService {
     private final GeoService geoService;
     private final ShuffleService shuffleService;
     private final ExamRealtimePublisher realtimePublisher;
+    private final UserAgentClassifier userAgentClassifier;
+    private final StudentDeviceService studentDeviceService;
+    private final FaceService faceService;
+    private final JoinCodeService joinCodeService;
+    private final RotatingQrService rotatingQrService;
+    private final RateLimitService rateLimitService;
+    private final AppProperties appProperties;
+    private final PlatformTransactionManager transactionManager;
 
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -57,11 +77,17 @@ public class ExamAttemptService {
 
         CourseSection cs = courseSectionRepository.findById(exam.getCourseSectionId()).orElse(null);
         String courseSectionName = "Lớp học phần";
+        String subjectName = null;
+        String className = null;
         if (cs != null) {
             Subject subject = subjectRepository.findById(cs.getSubjectId()).orElse(null);
             ClassGroup cg = classGroupRepository.findById(cs.getClassId()).orElse(null);
-            courseSectionName = (subject != null ? subject.getName() : "") + " - " + (cg != null ? cg.getName() : "");
+            subjectName = subject != null ? subject.getName() : "";
+            className = cg != null ? cg.getName() : "";
+            courseSectionName = subjectName + " - " + className;
         }
+
+        String captureNonce = rotatingQrService.issueCaptureNonce();
 
         return PublicExamInfoDto.builder()
                 .id(exam.getId())
@@ -73,13 +99,25 @@ public class ExamAttemptService {
                 .rules(exam.getDescription())
                 .geoRequired(exam.getGeoRequired())
                 .geoRadiusM(exam.getGeoRadiusM())
+                .roomLabel(exam.getRoomLabel())
+                .desktopPolicy(exam.getDesktopPolicy())
+                .faceEnabled(appProperties.getFace().isEnabled())
+                .faceRecheckCount(exam.getFaceRecheckCount())
+                .captureNonce(captureNonce)
                 .serverNow(TimeUtil.now())
                 .courseSectionName(courseSectionName)
+                .subjectName(subjectName)
+                .className(className)
                 .build();
     }
 
-    @Transactional
     public JoinExamResponse joinExam(String tokenOrCode, JoinExamRequest request, String ipAddress, String userAgent) {
+        rateLimitService.checkCheckInAllowed(ipAddress, tokenOrCode);
+        return TxRetry.execute(() -> doJoinExamTransactional(tokenOrCode, request, ipAddress, userAgent));
+    }
+
+    @Transactional
+    protected JoinExamResponse doJoinExamTransactional(String tokenOrCode, JoinExamRequest request, String ipAddress, String userAgent) {
         Exam exam = findExamByTokenOrCode(tokenOrCode);
 
         // 1. Status validation
@@ -88,38 +126,42 @@ public class ExamAttemptService {
             throw new AppException(ErrorCode.EXAM_NOT_OPEN, "Bài thi chưa mở hoặc đã kết thúc");
         }
 
-        // 2. Late join cutoff check if RUNNING
-        if ("RUNNING".equals(exam.getStatus()) && exam.getStartedAt() != null) {
-            int lateMinutes = exam.getLateJoinMinutes() != null ? exam.getLateJoinMinutes() : 5;
-            if (TimeUtil.now().isAfter(exam.getStartedAt().plusMinutes(lateMinutes))) {
-                throw new AppException(ErrorCode.EXAM_LATE_ENTRY,
-                        "Đã quá thời gian cho phép vào thi muộn (" + lateMinutes + " phút)");
-            }
+        // R3.1: Classify device & enforce desktop policy
+        String deviceClass = userAgentClassifier.classify(userAgent);
+        String desktopPolicy = exam.getDesktopPolicy() != null ? exam.getDesktopPolicy().toUpperCase() : "PENDING";
+        if ("desktop".equals(deviceClass) && "BLOCK".equals(desktopPolicy)) {
+            throw new AppException(ErrorCode.DEVICE_NOT_ALLOWED);
         }
 
-        // 3. B1 (docs/02 §7.1): MSSV + họ tên phải khớp danh sách lớp của đề. Mọi nguyên nhân sai → CÙNG một lỗi chung,
-        //    không tạo lượt thi, không lộ trường nào sai / MSSV có tồn tại hay không. SV ngoài danh sách luôn bị từ chối
-        //    (không còn chế độ `allowUnlisted`; cột DB sẽ gỡ ở R1.8). B1 áp cả khi vào lại bài đang làm.
-        CourseSection cs = courseSectionRepository.findById(exam.getCourseSectionId()).orElse(null);
-        String studentCode = request.getStudentCode().trim().toUpperCase();
+        // 2. Roster & Identity validation (R1.3 / B1): MSSV + Họ tên bắt buộc khớp, không cho vãng lai
+        CourseSection cs = courseSectionRepository.findById(exam.getCourseSectionId())
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học phần"));
+        String studentCode = request.getStudentCode() != null ? request.getStudentCode().trim().toUpperCase() : "";
+        String submittedName = request.getFullName() != null ? request.getFullName().trim() : "";
 
-        Student student = (cs == null) ? null : studentRepository.findByStudentCodeIgnoreCase(studentCode)
-                .filter(s -> classStudentRepository.existsByIdClassIdAndIdStudentId(cs.getClassId(), s.getId()))
-                .filter(s -> NameNormalizer.matches(request.getFullName(), s.getFullName()))
-                .orElse(null);
-        if (student == null) {
+        Optional<Student> studentOpt = studentRepository.findByStudentCodeIgnoreCase(studentCode)
+                .filter(s -> classStudentRepository.existsByIdClassIdAndIdStudentId(cs.getClassId(), s.getId()));
+
+        if (studentOpt.isEmpty() || !NameNormalizer.matches(studentOpt.get().getFullName(), submittedName)) {
+            rateLimitService.recordFailure(ipAddress, tokenOrCode);
             throw new AppException(ErrorCode.IDENTITY_MISMATCH);
         }
+
+        rateLimitService.recordSuccess(ipAddress);
+
+        Student student = studentOpt.get();
         Long studentId = student.getId();
         String fullName = student.getFullName();
+        String cleanDeviceId = request.getDeviceId().trim();
 
-        // 4. Ban check from attendance
-        if (cs != null && attendanceScoreService.isStudentBanned(cs.getId(), studentCode)) {
+        // 3. Ban check from attendance
+        if (attendanceScoreService.isStudentBanned(cs.getId(), studentCode)) {
             throw new AppException(ErrorCode.EXAM_BANNED,
                     "Sinh viên " + studentCode + " bị cấm thi môn học này do vắng quá số buổi quy định");
         }
 
-        // 5. Check existing attempt for (examId, studentCode)
+        // 4. R5.1 (B5): Kiểm tra attempt đã tồn tại TRƯỚC khi kiểm tra late_join_minutes!
+        // Thí sinh đã vào thi mà bị rớt mạng/F5 sau mốc vào muộn vẫn được nối lại phiên trên cùng thiết bị.
         Optional<ExamAttempt> existingOpt = examAttemptRepository.findByExamIdAndStudentCode(exam.getId(), studentCode);
         if (existingOpt.isPresent()) {
             ExamAttempt existing = existingOpt.get();
@@ -131,15 +173,29 @@ public class ExamAttemptService {
                 throw new AppException(ErrorCode.ENTRY_DENIED, "Lượt thi đã bị giám thị từ chối");
             }
 
-            // Verify device
-            if (existing.getDeviceId() != null && !existing.getDeviceId().equals(request.getDeviceId().trim())) {
+            // R5.2: Verify device on re-entry; if different device, alert teacher on monitor
+            if (existing.getDeviceId() != null && !existing.getDeviceId().isBlank()
+                    && !existing.getDeviceId().equals(cleanDeviceId)) {
+                realtimePublisher.publishDeviceAlert(exam.getId(), Map.of(
+                        "attemptId", existing.getId(),
+                        "studentCode", studentCode,
+                        "fullName", fullName,
+                        "alertType", "SECOND_DEVICE_JOIN_ATTEMPT",
+                        "message", "Thí sinh " + studentCode + " đang cố vào thi từ thiết bị khác",
+                        "serverTs", TimeUtil.formatIso(TimeUtil.now())
+                ));
                 throw new AppException(ErrorCode.DEVICE_MISMATCH,
-                        "Không thể vào thi trên thiết bị khác. Vui lòng liên hệ giảng viên.");
+                        "Không thể vào thi trên thiết bị khác. Vui lòng liên hệ giảng viên hoặc gửi yêu cầu đổi máy.");
             }
 
-            // Resume attempt on same device
+            // Resume attempt on same device (or after teacher unlocked deviceId -> mark deviceChanged = true)
+            if (existing.getDeviceId() == null || existing.getDeviceId().isBlank()) {
+                existing.setDeviceChanged(true);
+            }
             String rawToken = generateRawToken();
             existing.setTokenHash(HashUtil.sha256Hex(rawToken));
+            existing.setDeviceId(cleanDeviceId);
+            existing.setDeviceClass(deviceClass);
             existing.setIpAddress(ipAddress);
             existing.setUserAgent(userAgent);
             existing.setOnline(true);
@@ -152,14 +208,26 @@ public class ExamAttemptService {
                     .build();
         }
 
-        // 6. Geofence evaluation
+        // 5. Late join cutoff check ONLY for brand-new attempts when exam is RUNNING
+        if ("RUNNING".equals(exam.getStatus()) && exam.getStartedAt() != null) {
+            int lateMinutes = exam.getLateJoinMinutes() != null ? exam.getLateJoinMinutes() : 5;
+            if (TimeUtil.now().isAfter(exam.getStartedAt().plusMinutes(lateMinutes))) {
+                throw new AppException(ErrorCode.EXAM_LATE_ENTRY,
+                        "Đã quá thời gian cho phép vào thi muộn (" + lateMinutes + " phút)");
+            }
+        }
+
+        // 6. Geofence evaluation (R1.6 & R3.1: OUT_OF_RANGE_NEAR and OUT_OF_RANGE both go to HOLD, never auto-DENIED)
         String geoFlag = "OK";
         String status = "JOINED";
         Integer distanceM = null;
 
         if (Boolean.TRUE.equals(exam.getGeoRequired())) {
             int radius = exam.getGeoRadiusM() != null ? exam.getGeoRadiusM() : 20;
-            int maxAccuracy = exam.getGeoMaxAccuracyM() != null ? exam.getGeoMaxAccuracyM() : 30;
+            int maxAccuracy = exam.getGeoMaxAccuracyM() != null ? exam.getGeoMaxAccuracyM() : Math.max(30, radius * 2);
+            if ("desktop".equals(deviceClass) && "RELAXED".equals(desktopPolicy)) {
+                maxAccuracy = Math.max(maxAccuracy, 150);
+            }
 
             GeoService.LocationEvaluation eval = geoService.evaluate(
                     exam.getGeoLat(), exam.getGeoLng(), radius, maxAccuracy,
@@ -175,21 +243,33 @@ public class ExamAttemptService {
             }
         }
 
-        // 7. Create new attempt
+        if ("desktop".equals(deviceClass) && "PENDING".equals(desktopPolicy)) {
+            status = "HOLD";
+            if ("OK".equals(geoFlag)) {
+                geoFlag = "DESKTOP_NO_GPS";
+            }
+        }
+
+        // 7. Create new attempt (with idempotent catch on unique constraint uq_attempt_exam_code)
         String rawToken = generateRawToken();
         String tokenHash = HashUtil.sha256Hex(rawToken);
         String lookupCode = generateLookupCode();
+        LocalDateTime now = TimeUtil.now();
 
         ExamAttempt attempt = ExamAttempt.builder()
                 .examId(exam.getId())
                 .studentId(studentId)
                 .studentCode(studentCode)
                 .fullName(fullName)
-                .isGuest(false) // gỡ hẳn ở R1.8
                 .status(status)
                 .tokenHash(tokenHash)
                 .lookupCode(lookupCode)
-                .deviceId(request.getDeviceId().trim())
+                .deviceId(cleanDeviceId)
+                .deviceClass(deviceClass)
+                .deviceChanged(false)
+                .faceStatus("NONE")
+                .firstJoinIp(ipAddress)
+                .firstJoinUa(userAgent != null && userAgent.length() > 250 ? userAgent.substring(0, 250) : userAgent)
                 .ipAddress(ipAddress)
                 .userAgent(userAgent)
                 .lat(request.getLat())
@@ -198,20 +278,60 @@ public class ExamAttemptService {
                 .distanceM(distanceM)
                 .geoFlag(geoFlag)
                 .geoOverride(false)
-                .joinedAt(TimeUtil.now())
+                .joinedAt(now)
                 .online(true)
-                .lastHeartbeatAt(TimeUtil.now())
+                .lastHeartbeatAt(now)
                 .extraMinutes(0)
                 .answeredCount(0)
                 .violationCount(0)
                 .gradingStatus("NONE")
                 .build();
 
+        try {
+            attempt = examAttemptRepository.saveAndFlush(attempt);
+        } catch (DataIntegrityViolationException dive) {
+            ExamAttempt concurrent = examAttemptRepository.findByExamIdAndStudentCode(exam.getId(), studentCode)
+                    .orElseThrow(() -> dive);
+            String resumeToken = generateRawToken();
+            concurrent.setTokenHash(HashUtil.sha256Hex(resumeToken));
+            examAttemptRepository.save(concurrent);
+            return JoinExamResponse.builder()
+                    .attemptToken(resumeToken)
+                    .attempt(toInfoDto(concurrent, exam, false))
+                    .build();
+        }
+
+        // 8. Face verification & Cross-session device evaluation (R11)
+        FaceService.FaceVerificationOutcome faceOut = faceService.verifyAndRecordForExam(
+                attempt.getId(), studentCode, cs.getId(), request.getFaceImage(), request.getCaptureNonce(), false
+        );
+        attempt.setFaceStatus(faceOut.faceStatus());
+        if ("MISMATCH".equals(faceOut.faceStatus())) {
+            attempt.setStatus("HOLD");
+        }
+
+        StudentDeviceService.DeviceDecision devDecision = studentDeviceService.evaluateAndRecordDevice(
+                studentCode, cleanDeviceId, deviceClass, userAgent, faceOut.faceStatus()
+        );
+        if (devDecision.isNewDeviceWarning()) {
+            attempt.setDeviceChanged(true);
+            realtimePublisher.publishDeviceAlert(exam.getId(), Map.of(
+                    "attemptId", attempt.getId(),
+                    "studentCode", studentCode,
+                    "fullName", fullName,
+                    "alertType", "NEW_DEVICE",
+                    "message", "Thiết bị đã thay đổi so với lần đầu (" + deviceClass + ")",
+                    "serverTs", TimeUtil.formatIso(TimeUtil.now())
+            ));
+        }
+        if (devDecision.requiresHoldOrPending()) {
+            attempt.setStatus("HOLD");
+        }
         attempt = examAttemptRepository.save(attempt);
 
-        // 8. Realtime lobby broadcast
+        // 9. Realtime lobby broadcast
         LobbyStudentDto lobbyDto = toLobbyDto(attempt);
-        if ("JOINED".equals(status)) {
+        if ("JOINED".equals(attempt.getStatus())) {
             realtimePublisher.publishStudentJoined(exam.getId(), lobbyDto);
         } else {
             realtimePublisher.publishStudentHold(exam.getId(), lobbyDto);
@@ -225,6 +345,8 @@ public class ExamAttemptService {
 
     @Transactional
     public AttemptInfoDto retryLocation(ExamAttempt attempt, RetryLocationRequest req) {
+        attempt = examAttemptRepository.findByIdForUpdate(attempt.getId()).orElse(attempt);
+
         if (!"HOLD".equals(attempt.getStatus())) {
             throw new AppException(ErrorCode.STATE_INVALID, "Lượt thi không ở trạng thái chờ vị trí (HOLD)");
         }
@@ -237,7 +359,7 @@ public class ExamAttemptService {
         attempt.setAccuracyM(req.getAccuracyM());
 
         int radius = exam.getGeoRadiusM() != null ? exam.getGeoRadiusM() : 20;
-        int maxAccuracy = exam.getGeoMaxAccuracyM() != null ? exam.getGeoMaxAccuracyM() : 30;
+        int maxAccuracy = exam.getGeoMaxAccuracyM() != null ? exam.getGeoMaxAccuracyM() : Math.max(30, radius * 2);
 
         GeoService.LocationEvaluation eval = geoService.evaluate(
                 exam.getGeoLat(), exam.getGeoLng(), radius, maxAccuracy,
@@ -245,7 +367,7 @@ public class ExamAttemptService {
 
         attempt.setDistanceM(eval.getDistanceM());
 
-        if (eval.getStatus() == GeoService.LocationStatus.OK) {
+        if (eval.getStatus() == GeoService.LocationStatus.OK && !"MISMATCH".equals(attempt.getFaceStatus())) {
             attempt.setGeoFlag("OK");
             attempt.setStatus("JOINED");
             realtimePublisher.publishStudentJoined(exam.getId(), toLobbyDto(attempt));
@@ -263,10 +385,13 @@ public class ExamAttemptService {
 
     @Transactional
     public AttemptInfoDto getAttemptInfo(ExamAttempt attempt) {
-        // Refresh from DB
-        attempt = examAttemptRepository.findById(attempt.getId()).orElse(attempt);
+        if (attempt == null) {
+            throw new AppException(ErrorCode.UNAUTHORIZED, "Phiên làm bài không hợp lệ");
+        }
+        // R4.1: Lock order exam (read) -> exam_attempt (FOR UPDATE)
         Exam exam = examRepository.findByIdAndDeletedAtIsNull(attempt.getExamId())
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
+        attempt = examAttemptRepository.findByIdForUpdate(attempt.getId()).orElse(attempt);
 
         // If HOLD or DENIED: return status only, NO questions
         if ("HOLD".equals(attempt.getStatus()) || "DENIED".equals(attempt.getStatus())) {
@@ -275,7 +400,6 @@ public class ExamAttemptService {
 
         // If JOINED:
         if ("JOINED".equals(attempt.getStatus())) {
-            // If exam is still waiting to start (PUBLISHED): return lobby info
             if (!"RUNNING".equals(exam.getStatus())) {
                 return toInfoDto(attempt, exam, false);
             }
@@ -293,13 +417,17 @@ public class ExamAttemptService {
             }
             attempt.setExpiresAt(expiresAt);
 
-            // Shuffle questions and options
-            List<Question> questions = questionRepository.findByExamIdOrderByOrderNoAsc(exam.getId());
-            List<QuestionOption> options = questionOptionRepository.findByExamId(exam.getId());
-            Map<Long, List<QuestionOption>> optionsByQuestion = options.stream()
-                    .collect(Collectors.groupingBy(QuestionOption::getQuestionId));
+            // Shuffle questions and options (idempotent if already shuffled)
+            List<AttemptQuestion> existingQuestions = attemptQuestionRepository.findByIdAttemptIdOrderByOrderNoAsc(attempt.getId());
+            if (existingQuestions.isEmpty()) {
+                List<Question> questions = questionRepository.findByExamIdOrderByOrderNoAsc(exam.getId());
+                List<QuestionOption> options = questionOptionRepository.findByExamId(exam.getId());
+                Map<Long, List<QuestionOption>> optionsByQuestion = options.stream()
+                        .collect(Collectors.groupingBy(QuestionOption::getQuestionId));
 
-            shuffleService.shuffleForAttempt(attempt, exam, questions, optionsByQuestion);
+                shuffleService.shuffleForAttempt(attempt, exam, questions, optionsByQuestion);
+            }
+
             attempt = examAttemptRepository.save(attempt);
 
             realtimePublisher.publishAttemptUpdated(exam.getId(), toLobbyDto(attempt));
@@ -308,7 +436,6 @@ public class ExamAttemptService {
 
         // If IN_PROGRESS:
         if ("IN_PROGRESS".equals(attempt.getStatus())) {
-            // Lazy check if expired
             if (attempt.getExpiresAt() != null && TimeUtil.now().isAfter(attempt.getExpiresAt())) {
                 submitExam(attempt, "TIME_UP");
                 return toInfoDto(attempt, exam, false);
@@ -320,16 +447,25 @@ public class ExamAttemptService {
         return toInfoDto(attempt, exam, false);
     }
 
-    @Transactional
     public SaveAnswerResponse saveAnswer(ExamAttempt attempt, Long questionId, SaveAnswerRequest req) {
-        attempt = examAttemptRepository.findById(attempt.getId()).orElse(attempt);
+        if (attempt == null) {
+            throw new AppException(ErrorCode.UNAUTHORIZED, "Phiên làm bài không hợp lệ");
+        }
+        return TxRetry.execute(() -> doSaveAnswerTransactional(attempt.getId(), questionId, req));
+    }
+
+    @Transactional
+    protected SaveAnswerResponse doSaveAnswerTransactional(Long attemptId, Long questionId, SaveAnswerRequest req) {
+        // R4.1 & R4.2: Pessimistic lock on exam_attempt first
+        ExamAttempt attempt = examAttemptRepository.findByIdForUpdate(attemptId)
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi"));
 
         if (!"IN_PROGRESS".equals(attempt.getStatus())) {
             throw new AppException(ErrorCode.STATE_INVALID, "Bài thi không ở trạng thái đang làm");
         }
 
         if (attempt.getExpiresAt() != null && TimeUtil.now().isAfter(attempt.getExpiresAt())) {
-            submitExam(attempt, "TIME_UP");
+            submitExamInternal(attempt, "TIME_UP", null);
             throw new AppException(ErrorCode.TIME_UP, "Thời gian làm bài đã kết thúc");
         }
 
@@ -340,64 +476,123 @@ public class ExamAttemptService {
             throw new AppException(ErrorCode.FORBIDDEN, "Câu hỏi không thuộc bài thi này");
         }
 
-        Long currentAttemptId = attempt.getId();
-        AttemptAnswer answer = attemptAnswerRepository
-                .findByAttemptIdAndQuestionId(currentAttemptId, questionId)
-                .orElseGet(() -> AttemptAnswer.builder()
-                        .attemptId(currentAttemptId)
-                        .questionId(questionId)
-                        .build());
+        int maxEssayChars = appProperties.getExam().getEssayMaxChars();
+        if (req.getEssayText() != null && req.getEssayText().length() > maxEssayChars) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR,
+                    "Câu trả lời tự luận vượt quá giới hạn " + maxEssayChars + " ký tự");
+        }
 
+        String selectedStr = null;
         if (req.getSelectedOptionIds() != null) {
-            String str = req.getSelectedOptionIds().stream()
+            String joined = req.getSelectedOptionIds().stream()
+                    .filter(Objects::nonNull)
                     .map(String::valueOf)
                     .collect(Collectors.joining(","));
-            answer.setSelectedOptionIds(str.isBlank() ? null : str);
+            selectedStr = joined.isBlank() ? null : joined;
         }
 
-        if (req.getEssayText() != null) {
-            answer.setEssayText(req.getEssayText());
-        }
+        int clientSeq = req.getClientSeq() != null ? Math.max(0, req.getClientSeq()) : 0;
 
-        attemptAnswerRepository.save(answer);
+        // R4.2 & R6.3: Atomic upsert gated by client_seq
+        attemptAnswerRepository.upsertAnswerWithClientSeq(
+                attempt.getId(),
+                questionId,
+                selectedStr,
+                req.getEssayText(),
+                clientSeq
+        );
 
         int count = attemptAnswerRepository.countByAttemptId(attempt.getId());
+        LocalDateTime now = TimeUtil.now();
         attempt.setAnsweredCount(count);
-        attempt.setLastHeartbeatAt(TimeUtil.now());
+        attempt.setLastHeartbeatAt(now);
         attempt.setOnline(true);
         examAttemptRepository.save(attempt);
 
         return SaveAnswerResponse.builder()
                 .questionId(questionId)
                 .answeredCount(count)
-                .savedAt(TimeUtil.now())
+                .clientSeq(clientSeq)
+                .savedAt(now)
                 .build();
     }
 
     @Transactional
     public Map<String, Object> heartbeat(ExamAttempt attempt) {
-        attempt = examAttemptRepository.findById(attempt.getId()).orElse(attempt);
-        attempt.setLastHeartbeatAt(TimeUtil.now());
-        attempt.setOnline(true);
-        examAttemptRepository.save(attempt);
+        if (attempt == null) {
+            throw new AppException(ErrorCode.UNAUTHORIZED, "Phiên làm bài không hợp lệ");
+        }
+        LocalDateTime now = TimeUtil.now();
+        // R4.2: Atomic single-row UPDATE without read-modify-write lock contention
+        examAttemptRepository.updateHeartbeatAtomic(attempt.getId(), now);
+        ExamAttempt refreshed = examAttemptRepository.findById(attempt.getId()).orElse(attempt);
 
         return Map.of(
-                "serverNow", TimeUtil.formatIso(TimeUtil.now()),
-                "status", attempt.getStatus(),
-                "expiresAt", attempt.getExpiresAt() != null ? TimeUtil.formatIso(attempt.getExpiresAt()) : ""
+                "serverNow", TimeUtil.formatIso(now),
+                "status", refreshed.getStatus(),
+                "expiresAt", refreshed.getExpiresAt() != null ? TimeUtil.formatIso(refreshed.getExpiresAt()) : ""
         );
     }
 
-    @Transactional
     public SubmitExamResponse submitExam(ExamAttempt attempt, String reason) {
-        attempt = examAttemptRepository.findById(attempt.getId()).orElse(attempt);
+        return submitExam(attempt, reason, null);
+    }
 
+    public SubmitExamResponse submitExam(ExamAttempt attempt, String reason, List<AnswerPayload> fallbackAnswers) {
+        if (attempt == null) {
+            throw new AppException(ErrorCode.UNAUTHORIZED, "Phiên làm bài không hợp lệ");
+        }
+        return TxRetry.execute(() -> doSubmitExamTransactional(attempt.getId(), reason, fallbackAnswers));
+    }
+
+    @Transactional
+    protected SubmitExamResponse doSubmitExamTransactional(Long attemptId, String reason, List<AnswerPayload> fallbackAnswers) {
+        ExamAttempt attempt = examAttemptRepository.findByIdForUpdate(attemptId)
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi"));
+        return submitExamInternal(attempt, reason, fallbackAnswers);
+    }
+
+    protected SubmitExamResponse submitExamInternal(ExamAttempt attempt, String reason, List<AnswerPayload> fallbackAnswers) {
         Exam exam = examRepository.findByIdAndDeletedAtIsNull(attempt.getExamId())
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
 
-        // Idempotent: If already SUBMITTED, return existing submission result
+        // Idempotent: If already SUBMITTED, return existing submission result immediately
         if ("SUBMITTED".equals(attempt.getStatus())) {
             return buildSubmitResponse(attempt, exam);
+        }
+
+        // R6.4: Merge any unsent answers included in the submit body BEFORE grading!
+        if (fallbackAnswers != null && !fallbackAnswers.isEmpty()) {
+            Set<Long> validQuestionIds = questionRepository.findByExamIdOrderByOrderNoAsc(exam.getId())
+                    .stream().map(Question::getId).collect(Collectors.toSet());
+            int maxEssayChars = appProperties.getExam().getEssayMaxChars();
+
+            for (AnswerPayload payload : fallbackAnswers) {
+                if (payload == null || payload.getQuestionId() == null) continue;
+                if (!validQuestionIds.contains(payload.getQuestionId())) continue;
+
+                String selectedStr = null;
+                if (payload.getSelectedOptionIds() != null) {
+                    String joined = payload.getSelectedOptionIds().stream()
+                            .filter(Objects::nonNull)
+                            .map(String::valueOf)
+                            .collect(Collectors.joining(","));
+                    selectedStr = joined.isBlank() ? null : joined;
+                }
+                String essay = payload.getEssayText();
+                if (essay != null && essay.length() > maxEssayChars) {
+                    essay = essay.substring(0, maxEssayChars);
+                }
+                int seq = payload.getClientSeq() != null ? Math.max(0, payload.getClientSeq()) : 0;
+                attemptAnswerRepository.upsertAnswerWithClientSeq(
+                        attempt.getId(),
+                        payload.getQuestionId(),
+                        selectedStr,
+                        essay,
+                        seq
+                );
+            }
+            attempt.setAnsweredCount(attemptAnswerRepository.countByAttemptId(attempt.getId()));
         }
 
         attempt.setStatus("SUBMITTED");
@@ -421,10 +616,9 @@ public class ExamAttemptService {
 
         List<AttemptAnswer> answers = attemptAnswerRepository.findByAttemptId(attempt.getId());
         Map<Long, AttemptAnswer> answerMap = answers.stream()
-                .collect(Collectors.toMap(AttemptAnswer::getQuestionId, a -> a));
+                .collect(Collectors.toMap(AttemptAnswer::getQuestionId, a -> a, (a, b) -> a));
 
         BigDecimal mcqScore = BigDecimal.ZERO;
-        int correctCount = 0;
         boolean hasEssay = false;
 
         for (Question q : questions) {
@@ -447,7 +641,6 @@ public class ExamAttemptService {
                     BigDecimal qScore = q.getPoints().multiply(scale).setScale(2, RoundingMode.HALF_UP);
                     ans.setScore(qScore);
                     mcqScore = mcqScore.add(qScore);
-                    correctCount++;
                 } else if (ans != null) {
                     ans.setIsCorrect(false);
                     ans.setScore(BigDecimal.ZERO);
@@ -472,7 +665,6 @@ public class ExamAttemptService {
                     BigDecimal qScore = q.getPoints().multiply(scale).setScale(2, RoundingMode.HALF_UP);
                     ans.setScore(qScore);
                     mcqScore = mcqScore.add(qScore);
-                    correctCount++;
                 } else if (ans != null) {
                     ans.setIsCorrect(false);
                     ans.setScore(BigDecimal.ZERO);
@@ -520,6 +712,63 @@ public class ExamAttemptService {
                 .build();
     }
 
+    // --- R5.2: Device Unlock Request & Teacher Approval [AGENT-ADDED NEW-018] ---
+
+    @Transactional
+    public Map<String, Object> requestDeviceUnlock(String tokenOrCode, DeviceUnlockRequestDto req) {
+        Exam exam = findExamByTokenOrCode(tokenOrCode);
+        String code = req.getStudentCode() != null ? req.getStudentCode().trim().toUpperCase() : "";
+        ExamAttempt attempt = examAttemptRepository.findByExamIdAndStudentCode(exam.getId(), code)
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi của sinh viên " + code));
+
+        String reason = req.getReason() != null && !req.getReason().isBlank()
+                ? req.getReason().trim() : "Xin đổi thiết bị do sự cố kỹ thuật";
+
+        realtimePublisher.publishDeviceAlert(exam.getId(), Map.of(
+                "attemptId", attempt.getId(),
+                "studentCode", attempt.getStudentCode(),
+                "fullName", attempt.getFullName(),
+                "alertType", "DEVICE_UNLOCK_REQUEST",
+                "newDeviceId", req.getDeviceId() != null ? req.getDeviceId() : "",
+                "reason", reason,
+                "message", "SV " + attempt.getStudentCode() + " yêu cầu mở khoá thiết bị: " + reason,
+                "serverTs", TimeUtil.formatIso(TimeUtil.now())
+        ));
+
+        return Map.of(
+                "requested", true,
+                "message", "Đã gửi yêu cầu đổi thiết bị tới giảng viên coi thi. Vui lòng chờ giảng viên bấm duyệt."
+        );
+    }
+
+    @Transactional
+    public LobbyStudentDto approveDeviceUnlock(Long examId, Long attemptId, Long teacherId) {
+        Exam exam = examRepository.findByIdAndDeletedAtIsNull(examId)
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
+        verifyOwnership(exam, teacherId);
+
+        ExamAttempt attempt = examAttemptRepository.findByIdForUpdate(attemptId)
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi"));
+        if (!attempt.getExamId().equals(examId)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Lượt thi không thuộc bài thi này");
+        }
+
+        attempt.setDeviceId(null);
+        attempt = examAttemptRepository.save(attempt);
+
+        auditLogRepository.save(AuditLog.builder()
+                .actorId(teacherId)
+                .action("APPROVE_DEVICE_UNLOCK")
+                .entity("EXAM_ATTEMPT")
+                .entityId(attemptId)
+                .detail("Giảng viên cho phép sinh viên " + attempt.getStudentCode() + " đổi thiết bị thi")
+                .build());
+
+        LobbyStudentDto dto = toLobbyDto(attempt);
+        realtimePublisher.publishAttemptUpdated(examId, dto);
+        return dto;
+    }
+
     // --- Teacher Actions & Controls ---
 
     @Transactional
@@ -542,7 +791,6 @@ public class ExamAttemptService {
         return exam;
     }
 
-    @Transactional
     public Exam endExam(Long examId, Long teacherId) {
         Exam exam = examRepository.findByIdAndDeletedAtIsNull(examId)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
@@ -553,32 +801,51 @@ public class ExamAttemptService {
             throw new AppException(ErrorCode.STATE_INVALID, "Chỉ có thể kết thúc khi bài thi đang RUNNING hoặc PUBLISHED");
         }
 
-        exam.setStatus("ENDED");
-        exam.setEndedAt(TimeUtil.now());
+        // R2.2: Release 6-digit joinCode when exam ends
+        joinCodeService.releaseCode(JoinCodeService.KIND_EXAM, examId);
 
-        // Auto-submit all IN_PROGRESS attempts
-        List<ExamAttempt> inProgress = examAttemptRepository.findByExamIdAndStatus(examId, "IN_PROGRESS");
+        // R4.4: Auto-submit each IN_PROGRESS attempt in its own REQUIRES_NEW transaction ordered by id ASC
+        List<ExamAttempt> inProgress = examAttemptRepository.findByExamIdAndStatusOrderByIdAsc(examId, "IN_PROGRESS");
+        TransactionTemplate requiresNewTx = new TransactionTemplate(transactionManager);
+        requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
         for (ExamAttempt a : inProgress) {
-            submitExam(a, "EXAM_ENDED");
-            realtimePublisher.sendForceSubmit(a.getId(), "EXAM_ENDED");
+            try {
+                Long aid = a.getId();
+                requiresNewTx.executeWithoutResult(status -> {
+                    ExamAttempt locked = examAttemptRepository.findByIdForUpdate(aid).orElse(null);
+                    if (locked != null && "IN_PROGRESS".equals(locked.getStatus())) {
+                        submitExamInternal(locked, "EXAM_ENDED", null);
+                        realtimePublisher.sendForceSubmit(aid, "EXAM_ENDED");
+                    }
+                });
+            } catch (Exception e) {
+                log.error("Failed to auto-submit attempt {} on endExam: {}", a.getId(), e.getMessage());
+            }
         }
 
-        // Reject all HOLD attempts
-        List<ExamAttempt> onHold = examAttemptRepository.findByExamIdAndStatus(examId, "HOLD");
-        for (ExamAttempt a : onHold) {
-            a.setStatus("DENIED");
-            examAttemptRepository.save(a);
-            realtimePublisher.sendEntryDenied(a.getId());
-        }
+        // Reject all HOLD attempts and finalize exam status
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        return tx.execute(status -> {
+            Exam e = examRepository.findByIdAndDeletedAtIsNull(examId).orElseThrow();
+            e.setStatus("ENDED");
+            e.setEndedAt(TimeUtil.now());
 
-        // If purely MCQ, advance to GRADING immediately
-        if (!"ESSAY".equalsIgnoreCase(exam.getType())) {
-            exam.setStatus("GRADING");
-        }
+            List<ExamAttempt> onHold = examAttemptRepository.findByExamIdAndStatusOrderByIdAsc(examId, "HOLD");
+            for (ExamAttempt a : onHold) {
+                a.setStatus("DENIED");
+                examAttemptRepository.save(a);
+                realtimePublisher.sendEntryDenied(a.getId());
+            }
 
-        exam = examRepository.save(exam);
-        realtimePublisher.publishExamEnded(examId);
-        return exam;
+            if (!"ESSAY".equalsIgnoreCase(e.getType())) {
+                e.setStatus("GRADING");
+            }
+
+            e = examRepository.save(e);
+            realtimePublisher.publishExamEnded(examId);
+            return e;
+        });
     }
 
     @Transactional
@@ -597,9 +864,9 @@ public class ExamAttemptService {
             examRepository.save(exam);
         }
 
-        List<ExamAttempt> inProgress = examAttemptRepository.findByExamIdAndStatus(examId, "IN_PROGRESS");
+        List<ExamAttempt> inProgress = examAttemptRepository.findByExamIdAndStatusOrderByIdAsc(examId, "IN_PROGRESS");
         for (ExamAttempt a : inProgress) {
-            a.setExtraMinutes(a.getExtraMinutes() + minutes);
+            a.setExtraMinutes((a.getExtraMinutes() != null ? a.getExtraMinutes() : 0) + minutes);
             if (a.getExpiresAt() != null) {
                 a.setExpiresAt(a.getExpiresAt().plusMinutes(minutes));
             }
@@ -628,7 +895,7 @@ public class ExamAttemptService {
 
         verifyOwnership(exam, teacherId);
 
-        ExamAttempt attempt = examAttemptRepository.findById(attemptId)
+        ExamAttempt attempt = examAttemptRepository.findByIdForUpdate(attemptId)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi"));
 
         if (!attempt.getExamId().equals(examId)) {
@@ -643,13 +910,12 @@ public class ExamAttemptService {
         attempt.setStatus("JOINED");
         attempt = examAttemptRepository.save(attempt);
 
-        // Audit log
         auditLogRepository.save(AuditLog.builder()
                 .actorId(teacherId)
                 .action("OVERRIDE_EXAM_GEO")
                 .entity("EXAM_ATTEMPT")
                 .entityId(attemptId)
-                .detail("Giảng viên cho phép sinh viên " + attempt.getStudentCode() + " vào thi dù vị trí không hợp lệ")
+                .detail("Giảng viên cho phép sinh viên " + attempt.getStudentCode() + " vào thi dù vị trí/thiết bị cần xác nhận")
                 .build());
 
         realtimePublisher.publishStudentJoined(examId, toLobbyDto(attempt));
@@ -659,13 +925,50 @@ public class ExamAttemptService {
     }
 
     @Transactional
+    public List<LobbyStudentDto> allowAllHoldEntries(Long examId, String reason, Long teacherId) {
+        Exam exam = examRepository.findByIdAndDeletedAtIsNull(examId)
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
+
+        verifyOwnership(exam, teacherId);
+
+        List<ExamAttempt> holdAttempts = examAttemptRepository.findByExamIdAndStatusOrderByIdAsc(examId, "HOLD");
+        List<LobbyStudentDto> approved = new ArrayList<>();
+        String detailReason = (reason != null && !reason.isBlank())
+                ? reason.trim()
+                : "Giảng viên duyệt nhanh tất cả thí sinh đang chờ (HOLD) vào phòng thi";
+
+        for (ExamAttempt attempt : holdAttempts) {
+            attempt.setGeoOverride(true);
+            attempt.setStatus("JOINED");
+            attempt = examAttemptRepository.save(attempt);
+
+            LobbyStudentDto dto = toLobbyDto(attempt);
+            realtimePublisher.publishStudentJoined(examId, dto);
+            realtimePublisher.sendEntryApproved(attempt.getId());
+            approved.add(dto);
+        }
+
+        if (!approved.isEmpty()) {
+            auditLogRepository.save(AuditLog.builder()
+                    .actorId(teacherId)
+                    .action("BATCH_ALLOW_HOLD_EXAM_ENTRIES")
+                    .entity("EXAM")
+                    .entityId(examId)
+                    .detail("Duyệt hàng loạt " + approved.size() + " thí sinh HOLD vào phòng thi: " + detailReason)
+                    .build());
+        }
+
+        return approved;
+    }
+
+    @Transactional
     public LobbyStudentDto denyEntry(Long examId, Long attemptId, Long teacherId) {
         Exam exam = examRepository.findByIdAndDeletedAtIsNull(examId)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
 
         verifyOwnership(exam, teacherId);
 
-        ExamAttempt attempt = examAttemptRepository.findById(attemptId)
+        ExamAttempt attempt = examAttemptRepository.findByIdForUpdate(attemptId)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi"));
 
         if (!attempt.getExamId().equals(examId)) {
@@ -692,7 +995,10 @@ public class ExamAttemptService {
     // --- Public Results Lookup ---
 
     @Transactional(readOnly = true)
-    public PublicResultResponse getPublicResult(String studentCode, String lookupCode) {
+    public PublicResultResponse getPublicResult(String studentCode, String lookupCode, String clientIp) {
+        if (clientIp != null) {
+            rateLimitService.checkResultLookupAllowed(clientIp);
+        }
         if (studentCode == null || studentCode.isBlank() || lookupCode == null || lookupCode.isBlank()) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Bắt buộc nhập Mã sinh viên và Mã biên nhận");
         }
@@ -700,10 +1006,14 @@ public class ExamAttemptService {
         String cleanCode = studentCode.trim().toUpperCase();
         String cleanLookup = lookupCode.trim().toUpperCase();
 
-        // Find attempt by studentCode and lookupCode
-        ExamAttempt attempt = examAttemptRepository.findByStudentCodeAndLookupCode(cleanCode, cleanLookup)
-                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy kết quả bài thi phù hợp"));
+        Optional<ExamAttempt> attemptOpt = examAttemptRepository.findByStudentCodeAndLookupCode(cleanCode, cleanLookup);
+        if (attemptOpt.isEmpty()) {
+            if (clientIp != null) rateLimitService.recordFailure(clientIp, cleanLookup);
+            throw new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy kết quả bài thi phù hợp");
+        }
+        if (clientIp != null) rateLimitService.recordSuccess(clientIp);
 
+        ExamAttempt attempt = attemptOpt.get();
         Exam exam = examRepository.findByIdAndDeletedAtIsNull(attempt.getExamId())
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
 
@@ -728,6 +1038,11 @@ public class ExamAttemptService {
                 .submittedAt(attempt.getSubmittedAt())
                 .resultsReleased(released)
                 .build();
+    }
+
+    @Transactional(readOnly = true)
+    public PublicResultResponse getPublicResult(String studentCode, String lookupCode) {
+        return getPublicResult(studentCode, lookupCode, null);
     }
 
     // --- Helpers & Mappers ---
@@ -762,7 +1077,7 @@ public class ExamAttemptService {
             List<AttemptQuestion> aqList = attemptQuestionRepository.findByIdAttemptIdOrderByOrderNoAsc(attempt.getId());
             List<AttemptAnswer> answers = attemptAnswerRepository.findByAttemptId(attempt.getId());
             Map<Long, AttemptAnswer> answerMap = answers.stream()
-                    .collect(Collectors.toMap(AttemptAnswer::getQuestionId, a -> a));
+                    .collect(Collectors.toMap(AttemptAnswer::getQuestionId, a -> a, (a, b) -> a));
 
             List<Long> qIds = aqList.stream().map(aq -> aq.getId().getQuestionId()).toList();
             Map<Long, Question> questionMap = questionRepository.findAllById(qIds).stream()
@@ -832,6 +1147,12 @@ public class ExamAttemptService {
                 .fullName(attempt.getFullName())
                 .status(attempt.getStatus())
                 .geoFlag(attempt.getGeoFlag())
+                .deviceClass(attempt.getDeviceClass())
+                .faceStatus(attempt.getFaceStatus())
+                .roomLabel(exam.getRoomLabel())
+                .desktopPolicy(exam.getDesktopPolicy())
+                .faceEnabled(appProperties.getFace().isEnabled())
+                .faceRecheckCount(exam.getFaceRecheckCount())
                 .joinedAt(attempt.getJoinedAt())
                 .startedAt(attempt.getStartedAt())
                 .expiresAt(attempt.getExpiresAt())
@@ -857,6 +1178,8 @@ public class ExamAttemptService {
                 .fullName(a.getFullName())
                 .status(a.getStatus())
                 .geoFlag(a.getGeoFlag())
+                .deviceClass(a.getDeviceClass())
+                .faceStatus(a.getFaceStatus())
                 .distanceM(a.getDistanceM())
                 .accuracyM(a.getAccuracyM())
                 .joinedAt(a.getJoinedAt())

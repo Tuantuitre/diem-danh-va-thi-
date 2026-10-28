@@ -235,7 +235,7 @@ public class AttendanceSummaryExportService {
                 cCode.setCellStyle(rowLeft);
 
                 org.apache.poi.ss.usermodel.Cell cName = row.createCell(cIdx++);
-                cName.setCellValue(s.getFullName() + (s.isGuest() ? " (*)" : ""));
+                cName.setCellValue(s.getFullName());
                 cName.setCellStyle(rowLeft);
 
                 // Matrix sessions

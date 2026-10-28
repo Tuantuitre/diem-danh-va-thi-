@@ -29,11 +29,22 @@
     <main class="flow-container">
       <!-- STEP 1: JOIN FORM -->
       <section v-if="currentStep === 'join'" class="flow-card-wrapper animate-fade-in">
+        <DeviceGate
+          :require-geo="Boolean(examInfo?.geoRequired)"
+          :require-camera="Boolean(examInfo?.faceEnabled)"
+          :desktop-policy="examInfo?.desktopPolicy || 'PENDING'"
+        />
+
         <div class="exam-meta-banner">
           <div class="exam-type-pill" :class="examInfo?.type === 'MCQ' ? 'pill-mcq' : 'pill-essay'">
             {{ examInfo?.type === 'MCQ' ? 'Trắc nghiệm tự động' : 'Tự luận' }}
           </div>
           <h1 class="exam-main-title">{{ examInfo?.title || 'Phòng thi trực tuyến' }}</h1>
+          <RoomBadge
+            :subject-name="examInfo?.subjectName || examInfo?.courseSectionName"
+            :class-name="examInfo?.className"
+            :room-label="examInfo?.roomLabel"
+          />
           <div class="meta-row">
             <span class="meta-item"><el-icon><Calendar /></el-icon> {{ examInfo?.courseSectionName || 'Học phần' }}</span>
             <span class="meta-item"><el-icon><Clock /></el-icon> {{ examInfo?.durationMinutes }} phút</span>
@@ -47,36 +58,48 @@
 
         <div class="join-card">
           <h2 class="card-heading">Xác thực thông tin thí sinh</h2>
-          <p class="card-subheading">Nhập đúng <strong>họ tên</strong> và <strong>Mã số sinh viên</strong> để hệ thống đối chiếu với danh sách lớp học phần.</p>
+          <p class="card-subheading">Vui lòng nhập chính xác Mã số sinh viên và Họ tên đầy đủ để đối chiếu danh sách lớp học phần.</p>
 
-          <el-form label-position="top" class="join-form" autocomplete="off" @submit.prevent="handleJoin">
-            <el-form-item label="Họ và tên" required>
-              <el-input
-                v-model="fullName"
-                placeholder="Nhập họ tên đầy đủ (vd: Nguyễn Văn An)"
-                size="large"
-                clearable
-                autocomplete="off"
-                maxlength="150"
-                @input="identityError = ''"
-              />
-            </el-form-item>
-
+          <el-form label-position="top" class="join-form" @submit.prevent="handleJoin">
             <el-form-item label="Mã số sinh viên (MSSV)" required>
               <el-input
                 v-model="studentCode"
                 placeholder="Ví dụ: 210001, 2021001..."
                 size="large"
                 clearable
-                autocomplete="off"
-                maxlength="30"
                 :prefix-icon="User"
-                @input="identityError = ''"
               />
             </el-form-item>
 
-            <!-- B1: một thông báo chung, không chỉ ra trường nào sai -->
-            <el-alert v-if="identityError" :title="identityError" type="error" show-icon :closable="false" class="identity-alert" />
+            <el-form-item label="Họ và tên đầy đủ (Bắt buộc đối chiếu)" required>
+              <el-input
+                v-model="fullName"
+                placeholder="Nhập đúng Họ và tên trong danh sách lớp"
+                size="large"
+                clearable
+              />
+            </el-form-item>
+
+            <FaceCaptureDialog
+              v-if="examInfo?.faceEnabled"
+              v-model="faceImage"
+            />
+
+            <!-- Hộp báo giám thị mở khoá thiết bị khi đổi máy giữa ca thi (R5.2) -->
+            <div v-if="deviceConflictDetected" class="device-conflict-alert">
+              <div class="conflict-title">⚠️ MSSV này đang gắn với một thiết bị khác trong ca thi</div>
+              <p class="conflict-desc">
+                Nếu điện thoại/máy tính cũ của bạn bị sập nguồn hoặc hỏng trình duyệt, hãy bấm nút bên dưới để gửi yêu cầu mở khoá thiết bị tới màn hình giám sát của giảng viên.
+              </p>
+              <el-button
+                type="warning"
+                size="default"
+                :loading="requestingUnlock"
+                @click="handleRequestDeviceUnlock"
+              >
+                Báo giám thị cho phép đổi máy
+              </el-button>
+            </div>
 
             <!-- Geolocation Status Box -->
             <div v-if="examInfo?.geoRequired" class="gps-status-card" :class="gpsCardClass">
@@ -103,7 +126,7 @@
               size="large"
               class="submit-join-btn"
               :loading="joining"
-              :disabled="joining || !fullName.trim() || !studentCode.trim()"
+              :disabled="joining"
               @click="handleJoin"
             >
               VÀO PHÒNG CHỜ THI
@@ -188,10 +211,18 @@
             <el-progress :percentage="answeredPercentage" :stroke-width="8" :show-text="false" class="bar-progress" />
           </div>
           <div class="bar-right">
-            <span class="autosave-tag" :class="{ 'is-saving': savingCount > 0 }">
-              <el-icon v-if="savingCount > 0" class="spin-icon"><Loading /></el-icon>
+            <span class="autosave-tag" :class="{ 'is-saving': savingCount > 0 || pendingOutboxCount > 0 }">
+              <el-icon v-if="savingCount > 0 || pendingOutboxCount > 0" class="spin-icon"><Loading /></el-icon>
               <el-icon v-else class="check-icon"><Check /></el-icon>
-              <span>{{ savingCount > 0 ? 'Đang lưu...' : 'Đã lưu tự động' }}</span>
+              <span>
+                {{
+                  savingCount > 0
+                    ? 'Đang lưu...'
+                    : pendingOutboxCount > 0
+                    ? `Đang chờ mạng (${pendingOutboxCount} câu lưu trên máy)`
+                    : 'Đã lưu tự động'
+                }}
+              </span>
             </span>
             <el-button type="success" class="finish-btn" @click="promptSubmit">
               <el-icon><Check /></el-icon> Nộp bài
@@ -406,11 +437,17 @@ import {
 import dayjs from 'dayjs';
 import {
   getPublicExamInfo, joinExam, getMyAttempt, retryLocation,
-  saveAnswer, heartbeatAttempt, submitExam, ackMessage,
+  heartbeatAttempt, submitExam, ackMessage, requestDeviceUnlock,
   type PublicExamInfoDto, type AttemptInfoDto, type StudentQuestionDto, type SubmitExamResponse
 } from '@/api/attempt';
 import { useExamSocket, type ExamSocketEnvelope } from '@/composables/useExamSocket';
 import { useExamGuard } from '@/composables/useExamGuard';
+import { getOrCreateSharedDeviceId } from '@/composables/useDeviceProfile';
+import { useServerClock } from '@/composables/useServerClock';
+import { useAnswerOutbox } from '@/composables/useAnswerOutbox';
+import DeviceGate from '@/components/ui/DeviceGate.vue';
+import RoomBadge from '@/components/ui/RoomBadge.vue';
+import FaceCaptureDialog from '@/components/ui/FaceCaptureDialog.vue';
 
 const route = useRoute();
 const joinToken = computed(() => (route.params.joinToken as string) || '');
@@ -424,9 +461,12 @@ const submitResponse = ref<SubmitExamResponse | null>(null);
 
 const studentCode = ref(localStorage.getItem('qr_student_code') || '');
 const fullName = ref(localStorage.getItem('qr_full_name') || '');
+const faceImage = ref<string | undefined>(undefined);
 const joining = ref(false);
-// Lỗi định danh chung (B1) — không lộ trường nào sai
-const identityError = ref('');
+const deviceConflictDetected = ref(false);
+const requestingUnlock = ref(false);
+
+const { calibrateFromServerNow, syncServerClock, secondsUntil } = useServerClock();
 
 // GPS State
 const isLocating = ref(false);
@@ -455,6 +495,16 @@ const currentWarningMessage = ref<{
 
 const isTaking = computed(() => currentStep.value === 'taking');
 const activeAttemptToken = computed(() => sessionStorage.getItem('attemptToken') || '');
+const activeAttemptId = computed(() => attemptInfo.value?.id);
+
+const {
+  pendingCount: pendingOutboxCount,
+  hydrateQuestionsFromOutbox,
+  queueAnswer,
+  flushAllPending,
+  buildAllAnswersPayload,
+  clearStorage: clearOutboxStorage,
+} = useAnswerOutbox(activeAttemptId, activeAttemptToken, questions);
 
 const { showFullscreenPrompt, requestFullscreen, logAction } = useExamGuard({
   requireFullscreen: computed(() => Boolean(examInfo.value?.requireFullscreen)),
@@ -486,12 +536,7 @@ async function handleAcknowledgeWarning() {
 
 // Device ID
 function getOrCreateDeviceId(): string {
-  let devId = localStorage.getItem('qr_exam_device_id');
-  if (!devId) {
-    devId = 'dev-' + Math.random().toString(36).substring(2, 15) + '-' + Date.now();
-    localStorage.setItem('qr_exam_device_id', devId);
-  }
-  return devId;
+  return getOrCreateSharedDeviceId();
 }
 
 // Socket
@@ -585,7 +630,6 @@ const gpsStatusText = computed(() => {
 
 const holdReasonText = computed(() => {
   const flag = attemptInfo.value?.geoFlag;
-  if (flag === 'OUT_OF_RANGE_NEAR') return 'Bạn hơi xa vị trí phòng thi (trong vùng đệm) — chờ giảng viên xác nhận';
   if (flag === 'OUT_OF_RANGE') return 'Vị trí nằm ngoài phạm vi bán kính phòng thi';
   if (flag === 'LOW_ACCURACY') return 'Sai số GPS thiết bị quá lớn (> 30m)';
   if (flag === 'NO_GPS') return 'Thiết bị chưa cấp quyền GPS';
@@ -594,41 +638,67 @@ const holdReasonText = computed(() => {
 
 // --- Join Flow ---
 async function handleJoin() {
-  if (!fullName.value.trim() || !studentCode.value.trim()) {
-    ElMessage.warning('Vui lòng nhập đầy đủ họ tên và Mã số sinh viên');
+  if (!studentCode.value.trim()) {
+    ElMessage.warning('Vui lòng nhập Mã số sinh viên');
+    return;
+  }
+  if (!fullName.value.trim()) {
+    ElMessage.warning('Vui lòng nhập Họ và tên đầy đủ để đối chiếu danh sách lớp');
     return;
   }
 
   joining.value = true;
-  identityError.value = '';
+  deviceConflictDetected.value = false;
   try {
-    localStorage.setItem('qr_student_code', studentCode.value.trim());
+    localStorage.setItem('qr_student_code', studentCode.value.trim().toUpperCase());
     localStorage.setItem('qr_full_name', fullName.value.trim());
 
     const res = await joinExam(joinToken.value, {
-      studentCode: studentCode.value.trim(),
+      studentCode: studentCode.value.trim().toUpperCase(),
       fullName: fullName.value.trim(),
       deviceId: getOrCreateDeviceId(),
       lat: lat.value,
       lng: lng.value,
-      accuracyM: accuracyM.value || undefined
+      accuracyM: accuracyM.value || undefined,
+      faceImage: faceImage.value,
+      captureNonce: examInfo.value?.captureNonce,
     });
 
     sessionStorage.setItem('attemptToken', res.attemptToken);
     attemptInfo.value = res.attempt;
+    if (res.attempt?.serverNow) {
+      calibrateFromServerNow(res.attempt.serverNow);
+    }
 
     // Connect socket
     connectSocket();
 
     routeToStep(res.attempt.status);
   } catch (err: any) {
-    if (err?.code === 'IDENTITY_MISMATCH') {
-      identityError.value = err.message || 'Thông tin không khớp danh sách lớp';
-    } else {
-      ElMessage.error(err.message || 'Không thể vào phòng thi');
+    if (err?.code === 'DEVICE_CONFLICT_SESSION' || err?.status === 409) {
+      deviceConflictDetected.value = true;
     }
+    ElMessage.error(err.message || 'Không thể vào phòng thi');
   } finally {
     joining.value = false;
+  }
+}
+
+async function handleRequestDeviceUnlock() {
+  if (!studentCode.value.trim()) return;
+  requestingUnlock.value = true;
+  try {
+    const res = await requestDeviceUnlock(joinToken.value, {
+      studentCode: studentCode.value.trim().toUpperCase(),
+      fullName: fullName.value.trim(),
+      deviceId: getOrCreateDeviceId(),
+      reason: 'Thí sinh báo đổi thiết bị trực tiếp tại phòng thi',
+    });
+    ElMessage.success(res.message || 'Đã gửi yêu cầu đổi thiết bị cho giám thị. Sau khi giám thị bấm Duyệt, hãy bấm Vào phòng thi lại!');
+  } catch (err: any) {
+    ElMessage.error(err.message || 'Không gửi được yêu cầu đổi máy');
+  } finally {
+    requestingUnlock.value = false;
   }
 }
 
@@ -711,24 +781,28 @@ async function fetchAttempt() {
 function setupTaking() {
   if (attemptInfo.value?.questions) {
     questions.value = attemptInfo.value.questions;
+    hydrateQuestionsFromOutbox(questions.value);
+  }
+  if (attemptInfo.value?.serverNow) {
+    calibrateFromServerNow(attemptInfo.value.serverNow);
   }
 
-  // Calculate remaining seconds
+  // Calculate remaining seconds from calibrated server clock (R7.5)
   if (attemptInfo.value?.expiresAt) {
-    const end = dayjs(attemptInfo.value.expiresAt);
-    const now = dayjs();
-    timeLeftSeconds.value = Math.max(0, end.diff(now, 'second'));
+    timeLeftSeconds.value = secondsUntil(attemptInfo.value.expiresAt);
   }
 
   // Timer loop
   if (timerInterval) clearInterval(timerInterval);
   timerInterval = setInterval(() => {
-    if (timeLeftSeconds.value > 0) {
+    if (attemptInfo.value?.expiresAt) {
+      timeLeftSeconds.value = secondsUntil(attemptInfo.value.expiresAt);
+    } else if (timeLeftSeconds.value > 0) {
       timeLeftSeconds.value--;
-      if (timeLeftSeconds.value === 0) {
-        ElMessage.warning('Hết thời gian làm bài! Đang tự động nộp bài...');
-        doSubmit('TIME_UP');
-      }
+    }
+    if (timeLeftSeconds.value === 0) {
+      ElMessage.warning('Hết thời gian làm bài! Đang tự động nộp bài...');
+      doSubmit('TIME_UP');
     }
   }, 1000);
 
@@ -736,7 +810,13 @@ function setupTaking() {
   if (heartbeatInterval) clearInterval(heartbeatInterval);
   heartbeatInterval = setInterval(async () => {
     try {
-      await heartbeatAttempt();
+      const hb = await heartbeatAttempt();
+      if (hb?.serverNow) {
+        calibrateFromServerNow(hb.serverNow);
+      }
+      if (hb?.expiresAt && attemptInfo.value) {
+        attemptInfo.value.expiresAt = hb.expiresAt;
+      }
     } catch (e) {
       console.warn('Heartbeat error:', e);
     }
@@ -804,9 +884,7 @@ function handleEssayInput(q: StudentQuestionDto) {
 async function triggerAutosave(questionId: number, data: { selectedOptionIds?: number[]; essayText?: string }) {
   savingCount.value++;
   try {
-    await saveAnswer(questionId, data);
-  } catch (err: any) {
-    ElMessage.error(err.message || 'Lỗi lưu câu trả lời');
+    await queueAnswer(questionId, data);
   } finally {
     savingCount.value = Math.max(0, savingCount.value - 1);
   }
@@ -848,7 +926,10 @@ async function doSubmit(reason = 'MANUAL') {
   if (heartbeatInterval) clearInterval(heartbeatInterval);
 
   try {
-    const res = await submitExam({ reason });
+    await flushAllPending();
+    const allAnswers = buildAllAnswersPayload();
+    const res = await submitExam({ reason, answers: allAnswers });
+    clearOutboxStorage();
     submitResponse.value = res;
     currentStep.value = 'done';
     ElMessage.success('Đã nộp bài thi thành công!');
@@ -877,10 +958,14 @@ onMounted(async () => {
   }
 
   acquireLocation();
+  syncServerClock(3);
 
   try {
     const info = await getPublicExamInfo(joinToken.value);
     examInfo.value = info;
+    if (info.serverNow) {
+      calibrateFromServerNow(info.serverNow);
+    }
 
     // Check if student already has a session token in sessionStorage
     const existingToken = sessionStorage.getItem('attemptToken');

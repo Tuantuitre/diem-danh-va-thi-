@@ -4,7 +4,6 @@ export interface StudentAttendanceItem {
   studentId: number;
   studentCode: string;
   fullName: string;
-  isGuest: boolean;
   totalSessions: number;
   presentCount: number;
   lateCount: number;

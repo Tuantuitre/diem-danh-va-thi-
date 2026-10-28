@@ -79,7 +79,6 @@ public class AttendanceScoreService {
                     student.getId(),
                     student.getStudentCode(),
                     student.getFullName(),
-                    false,
                     studentRecords,
                     baseScore,
                     penaltyLate,
@@ -91,31 +90,6 @@ public class AttendanceScoreService {
                     banOverrideMap.get(student.getId())
             );
             summaryList.add(dto);
-        }
-
-        // Calculate for guests (students with records who are not in roster)
-        for (Map.Entry<String, List<AttendanceRecord>> entry : recordsByStudentCode.entrySet()) {
-            if (!processedStudentCodes.contains(entry.getKey())) {
-                List<AttendanceRecord> guestRecords = entry.getValue();
-                AttendanceRecord first = guestRecords.get(0);
-                Long studentId = first.getStudentId();
-                StudentAttendanceSummaryDto dto = computeStudentScore(
-                        studentId,
-                        first.getStudentCode(),
-                        first.getFullName(),
-                        true,
-                        guestRecords,
-                        baseScore,
-                        penaltyLate,
-                        penaltyExcused,
-                        penaltyUnexcused,
-                        countExcusedInBan,
-                        warnAt,
-                        maxAllowedAbsences,
-                        studentId != null ? banOverrideMap.get(studentId) : null
-                );
-                summaryList.add(dto);
-            }
         }
 
         summaryList.sort(Comparator.comparing(StudentAttendanceSummaryDto::getStudentCode));
@@ -135,7 +109,6 @@ public class AttendanceScoreService {
             Long studentId,
             String studentCode,
             String fullName,
-            boolean isGuest,
             List<AttendanceRecord> records,
             BigDecimal baseScore,
             BigDecimal penaltyLate,
@@ -197,7 +170,6 @@ public class AttendanceScoreService {
                 .studentId(studentId)
                 .studentCode(studentCode)
                 .fullName(fullName)
-                .isGuest(isGuest)
                 .presentCount(presentCount)
                 .lateCount(lateCount)
                 .excusedCount(excusedCount)

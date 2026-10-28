@@ -2,3 +2,12 @@ backend/target/
 *.jar
 frontend/node_modules/
 frontend/dist/
+runtime/
+data/face/
+.env
+.env.*
+backend/config/keystore.p12
+face-service/.venv/
+face-service/__pycache__/
+face-service/models/*.onnx
+

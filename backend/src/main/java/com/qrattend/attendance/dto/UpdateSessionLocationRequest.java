@@ -8,6 +8,7 @@ import lombok.Getter;
 import lombok.Setter;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 public class UpdateSessionLocationRequest {
 
@@ -21,6 +22,11 @@ public class UpdateSessionLocationRequest {
 
         private BigDecimal geoLat;
         private BigDecimal geoLng;
+        private Integer geoMaxAccuracyM;
+        private Boolean allowManualCode;
+        private Boolean qrRotating;
+        private String roomLabel;
+        private String desktopPolicy;
     }
 
     @Getter
@@ -28,5 +34,15 @@ public class UpdateSessionLocationRequest {
     public static class UnlockPayload {
         @NotBlank(message = "Lý do mở khoá không được để trống")
         private String reason;
+    }
+
+    @Getter
+    @Setter
+    public static class BatchResolvePayload {
+        private List<Long> recordIds;
+        @NotBlank(message = "Trạng thái đích không được để trống")
+        private String targetStatus;
+        @NotBlank(message = "Bắt buộc nhập lý do xử lý hàng loạt")
+        private String note;
     }
 }

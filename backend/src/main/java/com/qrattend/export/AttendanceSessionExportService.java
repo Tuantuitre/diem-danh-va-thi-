@@ -263,7 +263,7 @@ public class AttendanceSessionExportService {
                 cTime.setCellStyle(cellStyle);
 
                 org.apache.poi.ss.usermodel.Cell cNote = row.createCell(5);
-                cNote.setCellValue(rec.getNote() != null ? rec.getNote() : (rec.getIsGuest() ? "Sinh viên vãng lai" : ""));
+                cNote.setCellValue(buildVietnameseNote(rec));
                 cNote.setCellStyle(cellStyle);
             }
 
@@ -374,7 +374,7 @@ public class AttendanceSessionExportService {
                 }
                 row.getCell(3).setText(label);
                 row.getCell(4).setText(rec.getCheckedInAt() != null ? rec.getCheckedInAt().format(DATE_FORMAT) : "—");
-                row.getCell(5).setText(rec.getNote() != null ? rec.getNote() : "");
+                row.getCell(5).setText(buildVietnameseNote(rec));
             }
 
             // Summary
@@ -497,7 +497,7 @@ public class AttendanceSessionExportService {
                 cTime.setHorizontalAlignment(Element.ALIGN_CENTER);
                 table.addCell(cTime);
 
-                PdfPCell cNote = new PdfPCell(new Phrase(rec.getNote() != null ? rec.getNote() : "", fontCell));
+                PdfPCell cNote = new PdfPCell(new Phrase(buildVietnameseNote(rec), fontCell));
                 table.addCell(cNote);
             }
 
@@ -530,5 +530,53 @@ public class AttendanceSessionExportService {
         cell.setBorder(Rectangle.NO_BORDER);
         cell.setPadding(3);
         table.addCell(cell);
+    }
+
+    /**
+     * R11.9: Nhãn trạng thái khuôn mặt và cờ vị trí/thiết bị bằng tiếng Việt trong báo cáo R1.
+     * TUYỆT ĐỐI KHÔNG xuất ảnh, vector hoặc điểm số (face_score).
+     */
+    public static String buildVietnameseNote(AttendanceRecord rec) {
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        if (rec.getNote() != null && !rec.getNote().isBlank()) {
+            parts.add(rec.getNote().trim());
+        }
+        String faceLabel = formatFaceStatusLabel(rec.getFaceStatus());
+        if (!faceLabel.isEmpty()) {
+            parts.add(faceLabel);
+        }
+        if (rec.getFlags() != null && !rec.getFlags().isBlank()) {
+            for (String f : rec.getFlags().split(",")) {
+                String clean = f.trim();
+                String flagLabel = switch (clean) {
+                    case "OUT_OF_RANGE_NEAR" -> "Hơi xa phòng";
+                    case "OUT_OF_RANGE" -> "Ngoài vùng GPS";
+                    case "LOW_ACCURACY" -> "GPS sai số cao";
+                    case "NO_GPS" -> "Thiếu GPS";
+                    case "DESKTOP_NO_GPS" -> "Máy tính bàn";
+                    case "DEVICE_DUP" -> "Trùng thiết bị SV khác";
+                    case "DEVICE_CONFLICT" -> "Đổi thiết bị trong buổi";
+                    case "NEW_DEVICE" -> "Thiết bị mới";
+                    case "NOT_IN_ROSTER" -> "Rút khỏi danh sách lớp";
+                    default -> "";
+                };
+                if (!flagLabel.isEmpty() && !parts.contains(flagLabel)) {
+                    parts.add(flagLabel);
+                }
+            }
+        }
+        return String.join("; ", parts);
+    }
+
+    public static String formatFaceStatusLabel(String faceStatus) {
+        if (faceStatus == null) return "";
+        return switch (faceStatus.trim().toUpperCase()) {
+            case "ENROLLED" -> "Đã đăng ký KM";
+            case "VERIFIED" -> "Khớp KM";
+            case "MISMATCH" -> "Chờ GV xác nhận KM";
+            case "MISSING" -> "Không chụp được KM";
+            case "EXEMPT" -> "Miễn KM";
+            default -> "";
+        };
     }
 }

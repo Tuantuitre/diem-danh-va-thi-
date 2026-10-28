@@ -1,9 +1,14 @@
 package com.qrattend.attempt;
 
 import com.qrattend.attempt.dto.AttemptDtos.*;
+import com.qrattend.device.ClientIpResolver;
+import com.qrattend.face.FaceService;
+import com.qrattend.join.RotatingQrService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -16,6 +21,18 @@ public class PublicExamController {
 
     private final ExamAttemptService examAttemptService;
     private final ExamMonitoringService examMonitoringService;
+    private final ClientIpResolver clientIpResolver;
+    private final FaceService faceService;
+    private final RotatingQrService rotatingQrService;
+    private final ExamAttemptRepository examAttemptRepository;
+    private final com.qrattend.exam.ExamRepository examRepository;
+
+    @Getter
+    @Setter
+    public static class FaceRecheckSubmitRequest {
+        private String faceImage;
+        private String captureNonce;
+    }
 
     @GetMapping("/exams/{tokenOrCode}")
     public ResponseEntity<PublicExamInfoDto> getPublicExamInfo(@PathVariable String tokenOrCode) {
@@ -28,9 +45,17 @@ public class PublicExamController {
             @Valid @RequestBody JoinExamRequest request,
             HttpServletRequest httpRequest
     ) {
-        String ip = httpRequest.getRemoteAddr();
+        String ip = clientIpResolver.resolve(httpRequest);
         String userAgent = httpRequest.getHeader("User-Agent");
         return ResponseEntity.ok(examAttemptService.joinExam(tokenOrCode, request, ip, userAgent));
+    }
+
+    @PostMapping("/exams/{tokenOrCode}/device-unlock-request")
+    public ResponseEntity<Map<String, Object>> requestDeviceUnlock(
+            @PathVariable String tokenOrCode,
+            @RequestBody DeviceUnlockRequestDto request
+    ) {
+        return ResponseEntity.ok(examAttemptService.requestDeviceUnlock(tokenOrCode, request));
     }
 
     @GetMapping("/attempts/me")
@@ -46,6 +71,33 @@ public class PublicExamController {
     ) {
         ExamAttempt attempt = (ExamAttempt) request.getAttribute(AttemptTokenFilter.ATTEMPT_ATTR);
         return ResponseEntity.ok(examAttemptService.retryLocation(attempt, retryReq));
+    }
+
+    @PostMapping("/attempts/me/face-recheck")
+    public ResponseEntity<Map<String, Object>> submitFaceRecheck(
+            @RequestBody FaceRecheckSubmitRequest recheckReq,
+            HttpServletRequest request
+    ) {
+        ExamAttempt attempt = (ExamAttempt) request.getAttribute(AttemptTokenFilter.ATTEMPT_ATTR);
+        if (attempt == null) {
+            return ResponseEntity.status(401).build();
+        }
+        var examOpt = examRepository.findById(attempt.getExamId());
+        Long csId = examOpt.map(com.qrattend.exam.Exam::getCourseSectionId).orElse(null);
+        var outcome = faceService.verifyAndRecordForExam(
+                attempt.getId(),
+                attempt.getStudentCode(),
+                csId,
+                recheckReq != null ? recheckReq.getFaceImage() : null,
+                recheckReq != null ? recheckReq.getCaptureNonce() : null,
+                true
+        );
+        attempt.setFaceStatus(outcome.faceStatus());
+        examAttemptRepository.save(attempt);
+        return ResponseEntity.ok(Map.of(
+                "faceStatus", outcome.faceStatus(),
+                "nextCaptureNonce", rotatingQrService.issueCaptureNonce()
+        ));
     }
 
     @PutMapping("/attempts/me/answers/{questionId}")
@@ -70,8 +122,9 @@ public class PublicExamController {
             HttpServletRequest request
     ) {
         ExamAttempt attempt = (ExamAttempt) request.getAttribute(AttemptTokenFilter.ATTEMPT_ATTR);
-        String reason = submitReq != null ? submitReq.getReason() : "MANUAL";
-        return ResponseEntity.ok(examAttemptService.submitExam(attempt, reason));
+        String reason = (submitReq != null && submitReq.getReason() != null) ? submitReq.getReason() : "MANUAL";
+        java.util.List<AnswerPayload> fallbackAnswers = submitReq != null ? submitReq.getAnswers() : null;
+        return ResponseEntity.ok(examAttemptService.submitExam(attempt, reason, fallbackAnswers));
     }
 
     @PostMapping("/attempts/me/events")
@@ -103,8 +156,10 @@ public class PublicExamController {
     @GetMapping("/results")
     public ResponseEntity<PublicResultResponse> getPublicResult(
             @RequestParam String studentCode,
-            @RequestParam String lookupCode
+            @RequestParam String lookupCode,
+            HttpServletRequest httpRequest
     ) {
-        return ResponseEntity.ok(examAttemptService.getPublicResult(studentCode, lookupCode));
+        String ip = clientIpResolver.resolve(httpRequest);
+        return ResponseEntity.ok(examAttemptService.getPublicResult(studentCode, lookupCode, ip));
     }
 }

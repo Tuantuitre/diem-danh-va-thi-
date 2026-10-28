@@ -20,6 +20,8 @@ import java.util.Map;
 public class ExamController {
 
     private final ExamService examService;
+    private final com.qrattend.attendance.GeoStatsService geoStatsService;
+    private final com.qrattend.face.FaceController faceController;
 
     // --- Exam Search & CRUD ---
 
@@ -79,6 +81,14 @@ public class ExamController {
             @AuthenticationPrincipal CurrentUser currentUser
     ) {
         return ResponseEntity.ok(examService.updateLocation(id, request, currentUser.getId()));
+    }
+
+    @GetMapping("/{id}/geo-stats")
+    public ResponseEntity<com.qrattend.attendance.GeoStatsService.GeoStatsResponseDto> getExamGeoStats(
+            @PathVariable Long id,
+            @AuthenticationPrincipal CurrentUser currentUser
+    ) {
+        return ResponseEntity.ok(geoStatsService.getExamGeoStats(id, currentUser.getId()));
     }
 
     // --- Question Management & Masking ---
@@ -180,9 +190,10 @@ public class ExamController {
             @PathVariable Long id,
             @RequestParam(defaultValue = "json") String format,
             @RequestParam(defaultValue = "400") int size,
-            @AuthenticationPrincipal CurrentUser currentUser
+            @AuthenticationPrincipal CurrentUser currentUser,
+            jakarta.servlet.http.HttpServletRequest httpRequest
     ) {
-        ExamQrResponse info = examService.getQrInfo(id, currentUser.getId());
+        ExamQrResponse info = examService.getQrInfo(id, currentUser.getId(), httpRequest);
         if ("png".equalsIgnoreCase(format)) {
             byte[] imageBytes = examService.generateQrCodePng(info.getJoinUrl(), size, size);
             return ResponseEntity.ok()
@@ -211,5 +222,15 @@ public class ExamController {
             @AuthenticationPrincipal CurrentUser currentUser
     ) {
         return ResponseEntity.ok(examService.importQuestionsFromExcel(id, file, currentUser.getId()));
+    }
+
+    // --- B7 / R12.2: Lịch sử rà soát theo đề thi ---
+
+    @GetMapping("/{id}/review-history")
+    public ResponseEntity<com.qrattend.face.FaceController.ExamReviewHistoryDto> getExamReviewHistory(
+            @PathVariable Long id,
+            @AuthenticationPrincipal CurrentUser currentUser
+    ) {
+        return ResponseEntity.ok(faceController.buildExamReviewHistory(id, currentUser.getId()));
     }
 }

@@ -2,6 +2,11 @@ package com.qrattend.common;
 
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DeadlockLoserDataAccessException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -14,6 +19,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @RestControllerAdvice
@@ -21,17 +27,47 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(AppException.class)
     public ResponseEntity<ApiError> handleAppException(AppException ex) {
-        log.warn("Application exception: code={}, message={}", ex.getErrorCode(), ex.getMessage());
-        HttpStatus httpStatus = ex.getHttpStatus(); // có thể khác mặc định của ErrorCode (statusOverride)
+        HttpStatus status = ex.getEffectiveHttpStatus();
+        log.warn("Application exception: code={}, status={}, message={}", ex.getErrorCode(), status.value(), ex.getMessage());
         ApiError apiError = ApiError.builder()
                 .timestamp(TimeUtil.formatIso(TimeUtil.now()))
-                .status(httpStatus.value())
+                .status(status.value())
                 .code(ex.getErrorCode().name())
                 .message(ex.getMessage())
                 .fieldErrors(ex.getFieldErrors().isEmpty() ? null : ex.getFieldErrors())
                 .extra(ex.getExtra().isEmpty() ? null : ex.getExtra())
                 .build();
-        return ResponseEntity.status(httpStatus).body(apiError);
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(status);
+        if (ex.getRetryAfterSeconds() != null && ex.getRetryAfterSeconds() > 0) {
+            builder.header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()));
+        }
+        return builder.body(apiError);
+    }
+
+    @ExceptionHandler({
+            DeadlockLoserDataAccessException.class,
+            CannotAcquireLockException.class,
+            PessimisticLockingFailureException.class
+    })
+    public ResponseEntity<ApiError> handlePessimisticLockException(Exception ex) {
+        log.warn("Database lock contention or deadlock exhausted: {}", ex.getMessage());
+        ApiError apiError = ApiError.builder()
+                .timestamp(TimeUtil.formatIso(TimeUtil.now()))
+                .status(HttpStatus.SERVICE_UNAVAILABLE.value())
+                .code(ErrorCode.SERVER_BUSY.name())
+                .message(ErrorCode.SERVER_BUSY.getDefaultMessage())
+                .extra(Map.of("retryAfterSeconds", 1))
+                .build();
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, "1")
+                .body(apiError);
+    }
+
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ResponseEntity<ApiError> handleOptimisticLockException(OptimisticLockingFailureException ex) {
+        log.warn("Optimistic locking conflict: {}", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiError.of(ErrorCode.CONFLICT, "Dữ liệu vừa được cập nhật bởi thao tác khác, vui lòng thử lại"));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

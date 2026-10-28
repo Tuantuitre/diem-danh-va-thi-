@@ -17,6 +17,7 @@ public enum ErrorCode {
     EXAM_BANNED(HttpStatus.FORBIDDEN, "Sinh viên bị cấm thi do vượt quá số buổi vắng quy định"),
     ALREADY_SUBMITTED(HttpStatus.BAD_REQUEST, "Bài thi đã được nộp trước đó"),
     DEVICE_MISMATCH(HttpStatus.FORBIDDEN, "Thiết bị không trùng khớp với lượt thi ban đầu"),
+    DEVICE_NOT_ALLOWED(HttpStatus.FORBIDDEN, "Buổi này yêu cầu dùng điện thoại."),
     EXAM_LATE_ENTRY(HttpStatus.FORBIDDEN, "Đã hết thời gian cho phép vào thi muộn"),
     ENTRY_DENIED(HttpStatus.FORBIDDEN, "Lượt thi đã bị từ chối"),
     TIME_UP(HttpStatus.BAD_REQUEST, "Thời gian làm bài đã kết thúc"),
@@ -24,13 +25,11 @@ public enum ErrorCode {
     ACCOUNT_TEMP_LOCKED(HttpStatus.valueOf(423), "Tài khoản bị tạm khoá do nhập sai mật khẩu nhiều lần"),
     ACCOUNT_LOCKED(HttpStatus.FORBIDDEN, "Tài khoản đã bị quản trị viên khoá"),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "Bạn thao tác quá nhanh, vui lòng thử lại sau"),
-    // --- Đợt R (N2) ---
     IDENTITY_MISMATCH(HttpStatus.UNPROCESSABLE_ENTITY, "Thông tin không khớp danh sách lớp"),
-    JOIN_CODE_INVALID(HttpStatus.NOT_FOUND, "Mã phòng không hợp lệ hoặc đã đóng"),
-    SERVER_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "Hệ thống đang bận, vui lòng thử lại"),
-    FACE_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "Hệ thống quét mặt đang bận, vui lòng thử lại"),
-    FACE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Dịch vụ quét mặt tạm thời không khả dụng"),
-    DEVICE_NOT_ALLOWED(HttpStatus.FORBIDDEN, "Buổi này yêu cầu dùng điện thoại để thực hiện"),
+    JOIN_CODE_INVALID(HttpStatus.NOT_FOUND, "Mã không đúng hoặc phòng đã đóng. Hãy kiểm tra lại với giảng viên."),
+    SERVER_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "Hệ thống đang bận, vui lòng thử lại sau"),
+    FACE_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "Hệ thống nhận diện đang bận, đang tự thử lại..."),
+    FACE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Dịch vụ xác minh khuôn mặt hiện không khả dụng"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Đã xảy ra lỗi hệ thống, vui lòng thử lại sau");
 
     private final HttpStatus httpStatus;

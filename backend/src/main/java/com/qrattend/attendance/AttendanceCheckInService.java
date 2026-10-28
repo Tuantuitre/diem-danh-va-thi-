@@ -9,25 +9,27 @@ import com.qrattend.common.AppException;
 import com.qrattend.common.ErrorCode;
 import com.qrattend.common.NameNormalizer;
 import com.qrattend.common.TimeUtil;
+import com.qrattend.common.TxRetry;
+import com.qrattend.config.AppProperties;
+import com.qrattend.device.StudentDeviceService;
+import com.qrattend.device.UserAgentClassifier;
+import com.qrattend.face.FaceService;
+import com.qrattend.join.RotatingQrService;
+import com.qrattend.ratelimit.RateLimitService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AttendanceCheckInService {
-
-    /** Cờ: cùng MSSV điểm danh lại trong buổi bằng thiết bị khác thiết bị đã ghi (R1.4b, A32). */
-    static final String FLAG_DEVICE_CONFLICT = "DEVICE_CONFLICT";
 
     private final AttendanceSessionRepository attendanceSessionRepository;
     private final AttendanceRecordRepository attendanceRecordRepository;
@@ -39,11 +41,16 @@ public class AttendanceCheckInService {
     private final GeoService geoService;
     private final AttendanceRealtimePublisher realtimePublisher;
     private final AttendanceSessionService sessionService;
+    private final RotatingQrService rotatingQrService;
+    private final UserAgentClassifier userAgentClassifier;
+    private final StudentDeviceService studentDeviceService;
+    private final FaceService faceService;
+    private final RateLimitService rateLimitService;
+    private final AppProperties appProperties;
 
     @Transactional(readOnly = true)
     public PublicSessionInfoResponse getPublicSessionInfo(String qrToken) {
-        AttendanceSession session = attendanceSessionRepository.findByQrTokenAndDeletedAtIsNull(qrToken)
-                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy buổi điểm danh với mã QR này"));
+        AttendanceSession session = resolveSessionByQrToken(qrToken, true);
 
         CourseSection cs = courseSectionRepository.findById(session.getCourseSectionId())
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy thông tin môn học"));
@@ -51,7 +58,12 @@ public class AttendanceCheckInService {
         Subject subject = subjectRepository.findById(cs.getSubjectId()).orElse(null);
         ClassGroup cg = classGroupRepository.findById(cs.getClassId()).orElse(null);
 
+        String secret = session.getQrSecret() != null ? session.getQrSecret() : session.getQrToken();
+        String ticket = rotatingQrService.issueCheckInTicket(session.getId(), secret);
+        String captureNonce = rotatingQrService.issueCaptureNonce();
+
         return PublicSessionInfoResponse.builder()
+                .id(session.getId())
                 .courseName(subject != null ? subject.getName() : "Môn học")
                 .className(cg != null ? cg.getName() : "Lớp")
                 .sessionNo(session.getSessionNo())
@@ -59,65 +71,111 @@ public class AttendanceCheckInService {
                 .status(session.getStatus())
                 .geoRequired(session.getGeoRequired())
                 .geoRadiusM(session.getGeoRadiusM())
+                .roomLabel(session.getRoomLabel())
+                .desktopPolicy(session.getDesktopPolicy())
+                .faceEnabled(appProperties.getFace().isEnabled())
+                .checkInTicket(ticket)
+                .captureNonce(captureNonce)
                 .serverNow(TimeUtil.now())
                 .build();
     }
 
-    /**
-     * {@code noRollbackFor = AppException}: nhánh {@code DEVICE_MISMATCH} (409) phải GHI cờ {@code DEVICE_CONFLICT}
-     * vào bản ghi cũ rồi mới ném lỗi — nếu không transaction sẽ rollback mất cờ. Mọi {@link AppException} khác
-     * trong hàm này đều được ném TRƯỚC khi có thao tác ghi nào, nên không bị ảnh hưởng.
-     */
-    @Transactional(noRollbackFor = AppException.class)
     public CheckInResponse checkIn(
             String qrToken,
             CheckInRequest request,
             String ipAddress,
             String userAgent
     ) {
-        AttendanceSession session = attendanceSessionRepository.findByQrTokenAndDeletedAtIsNull(qrToken)
-                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy buổi điểm danh với mã QR này"));
+        rateLimitService.checkCheckInAllowed(ipAddress, qrToken);
+        return TxRetry.execute(() -> doCheckInTransactional(qrToken, request, ipAddress, userAgent));
+    }
+
+    @Transactional
+    protected CheckInResponse doCheckInTransactional(
+            String qrToken,
+            CheckInRequest request,
+            String ipAddress,
+            String userAgent
+    ) {
+        AttendanceSession session = resolveSessionForCheckIn(qrToken, request.getCheckInTicket(), ipAddress);
 
         if (!"OPEN".equals(session.getStatus())) {
             throw new AppException(ErrorCode.SESSION_CLOSED, "Buổi điểm danh đã đóng");
         }
 
+        // R3.1: Classify device & enforce desktop policy
+        String deviceClass = userAgentClassifier.classify(userAgent);
+        String desktopPolicy = session.getDesktopPolicy() != null ? session.getDesktopPolicy().toUpperCase() : "PENDING";
+        if ("desktop".equals(deviceClass) && "BLOCK".equals(desktopPolicy)) {
+            throw new AppException(ErrorCode.DEVICE_NOT_ALLOWED);
+        }
+
         CourseSection cs = courseSectionRepository.findById(session.getCourseSectionId())
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học phần"));
 
-        String studentCode = request.getStudentCode().trim().toUpperCase();
+        String studentCode = request.getStudentCode() != null ? request.getStudentCode().trim().toUpperCase() : "";
+        String submittedName = request.getFullName() != null ? request.getFullName().trim() : "";
 
-        // 1. B1 (docs/02 §7.1): MSSV + họ tên phải khớp danh sách lớp. Mọi nguyên nhân sai (MSSV không tồn tại,
-        //    không thuộc lớp, sai họ tên) → CÙNG một lỗi chung, không tạo bản ghi, không lộ trường nào sai.
-        //    Không có sinh viên vãng lai.
-        Student student = studentRepository.findByStudentCodeIgnoreCase(studentCode)
-                .filter(s -> classStudentRepository.existsByIdClassIdAndIdStudentId(cs.getClassId(), s.getId()))
-                .filter(s -> NameNormalizer.matches(request.getFullName(), s.getFullName()))
-                .orElseThrow(() -> new AppException(ErrorCode.IDENTITY_MISMATCH));
+        // R1.2 (B1): Bắt buộc cả MSSV và Họ tên khớp với danh sách lớp; sai một trong hai -> 422 IDENTITY_MISMATCH
+        Optional<Student> studentOpt = studentRepository.findByStudentCodeIgnoreCase(studentCode)
+                .filter(s -> classStudentRepository.existsByIdClassIdAndIdStudentId(cs.getClassId(), s.getId()));
+
+        if (studentOpt.isEmpty() || !NameNormalizer.matches(studentOpt.get().getFullName(), submittedName)) {
+            rateLimitService.recordFailure(ipAddress, qrToken);
+            throw new AppException(ErrorCode.IDENTITY_MISMATCH);
+        }
+
+        rateLimitService.recordSuccess(ipAddress);
+
+        Student student = studentOpt.get();
         Long studentId = student.getId();
         String fullName = student.getFullName();
+        String cleanDeviceId = (request.getDeviceId() != null && !request.getDeviceId().isBlank())
+                ? request.getDeviceId().trim() : null;
 
-        // 2. B3 trong buổi (R1.4b, A32): cùng MSSV mà bản ghi đã có deviceId KHÁC → 409 + cờ + cảnh báo GV,
-        //    KHÔNG đổi trạng thái. Thứ tự server: B1 → thiết bị → GPS (docs/04 §10.2).
-        String deviceId = normalizeDeviceId(request.getDeviceId());
+        // R1.4b (B3): Kiểm tra xung đột thiết bị trong cùng buổi cho cùng MSSV TRƯỚC khi tạo/nâng cấp
         Optional<AttendanceRecord> existingOpt = attendanceRecordRepository
                 .findBySessionIdAndStudentCodeIgnoreCase(session.getId(), studentCode);
-        if (existingOpt.isPresent() && deviceId != null) {
+
+        if (existingOpt.isPresent()) {
             AttendanceRecord existing = existingOpt.get();
-            String recordedDevice = normalizeDeviceId(existing.getDeviceId());
-            if (recordedDevice != null && !recordedDevice.equals(deviceId)) {
-                throw rejectDeviceConflict(session, existing);
+            if (existing.getDeviceId() != null && !existing.getDeviceId().isBlank()
+                    && cleanDeviceId != null && !existing.getDeviceId().equals(cleanDeviceId)) {
+                Set<String> conflictFlags = parseFlags(existing.getFlags());
+                conflictFlags.add("DEVICE_CONFLICT");
+                existing.setFlags(joinFlags(conflictFlags));
+                attendanceRecordRepository.save(existing);
+
+                realtimePublisher.publishRecordUpdated(session.getId(), existing);
+                realtimePublisher.publishDeviceAlert(
+                        session.getId(),
+                        studentCode,
+                        fullName,
+                        "DEVICE_CONFLICT",
+                        "MSSV " + studentCode + " đang cố điểm danh từ thiết bị thứ 2 trong cùng buổi"
+                );
+
+                throw new AppException(
+                        ErrorCode.DEVICE_MISMATCH,
+                        HttpStatus.CONFLICT,
+                        "MSSV này đã điểm danh trên thiết bị khác trong buổi này",
+                        null
+                );
             }
         }
 
-        // 3. Evaluate Geofence
+        // 2. Evaluate Geofence (with R3.1 RELAXED desktop accuracy if applicable)
         LocationEvaluation eval;
         if (Boolean.TRUE.equals(session.getGeoRequired())) {
+            Integer maxAcc = session.getGeoMaxAccuracyM();
+            if ("desktop".equals(deviceClass) && "RELAXED".equals(desktopPolicy)) {
+                maxAcc = Math.max(maxAcc != null ? maxAcc : 30, 150);
+            }
             eval = geoService.evaluate(
                     session.getGeoLat(),
                     session.getGeoLng(),
                     session.getGeoRadiusM(),
-                    session.getGeoMaxAccuracyM(),
+                    maxAcc,
                     request.getLat(),
                     request.getLng(),
                     request.getAccuracyM()
@@ -129,10 +187,10 @@ public class AttendanceCheckInService {
                     .build();
         }
 
-        // 4. Determine status according to business rules
+        // 3. Determine status & flags according to R1.6 & R3.1
         LocalDateTime now = TimeUtil.now();
         String recordStatus;
-        List<String> flagList = new ArrayList<>();
+        Set<String> flagSet = new LinkedHashSet<>();
 
         switch (eval.getStatus()) {
             case OK -> {
@@ -143,36 +201,42 @@ public class AttendanceCheckInService {
                 }
             }
             case OUT_OF_RANGE_NEAR -> {
-                // R1.6: vùng đệm r < d ≤ 2r → ô trống, GV quyết định (không tự phạt)
                 recordStatus = "PENDING";
-                flagList.add(GeoService.FLAG_OUT_OF_RANGE_NEAR);
+                flagSet.add("OUT_OF_RANGE_NEAR");
             }
             case OUT_OF_RANGE -> {
-                // d > 2r
                 recordStatus = "UNEXCUSED";
-                flagList.add(GeoService.FLAG_OUT_OF_RANGE);
+                flagSet.add("OUT_OF_RANGE");
             }
             case MISSING -> {
                 recordStatus = "PENDING";
-                flagList.add(GeoService.FLAG_NO_GPS);
+                flagSet.add("NO_GPS");
             }
             case INACCURATE -> {
                 recordStatus = "PENDING";
-                flagList.add(GeoService.FLAG_LOW_ACCURACY);
+                flagSet.add("LOW_ACCURACY");
             }
             default -> recordStatus = "PRESENT";
         }
 
-        // 5. Device duplication check (một thiết bị – nhiều MSSV)
-        if (deviceId != null
-                && attendanceRecordRepository.existsOtherStudentWithSameDevice(session.getId(), deviceId, studentCode)) {
-            flagList.add("DEVICE_DUP");
+        // Desktop PENDING policy forces PENDING with DESKTOP_NO_GPS flag if not already UNEXCUSED
+        if ("desktop".equals(deviceClass) && "PENDING".equals(desktopPolicy)) {
+            if ("PRESENT".equals(recordStatus) || "LATE".equals(recordStatus)) {
+                recordStatus = "PENDING";
+            }
+            flagSet.add("DESKTOP_NO_GPS");
         }
 
-        // 6. Existing record check (Upgrade / re-attendance)
-        AttendanceRecord record;
+        // 4. Device duplication check (1 device for 2 different students in same session)
+        if (cleanDeviceId != null) {
+            if (attendanceRecordRepository.existsOtherStudentWithSameDevice(session.getId(), cleanDeviceId, studentCode)) {
+                flagSet.add("DEVICE_DUP");
+            }
+        }
+
+        // 5. Existing record upgrade / idempotent handling
         if (existingOpt.isPresent()) {
-            record = existingOpt.get();
+            AttendanceRecord record = existingOpt.get();
 
             // Do not overwrite manual modifications by teacher
             if ("MANUAL".equals(record.getSource())) {
@@ -184,56 +248,116 @@ public class AttendanceCheckInService {
                 return buildResponse(record, eval);
             }
 
-            // Nâng cấp khi điểm danh lại (buổi còn OPEN), KHÔNG BAO GIỜ hạ cấp:
-            //  (a) lần này OK → PRESENT/LATE (kể cả từ PENDING / UNEXCUSED);
-            //  (b) R1.6 [A41]: bản ghi đang UNEXCUSED (ngoài 2r) mà nay đo được ở vùng đệm r < d ≤ 2r → PENDING cho GV quyết.
-            //  MISSING / INACCURATE không nâng cấp (tránh tắt GPS để thoát "vắng").
-            boolean upgrade = eval.getStatus() == GeoService.LocationStatus.OK
-                    || (eval.getStatus() == GeoService.LocationStatus.OUT_OF_RANGE_NEAR
-                    && "UNEXCUSED".equals(record.getStatus()));
-            if (upgrade) {
-                record.setStatus(recordStatus);
-                // R1.4a: cờ CỘNG DỒN — trước đây setFlags(flagsStr) ghi đè làm mất NO_GPS/LOW_ACCURACY/DEVICE_CONFLICT cũ
-                record.setFlags(RecordFlags.merge(record.getFlags(), flagList));
-                record.setCheckedInAt(now);
-                record.setLat(request.getLat());
-                record.setLng(request.getLng());
-                record.setAccuracyM(request.getAccuracyM());
-                record.setDistanceM(eval.getDistanceM());
-                if (deviceId != null) { // không bao giờ xoá thiết bị đã ghi bằng null
-                    record.setDeviceId(deviceId);
-                }
-                record.setIpAddress(ipAddress);
-                record.setUserAgent(userAgent);
-                record = attendanceRecordRepository.save(record);
+            // R1.4a: Cộng dồn flags thay vì ghi đè
+            Set<String> mergedFlags = parseFlags(record.getFlags());
+            mergedFlags.addAll(flagSet);
 
-                realtimePublisher.publishRecordUpdated(session.getId(), record);
-                realtimePublisher.publishCounters(session.getId(), sessionService.populateCounters(session));
+            // Re-run face verification if face image supplied
+            if (request.getFaceImage() != null && !request.getFaceImage().isBlank()) {
+                FaceService.FaceVerificationOutcome faceOut = faceService.verifyAndRecordForAttendance(
+                        record.getId(), studentCode, cs.getId(), request.getFaceImage(), request.getCaptureNonce()
+                );
+                record.setFaceStatus(faceOut.faceStatus());
+                if (faceOut.flag() != null) {
+                    mergedFlags.add(faceOut.flag());
+                } else {
+                    mergedFlags.remove("FACE_MISSING");
+                    mergedFlags.remove("FACE_MISMATCH");
+                }
+                if ("MISMATCH".equals(faceOut.faceStatus())) {
+                    recordStatus = "PENDING";
+                }
             }
 
+            if (eval.getStatus() == GeoService.LocationStatus.OK
+                    && !"MISMATCH".equals(record.getFaceStatus())
+                    && !("desktop".equals(deviceClass) && "PENDING".equals(desktopPolicy))) {
+                mergedFlags.remove("OUT_OF_RANGE");
+                mergedFlags.remove("OUT_OF_RANGE_NEAR");
+                mergedFlags.remove("NO_GPS");
+                mergedFlags.remove("LOW_ACCURACY");
+                record.setStatus(recordStatus);
+                record.setCheckedInAt(now);
+            }
+
+            record.setFlags(joinFlags(mergedFlags));
+            record.setLat(request.getLat());
+            record.setLng(request.getLng());
+            record.setAccuracyM(request.getAccuracyM());
+            record.setDistanceM(eval.getDistanceM());
+            if (cleanDeviceId != null) record.setDeviceId(cleanDeviceId);
+            record.setDeviceClass(deviceClass);
+            record.setIpAddress(ipAddress);
+            record.setUserAgent(userAgent);
+            record = attendanceRecordRepository.save(record);
+
+            realtimePublisher.publishRecordUpdated(session.getId(), record);
+            realtimePublisher.publishCounters(session.getId(), sessionService.populateCounters(session));
             return buildResponse(record, eval);
         }
 
-        // Create new record
-        record = AttendanceRecord.builder()
+        // 6. Create new record (with idempotency on unique constraint uq_att_rec_session_code)
+        AttendanceRecord record = AttendanceRecord.builder()
                 .sessionId(session.getId())
                 .studentId(studentId)
                 .studentCode(studentCode)
                 .fullName(fullName)
                 .status(recordStatus)
                 .source("QR")
-                .isGuest(false)
                 .checkedInAt(now)
-                .deviceId(deviceId)
+                .deviceId(cleanDeviceId)
+                .deviceClass(deviceClass)
+                .faceStatus("NONE")
                 .ipAddress(ipAddress)
                 .userAgent(userAgent)
                 .lat(request.getLat())
                 .lng(request.getLng())
                 .accuracyM(request.getAccuracyM())
                 .distanceM(eval.getDistanceM())
-                .flags(RecordFlags.merge(null, flagList))
+                .flags(joinFlags(flagSet))
                 .build();
 
+        try {
+            record = attendanceRecordRepository.saveAndFlush(record);
+        } catch (DataIntegrityViolationException dive) {
+            AttendanceRecord concurrent = attendanceRecordRepository
+                    .findBySessionIdAndStudentCodeIgnoreCase(session.getId(), studentCode)
+                    .orElseThrow(() -> dive);
+            return buildResponse(concurrent, eval);
+        }
+
+        // 7. Face verification & Cross-session device evaluation (R11)
+        FaceService.FaceVerificationOutcome faceOut = faceService.verifyAndRecordForAttendance(
+                record.getId(), studentCode, cs.getId(), request.getFaceImage(), request.getCaptureNonce()
+        );
+        record.setFaceStatus(faceOut.faceStatus());
+        if (faceOut.flag() != null) {
+            flagSet.add(faceOut.flag());
+        }
+        if ("MISMATCH".equals(faceOut.faceStatus()) && !"UNEXCUSED".equals(record.getStatus())) {
+            record.setStatus("PENDING");
+        }
+
+        StudentDeviceService.DeviceDecision devDecision = studentDeviceService.evaluateAndRecordDevice(
+                studentCode, cleanDeviceId, deviceClass, userAgent, faceOut.faceStatus()
+        );
+        if (devDecision.flag() != null) {
+            flagSet.add(devDecision.flag());
+        }
+        if (devDecision.requiresHoldOrPending() && !"UNEXCUSED".equals(record.getStatus())) {
+            record.setStatus("PENDING");
+        }
+        if (devDecision.isNewDeviceWarning()) {
+            realtimePublisher.publishDeviceAlert(
+                    session.getId(),
+                    studentCode,
+                    fullName,
+                    "NEW_DEVICE",
+                    "Sinh viên " + studentCode + " điểm danh trên thiết bị mới"
+            );
+        }
+
+        record.setFlags(joinFlags(flagSet));
         record = attendanceRecordRepository.save(record);
 
         realtimePublisher.publishRecordCreated(session.getId(), record);
@@ -242,38 +366,74 @@ public class AttendanceCheckInService {
         return buildResponse(record, eval);
     }
 
-    /**
-     * Ghi cờ {@code DEVICE_CONFLICT} vào bản ghi CŨ (không đổi {@code status}), đẩy realtime cho GV, rồi trả lỗi
-     * 409 {@code DEVICE_MISMATCH}. Cảnh báo chỉ phát lần đầu có cờ (tránh dội toast khi SV bấm gửi liên tục);
-     * các lần sau cờ đã có sẵn trên bảng live. [ASSUMPTION] — R2.4 sẽ có rate limit thật.
-     */
-    private AppException rejectDeviceConflict(AttendanceSession session, AttendanceRecord existing) {
-        if (!RecordFlags.contains(existing.getFlags(), FLAG_DEVICE_CONFLICT)) {
-            existing.setFlags(RecordFlags.merge(existing.getFlags(), List.of(FLAG_DEVICE_CONFLICT)));
-            AttendanceRecord saved = attendanceRecordRepository.save(existing);
-            realtimePublisher.publishRecordUpdated(session.getId(), saved);
-            realtimePublisher.publishDeviceAlert(
-                    session.getId(),
-                    saved.getStudentCode(),
-                    saved.getFullName(),
-                    FLAG_DEVICE_CONFLICT,
-                    "MSSV " + saved.getStudentCode() + " vừa điểm danh lại từ một thiết bị khác với lần trước trong buổi này");
+    private AttendanceSession resolveSessionByQrToken(String qrToken, boolean enforceRotatingValidity) {
+        if (qrToken == null || qrToken.isBlank()) {
+            throw new AppException(ErrorCode.NOT_FOUND, "Mã QR không hợp lệ");
         }
-        return new AppException(
-                ErrorCode.DEVICE_MISMATCH,
-                HttpStatus.CONFLICT, // điểm danh: 409 (A32); luồng thi vẫn dùng 403 mặc định của ErrorCode
-                "MSSV này đã điểm danh bằng một thiết bị khác trong buổi học. "
-                        + "Nếu là bạn, hãy báo giảng viên để xác nhận trực tiếp.",
-                Map.of("reason", FLAG_DEVICE_CONFLICT));
+        String clean = qrToken.trim();
+        if (rotatingQrService.isRotatingTokenFormat(clean)) {
+            Long sid = rotatingQrService.extractSessionIdIfRotating(clean);
+            AttendanceSession session = attendanceSessionRepository.findByIdAndDeletedAtIsNull(sid)
+                    .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy buổi điểm danh"));
+            if (enforceRotatingValidity) {
+                String secret = session.getQrSecret() != null ? session.getQrSecret() : session.getQrToken();
+                if (!rotatingQrService.verifyRotatingToken(clean, session.getId(), secret)) {
+                    throw new AppException(ErrorCode.SESSION_CLOSED, "Mã QR xoay vòng đã hết hạn. Vui lòng quét lại mã mới trên màn hình giảng viên.");
+                }
+            }
+            return session;
+        }
+
+        return attendanceSessionRepository.findByQrTokenAndDeletedAtIsNull(clean)
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy buổi điểm danh với mã QR này"));
     }
 
-    /** trim; rỗng → null (client không gửi/không lưu được deviceId thì coi như không có tín hiệu thiết bị). */
-    private static String normalizeDeviceId(String raw) {
-        if (raw == null) {
-            return null;
+    private AttendanceSession resolveSessionForCheckIn(String qrToken, String checkInTicket, String clientIp) {
+        if (rotatingQrService.isRotatingTokenFormat(qrToken)) {
+            Long sid = rotatingQrService.extractSessionIdIfRotating(qrToken);
+            AttendanceSession session = attendanceSessionRepository.findByIdAndDeletedAtIsNull(sid)
+                    .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy buổi điểm danh"));
+            String secret = session.getQrSecret() != null ? session.getQrSecret() : session.getQrToken();
+
+            // Accept either valid checkInTicket (issued on GET) OR valid current/grace rotating token
+            boolean ticketOk = checkInTicket != null && !checkInTicket.isBlank()
+                    && rotatingQrService.verifyCheckInTicket(checkInTicket, session.getId(), secret);
+            boolean rotOk = rotatingQrService.verifyRotatingToken(qrToken.trim(), session.getId(), secret);
+            if (!ticketOk && !rotOk) {
+                rateLimitService.recordFailure(clientIp, qrToken);
+                throw new AppException(ErrorCode.SESSION_CLOSED, "Phiên quét mã QR đã hết hạn. Vui lòng quét lại mã QR mới.");
+            }
+            return session;
         }
-        String t = raw.trim();
-        return t.isEmpty() ? null : t;
+
+        AttendanceSession session = attendanceSessionRepository.findByQrTokenAndDeletedAtIsNull(qrToken.trim())
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy buổi điểm danh với mã QR này"));
+
+        // If session has qrRotating=true and student used static qrToken without a valid checkInTicket (from 6-digit resolve or GET)
+        if (Boolean.TRUE.equals(session.getQrRotating()) && checkInTicket != null && !checkInTicket.isBlank()) {
+            String secret = session.getQrSecret() != null ? session.getQrSecret() : session.getQrToken();
+            if (!rotatingQrService.verifyCheckInTicket(checkInTicket, session.getId(), secret)) {
+                rateLimitService.recordFailure(clientIp, qrToken);
+                throw new AppException(ErrorCode.SESSION_CLOSED, "Vé điểm danh đã hết hạn (quá 3 phút). Vui lòng tải lại hoặc quét lại mã QR.");
+            }
+        }
+        return session;
+    }
+
+    private Set<String> parseFlags(String flags) {
+        Set<String> set = new LinkedHashSet<>();
+        if (flags != null && !flags.isBlank()) {
+            for (String f : flags.split(",")) {
+                if (!f.trim().isEmpty()) {
+                    set.add(f.trim());
+                }
+            }
+        }
+        return set;
+    }
+
+    private String joinFlags(Set<String> flags) {
+        return (flags == null || flags.isEmpty()) ? null : String.join(",", flags);
     }
 
     private CheckInResponse buildResponse(AttendanceRecord record, LocationEvaluation eval) {
@@ -285,6 +445,8 @@ public class AttendanceCheckInService {
                 .locationStatus(eval.getStatus().name())
                 .distanceM(record.getDistanceM())
                 .warning(eval.getWarning())
+                .faceStatus(record.getFaceStatus())
+                .flags(record.getFlags())
                 .build();
     }
 }

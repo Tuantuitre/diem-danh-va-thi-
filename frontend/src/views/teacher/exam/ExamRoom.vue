@@ -116,6 +116,15 @@
             </el-radio-group>
 
             <div class="filter-search-box">
+              <el-button
+                v-if="holdCount > 0"
+                type="success"
+                size="default"
+                :loading="actionLoading"
+                @click="handleAllowAllHold"
+              >
+                Cho phép tất cả ({{ holdCount }}) vào thi
+              </el-button>
               <el-input
                 v-model="searchQuery"
                 placeholder="Tìm MSSV, họ tên..."
@@ -201,7 +210,7 @@
                 </template>
               </el-table-column>
 
-              <el-table-column label="Vị trí & GPS" min-width="150">
+              <el-table-column label="Vị trí & Thiết bị" min-width="190">
                 <template #default="{ row }">
                   <div class="geo-cell">
                     <span class="geo-flag-badge" :class="getGeoFlagClass(row.geoFlag)">
@@ -210,6 +219,16 @@
                     <span v-if="row.distanceM !== null && row.distanceM !== undefined" class="geo-dist">
                       {{ row.distanceM }}m (±{{ row.accuracyM || 0 }}m)
                     </span>
+                    <div style="margin-top: 3px; display: flex; gap: 4px; flex-wrap: wrap;">
+                      <el-tag v-if="row.deviceClass" size="small" type="info">{{ row.deviceClass }}</el-tag>
+                      <el-tag
+                        v-if="row.faceStatus"
+                        size="small"
+                        :type="row.faceStatus === 'VERIFIED' || row.faceStatus === 'ENROLLED' ? 'success' : (row.faceStatus === 'EXEMPT' ? 'info' : 'warning')"
+                      >
+                        Mặt: {{ row.faceStatus }}
+                      </el-tag>
+                    </div>
                   </div>
                 </template>
               </el-table-column>
@@ -241,6 +260,7 @@
                         <template #dropdown>
                           <el-dropdown-menu>
                             <el-dropdown-item command="extend">Gia hạn riêng</el-dropdown-item>
+                            <el-dropdown-item command="approve_device">Duyệt đổi thiết bị</el-dropdown-item>
                             <el-dropdown-item command="force_submit" divided style="color: #ef4444;">
                               Ép nộp bài
                             </el-dropdown-item>
@@ -308,13 +328,19 @@
     </div>
 
     <!-- QR Presentation Modal -->
-    <el-dialog v-model="showQrModal" title="Mã QR Phòng Thi" width="460px" align-center>
+    <el-dialog v-model="showQrModal" title="Mã QR Phòng Thi & Chế độ Máy Chiếu" width="480px" align-center>
       <div class="qr-presentation-body">
-        <canvas ref="qrCanvas" class="qr-canvas-element"></canvas>
-        <div class="join-code-banner">
-          Mã số vào phòng: <strong>{{ exam?.joinCode || '------' }}</strong>
-        </div>
-        <p class="join-url-text">{{ joinUrl }}</p>
+        <RotatingQrCard
+          :join-url="joinUrl"
+          :join-code="exam?.joinCode"
+          :rotating="Boolean(exam?.qrRotating)"
+          :rotate-seconds="30"
+          :subject-name="exam?.title"
+          :class-name="exam?.courseSectionName"
+          :room-label="exam?.roomLabel"
+          @refresh="loadData"
+        />
+        <p class="join-url-text" style="margin-top: 8px;">{{ joinUrl }}</p>
         <el-button plain @click="copyJoinUrl">
           <el-icon><CopyDocument /></el-icon> Sao chép liên kết vào thi
         </el-button>
@@ -379,11 +405,26 @@
     </el-drawer>
 
     <!-- Teacher Warning Modal Dialog -->
-    <el-dialog v-model="showWarnDialog" title="Gửi cảnh báo tới thí sinh" width="460px">
+    <el-dialog v-model="showWarnDialog" title="Gửi cảnh báo tới thí sinh" width="500px">
       <div v-if="selectedStudentForAction">
         <p class="action-target-desc">
           Gửi thông điệp cảnh báo tới: <strong>{{ selectedStudentForAction.fullName }}</strong> ({{ selectedStudentForAction.studentCode }})
         </p>
+        <div style="margin-bottom: 10px;">
+          <div style="font-size: 12px; color: #64748b; margin-bottom: 6px;">Mẫu câu nhắc nhở nhanh (bấm để điền):</div>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+            <el-tag
+              v-for="tpl in quickWarnTemplates"
+              :key="tpl"
+              effect="plain"
+              type="warning"
+              style="cursor: pointer;"
+              @click="warnMessageText = tpl"
+            >
+              + {{ tpl }}
+            </el-tag>
+          </div>
+        </div>
         <el-input
           v-model="warnMessageText"
           type="textarea"
@@ -435,11 +476,12 @@ import QRCode from 'qrcode';
 import dayjs from 'dayjs';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import StatCard from '@/components/ui/StatCard.vue';
+import RotatingQrCard from '@/components/ui/RotatingQrCard.vue';
 import { examApi, type ExamDto } from '@/api/exam';
 import {
-  startExam, endExam, extendExam, allowEntry, denyEntry,
+  startExam, endExam, extendExam, allowEntry, allowAllHoldEntries, denyEntry,
   getMonitoringSnapshot, getAttemptEvents, warnStudent, forceSubmitStudent,
-  forceSubmitAll, extendStudent, resetAttempt,
+  forceSubmitAll, extendStudent, resetAttempt, approveDeviceReset,
   type LobbyStudentDto, type ExamEventResponseDto
 } from '@/api/attempt';
 import { useExamSocket, type ExamSocketEnvelope } from '@/composables/useExamSocket';
@@ -466,6 +508,12 @@ const studentTimelineEvents = ref<ExamEventResponseDto[]>([]);
 
 const showWarnDialog = ref(false);
 const warnMessageText = ref('Vui lòng tập trung làm bài, không chuyển tab hoặc thoát toàn màn hình!');
+const quickWarnTemplates = [
+  'Vui lòng tập trung làm bài, không chuyển tab hoặc thoát toàn màn hình!',
+  'Còn 5 phút hết giờ, kiểm tra lại đáp án trước khi nộp bài!',
+  'Giữ màn hình mở cho đến khi hiện thông báo Đã nộp bài thành công!',
+  'Vui lòng ngồi ngay ngắn trước camera để hệ thống xác thực khuôn mặt!',
+];
 const selectedStudentForAction = ref<LobbyStudentDto | null>(null);
 
 const showExtendDialog = ref(false);
@@ -666,6 +714,34 @@ async function handleAllowEntry(row: LobbyStudentDto) {
   }
 }
 
+async function handleAllowAllHold() {
+  if (holdCount.value <= 0) return;
+  try {
+    await ElMessageBox.confirm(
+      `Bạn có chắc chắn muốn cho phép tất cả ${holdCount.value} thí sinh đang chờ (HOLD) vào phòng thi cùng lúc?`,
+      'Duyệt hàng loạt thí sinh HOLD',
+      { confirmButtonText: 'Cho phép tất cả', cancelButtonText: 'Huỷ', type: 'success' }
+    );
+  } catch {
+    return;
+  }
+
+  actionLoading.value = true;
+  try {
+    const approvedList = await allowAllHoldEntries(
+      examId.value,
+      'Giảng viên duyệt nhanh tất cả thí sinh HOLD tại phòng thi'
+    );
+    const map = new Map(approvedList.map((a) => [a.attemptId, a]));
+    students.value = students.value.map((s) => map.get(s.attemptId) || s);
+    ElMessage.success(`Đã duyệt ${approvedList.length} thí sinh vào phòng thi!`);
+  } catch (err: any) {
+    ElMessage.error(err.message || 'Lỗi khi duyệt hàng loạt');
+  } finally {
+    actionLoading.value = false;
+  }
+}
+
 async function handleDenyEntry(row: LobbyStudentDto) {
   try {
     const updated = await denyEntry(examId.value, row.attemptId);
@@ -716,6 +792,13 @@ function handleStudentAction(command: string, row: LobbyStudentDto) {
         ElMessage.error(e.message || 'Lỗi ép nộp bài');
       }
     }).catch(() => {});
+  } else if (command === 'approve_device') {
+    approveDeviceReset(examId.value, row.attemptId)
+      .then(() => {
+        ElMessage.success(`Đã mở khoá thiết bị cho ${row.studentCode}. Thí sinh có thể bấm Vào phòng thi trên máy mới.`);
+        loadData();
+      })
+      .catch((e: any) => ElMessage.error(e.message || 'Lỗi mở khoá thiết bị'));
   } else if (command === 'reset') {
     handleResetStudent(row);
   }

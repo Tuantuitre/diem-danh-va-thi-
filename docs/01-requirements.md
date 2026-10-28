@@ -80,22 +80,18 @@
 ## 2.10 Đợt R — Review · Vào phòng · Đồng thời · Go-live qua Cloud Tunnel · Khuôn mặt (`PLANNED`)
 > Nguồn: `AGENT_PROMPT_PHU_LUC_R.md` (quyết định D1–D6 của chủ dự án ghi đè một phần §5 "ngoài phạm vi" và `AGENT_PROMPT.md` §3.12). Luật chi tiết: `docs/02` §7.
 - FR-90 **Định danh bắt buộc (B1)**: điểm danh và vào thi đều nhập **MSSV + họ tên khớp danh sách** (chuẩn hoá Unicode, bỏ dấu, không phân biệt hoa/thường). Sai → một thông báo chung, không tạo bản ghi, không lộ MSSV có tồn tại.
-- FR-91 **Sức chứa (B2)**: ≤ 1 bản ghi/buổi, ≤ 1 lượt/đề, tổng ≤ sĩ số; gửi lặp là idempotent. **Không có SV vãng lai ở bất kỳ luồng nào** (FR-103).
+- FR-91 **Sức chứa (B2)**: ≤ 1 bản ghi/buổi, ≤ 1 lượt/đề, tổng ≤ sĩ số; gửi lặp là idempotent. Không còn SV vãng lai.
 - FR-92 **Mã phòng 6 số** duy nhất toàn hệ thống để nhập tay; trang `/join` và link ngắn `/j/{code}`; SV xác nhận **Môn – Lớp – Ca/Phòng** trước khi nhập MSSV (B4); GV đặt `room_label` và công tắc `allow_manual_code`; hỗ trợ nhiều ca cùng lúc.
 - FR-93 **QR điểm danh xoay vòng** (mặc định 30 s, GV cấu hình, `0` = tắt); **thi dùng link/QR cố định**.
 - FR-94 **Giới hạn tần suất thật** theo IP và theo mã, khoá luỹ tiến 1/3/5/10 phút (429 + `Retry-After`).
 - FR-95 **Vùng đệm GPS**: `d ≤ r` đạt · `r < d ≤ 2r` chờ GV · `d > 2r` vắng không phép; sai số tối đa mặc định = 2×bán kính; GV xem thống kê `accuracy_m`/`distance_m` sau buổi.
 - FR-96 **Thích nghi thiết bị** (laptop/Android/iPhone): màn chặn khi không HTTPS / trình duyệt nhúng (Zalo, Facebook…) / thiếu quyền vị trí-camera, hướng dẫn tiếng Việt theo hệ điều hành; chính sách GPS cho laptop (`desktop_policy`); giao diện responsive.
-- FR-97 **Thiết bị xuyên buổi (B3)**: ghi nhận thiết bị đầu tiên của MSSV; thiết bị khác → `NEW_DEVICE` **chỉ là thông báo** "Thiết bị đã thay đổi so với lần đầu" cho GV đang xem + ghi lịch sử (B7), **không chặn, không bắt GV duyệt** (không có màn/endpoint duyệt thiết bị); SV đang miễn quét đổi thiết bị thì cần GV mở khoá; một thiết bị nhiều MSSV → `DEVICE_DUP` (cờ cộng dồn).
+- FR-97 **Một SV một thiết bị xuyên buổi (B3)**: gắn thiết bị lần đầu, thiết bị lạ → `NEW_DEVICE` (khi `app.device.cross-session-enforce=true`: bắt buộc quét mặt + GV duyệt; **mặc định `false` với Quick Tunnel [D7]**: chỉ là cờ thông tin + báo GV, không chặn; SV đang miễn quét đổi thiết bị thì cần GV mở khoá); một thiết bị nhiều MSSV → `DEVICE_DUP` (cờ cộng dồn).
 - FR-98 **Vào lại bài thi không bị chặn (B5)**; SV bị khoá thiết bị có thể **yêu cầu GV mở khoá** `[AGENT-ADDED NEW-018]`.
 - FR-99 **Lưu nháp & khôi phục**: đáp án ghi `localStorage` + gửi lại có thứ tự (`clientSeq`); nộp kèm toàn bộ đáp án nếu không đồng bộ được; đóng/mở lại tab không mất bài.
 - FR-100 **Xác minh khuôn mặt (B6) — biện pháp răn đe**: đăng ký tự động lần đầu, quét mỗi lần điểm danh/vào thi, tuỳ chọn quét lại giữa giờ thi; trạng thái *Thiếu quét khuôn mặt* / *Khuôn mặt không khớp* / *Miễn quét*; GV xem danh sách, đặt trạng thái thủ công, **Reset ảnh**, **Miễn quét**; **không ai xem được ảnh**.
 - FR-101 **Chạy qua Cloudflare Quick Tunnel**: script `run-tunnel.*`, QR/mã trỏ đúng URL công khai (không bao giờ localhost), trang `/diag`, `/public/health`.
 - FR-102 **Go-live gate (R9, khoá)**: các hạng mục bảo mật bắt buộc xong trước khi dùng với SV thật; chỉ mở khi chủ dự án gõ đúng "KÍCH HOẠT R9".
-- FR-103 **Không có SV vãng lai** (điểm danh, thi, báo cáo, xuất, UI, DB): bỏ `exam.allow_unlisted` và `is_guest` ở cả hai bảng, kèm mọi DTO/xuất/báo cáo (R1.8, D22).
-- FR-104 **Lượt `HOLD` còn lại khi đề kết thúc → `NOT_ADMITTED`** ("Chưa được vào thi"), không tự `DENIED`; GV có nút *Từ chối chính thức* (R5.7, D21).
-- FR-105 **Thông báo đổi thiết bị**: SV điểm danh bằng thiết bị khác lần đầu → GV đang xem nhận "Thiết bị đã thay đổi so với lần đầu" (không chặn SV) (R12.4).
-- FR-106 **Lịch sử rà soát (B7)**: lịch sử thông tin máy và quét mặt (Khớp / Không khớp / Thiếu quét / Miễn quét) cho **điểm danh và thi**, xem **chỉ** ở màn Rà soát: điểm danh — trước *Chốt* và "Rà soát học phần", tăng dần theo buổi tới đủ `total_sessions` hoặc lớp hoàn thành; thi — màn giám sát/chấm của từng đề; lớp hoàn thành → chỉ đọc, không ẩn; không xuất, không ảnh (R12, D23).
 
 ## 3. Yêu cầu phi chức năng
 - NFR-01 Chạy local LAN, 1 lệnh khởi động; hỗ trợ ≥ 150 SV đồng thời trên 1 máy GV phổ thông.
