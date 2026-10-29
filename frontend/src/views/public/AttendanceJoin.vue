@@ -166,6 +166,7 @@ import { getOrCreateSharedDeviceId } from '@/composables/useDeviceProfile';
 import DeviceGate from '@/components/ui/DeviceGate.vue';
 import RoomBadge from '@/components/ui/RoomBadge.vue';
 import FaceCaptureDialog from '@/components/ui/FaceCaptureDialog.vue';
+import { describeError } from '@/utils/error';
 import dayjs from 'dayjs';
 
 const route = useRoute();
@@ -277,7 +278,7 @@ async function handleCheckIn() {
       viewState.value = 'SUCCESS';
     }
   } catch (err: any) {
-    ElMessage.error(err.message || 'Lỗi khi điểm danh');
+    ElMessage.error(describeError(err, 'Điểm danh').formatted);
   } finally {
     loading.value = false;
   }

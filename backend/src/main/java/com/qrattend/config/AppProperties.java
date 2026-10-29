@@ -3,6 +3,7 @@ package com.qrattend.config;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.Getter;
 import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
@@ -14,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
 
+@Slf4j
 @Getter
 @Setter
 @Configuration
@@ -48,17 +50,51 @@ public class AppProperties {
         return resolvePublicBaseUrl(null).baseUrl();
     }
 
+    private static volatile String cachedFileUrl = null;
+    private static volatile long lastFileCheckTime = 0;
+    private static final long FILE_CACHE_TTL_MS = 3000;
+
+    private String readPublicUrlFromFile() {
+        long now = System.currentTimeMillis();
+        if (now - lastFileCheckTime < FILE_CACHE_TTL_MS && cachedFileUrl != null) {
+            return cachedFileUrl;
+        }
+        lastFileCheckTime = now;
+        try {
+            java.nio.file.Path p = java.nio.file.Path.of("runtime", "public-url.txt");
+            if (java.nio.file.Files.exists(p)) {
+                String line = java.nio.file.Files.readString(p).trim();
+                if (!line.isBlank()) {
+                    cachedFileUrl = stripTrailingSlash(line);
+                    return cachedFileUrl;
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Could not read runtime/public-url.txt: {}", e.getMessage());
+        }
+        cachedFileUrl = null;
+        return null;
+    }
+
     public ResolvedBaseUrl resolvePublicBaseUrl(HttpServletRequest request) {
         List<String> warnings = new ArrayList<>();
-        if (publicBaseUrl != null && !publicBaseUrl.isBlank()) {
-            String cleaned = stripTrailingSlash(publicBaseUrl.trim());
-            if (isLocalhostUrl(cleaned)) {
-                warnings.add("QR_BASE_URL_LOCALHOST");
-            }
-            return new ResolvedBaseUrl(cleaned, warnings);
+        String chosenUrl = null;
+
+        // 1. Env PUBLIC_BASE_URL
+        String envBase = System.getenv("PUBLIC_BASE_URL");
+        if (envBase != null && !envBase.isBlank()) {
+            chosenUrl = stripTrailingSlash(envBase.trim());
+        } else if (publicBaseUrl != null && !publicBaseUrl.isBlank()) {
+            chosenUrl = stripTrailingSlash(publicBaseUrl.trim());
         }
 
-        if (request != null) {
+        // 2. runtime/public-url.txt (S1)
+        if (chosenUrl == null) {
+            chosenUrl = readPublicUrlFromFile();
+        }
+
+        // 3. X-Forwarded-*
+        if (chosenUrl == null && request != null) {
             String proto = firstHeaderValue(request.getHeader("X-Forwarded-Proto"));
             if (proto == null || proto.isBlank()) {
                 proto = request.getScheme();
@@ -69,18 +105,33 @@ public class AppProperties {
             }
             if (host != null && !host.isBlank() && isAllowedHost(host) && !isLocalhostHost(host)) {
                 String scheme = (proto != null && proto.equalsIgnoreCase("https")) ? "https" : "http";
-                return new ResolvedBaseUrl(scheme + "://" + host.trim(), warnings);
+                chosenUrl = scheme + "://" + host.trim();
             }
         }
 
-        String lanIp = detectLanIpv4();
-        String scheme = sslEnabled ? "https" : "http";
-        if (lanIp != null) {
-            return new ResolvedBaseUrl(scheme + "://" + lanIp + ":" + serverPort, warnings);
+        // 4. LAN IP
+        if (chosenUrl == null) {
+            String lanIp = detectLanIpv4();
+            String scheme = sslEnabled ? "https" : "http";
+            if (lanIp != null) {
+                chosenUrl = scheme + "://" + lanIp + ":" + serverPort;
+            }
         }
 
-        warnings.add("QR_BASE_URL_LOCALHOST");
-        return new ResolvedBaseUrl(scheme + "://localhost:" + serverPort, warnings);
+        // 5. Localhost fallback
+        if (chosenUrl == null) {
+            String scheme = sslEnabled ? "https" : "http";
+            chosenUrl = scheme + "://localhost:" + serverPort;
+        }
+
+        // S1 Warnings
+        if (isLocalhostUrl(chosenUrl)) {
+            warnings.add("QR_BASE_URL_LOCALHOST");
+        } else if (chosenUrl.toLowerCase().startsWith("http://")) {
+            warnings.add("INSECURE_HTTP");
+        }
+
+        return new ResolvedBaseUrl(chosenUrl, warnings);
     }
 
     private boolean isAllowedHost(String hostWithPort) {

@@ -55,6 +55,16 @@
 
         <!-- Finalize / Unlock Actions -->
         <el-button
+          v-if="overview?.status !== 'FINALIZED'"
+          type="warning"
+          plain
+          :loading="regradingMcq"
+          @click="handleRegradeMcq"
+        >
+          <span>🔄 Chấm lại trắc nghiệm tự động</span>
+        </el-button>
+
+        <el-button
           v-if="overview?.status === 'FINALIZED'"
           type="warning"
           plain
@@ -314,6 +324,51 @@
                     <span v-if="opt.isCorrect" class="opt-correct-tag">Đáp án đúng</span>
                     <span v-if="isOptionSelected(q, opt.id)" class="opt-chosen-tag">Thí sinh đã chọn</span>
                   </div>
+
+                  <!-- MCQ Teacher Override Form (S8) -->
+                  <div v-if="overview?.status !== 'FINALIZED'" class="mcq-scoring-form" style="margin-top: 12px; padding: 12px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px;">
+                    <div style="font-weight: 600; font-size: 13px; color: #475569; margin-bottom: 8px;">
+                      🛠️ Điều chỉnh kết quả câu trắc nghiệm này:
+                    </div>
+                    <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
+                      <div style="width: 160px;">
+                        <label style="font-size: 12px; color: #64748b; display: block; margin-bottom: 4px;">Điểm (tối đa {{ q.scaledMaxScore }}đ):</label>
+                        <el-input-number
+                          v-model="mcqScores[q.questionId]"
+                          :min="0"
+                          :max="q.scaledMaxScore"
+                          :step="0.25"
+                          :precision="2"
+                          size="default"
+                          style="width: 100%;"
+                        />
+                      </div>
+                      <div style="display: flex; gap: 6px;">
+                        <el-button size="default" :type="mcqScores[q.questionId] === 0 ? 'danger' : 'default'" plain @click="mcqScores[q.questionId] = 0">
+                          0đ (Sai)
+                        </el-button>
+                        <el-button size="default" :type="mcqScores[q.questionId] === q.scaledMaxScore ? 'success' : 'default'" plain @click="mcqScores[q.questionId] = q.scaledMaxScore">
+                          {{ q.scaledMaxScore }}đ (Đúng)
+                        </el-button>
+                      </div>
+                      <div style="flex: 1; min-width: 200px;">
+                        <label style="font-size: 12px; color: #64748b; display: block; margin-bottom: 4px;">Lý do điều chỉnh (Bắt buộc):</label>
+                        <el-input
+                          v-model="mcqComments[q.questionId]"
+                          placeholder="Nhập lý do sửa điểm trắc nghiệm..."
+                          size="default"
+                        />
+                      </div>
+                      <el-button
+                        type="warning"
+                        size="default"
+                        :loading="savingMcq[q.questionId]"
+                        @click="saveMcqGrade(q)"
+                      >
+                        Lưu điều chỉnh
+                      </el-button>
+                    </div>
+                  </div>
                 </div>
 
                 <!-- Essay Grading Interface -->
@@ -554,6 +609,7 @@ import {
   finalizeExam,
   unlockExam,
   releaseResults,
+  regradeMcq,
   exportExamReport,
   exportAttemptDetailReport,
   type ExamGradingOverviewDto,
@@ -584,6 +640,12 @@ const filterStatus = ref<'ALL' | 'PENDING' | 'GRADED'>('ALL');
 const essayScores = reactive<Record<number, number>>({});
 const essayComments = reactive<Record<number, string>>({});
 const savingEssay = reactive<Record<number, boolean>>({});
+
+// MCQ editing state (S8)
+const mcqScores = reactive<Record<number, number>>({});
+const mcqComments = reactive<Record<number, string>>({});
+const savingMcq = reactive<Record<number, boolean>>({});
+const regradingMcq = ref(false);
 
 // Override score state
 const overrideDialogVisible = ref(false);
@@ -693,11 +755,14 @@ async function selectCandidate(c: ExamGradingCandidateDto) {
   loadingDetail.value = true;
   try {
     selectedAttempt.value = await getAttemptDetail(examId, c.attemptId);
-    // Populate essay inputs
+    // Populate essay and mcq inputs
     selectedAttempt.value.questions.forEach((q) => {
       if (q.kind === 'ESSAY') {
         essayScores[q.questionId] = q.score != null ? q.score : 0;
         essayComments[q.questionId] = q.teacherComment || '';
+      } else {
+        mcqScores[q.questionId] = q.score != null ? q.score : 0;
+        mcqComments[q.questionId] = q.teacherComment || '';
       }
     });
   } catch (err: any) {
@@ -756,6 +821,56 @@ async function saveEssayGrade(q: AttemptGradingQuestionDto, advanceToNext = fals
     ElMessage.error(err.response?.data?.message || 'Lỗi khi lưu điểm');
   } finally {
     savingEssay[q.questionId] = false;
+  }
+}
+
+async function saveMcqGrade(q: AttemptGradingQuestionDto) {
+  if (!selectedAttempt.value) return;
+  const attemptId = selectedAttempt.value.attemptId;
+  const score = mcqScores[q.questionId] != null ? mcqScores[q.questionId] : (q.score || 0);
+  const comment = (mcqComments[q.questionId] || '').trim();
+
+  if (!comment) {
+    ElMessage.warning('Bắt buộc nhập lý do khi điều chỉnh điểm trắc nghiệm (theo quy chế S8)!');
+    return;
+  }
+
+  savingMcq[q.questionId] = true;
+  try {
+    const updated = await gradeAnswer(examId, attemptId, q.questionId, score, comment);
+    selectedAttempt.value = updated;
+    ElMessage.success(`Đã cập nhật điểm câu #${q.orderNo}: ${score}đ`);
+    await loadOverview();
+  } catch (err: any) {
+    ElMessage.error(err.response?.data?.message || err.message || 'Không thể lưu điểm câu hỏi');
+  } finally {
+    savingMcq[q.questionId] = false;
+  }
+}
+
+async function handleRegradeMcq() {
+  try {
+    await ElMessageBox.confirm(
+      'Hệ thống sẽ đối chiếu lại toàn bộ câu trả lời trắc nghiệm của sinh viên với đáp án đúng và tính lại điểm tự động cho các bài thi đã nộp. Tiếp tục?',
+      'Xác nhận chấm lại trắc nghiệm tự động',
+      { type: 'warning', confirmButtonText: 'Chấm lại ngay', cancelButtonText: 'Huỷ' }
+    );
+  } catch {
+    return;
+  }
+
+  regradingMcq.value = true;
+  try {
+    const res = await regradeMcq(examId);
+    ElMessage.success(res.message || 'Đã chấm lại tự động thành công');
+    await loadOverview();
+    if (selectedAttempt.value) {
+      selectedAttempt.value = await getAttemptDetail(examId, selectedAttempt.value.attemptId);
+    }
+  } catch (err: any) {
+    ElMessage.error(err.response?.data?.message || err.message || 'Lỗi khi chấm lại trắc nghiệm');
+  } finally {
+    regradingMcq.value = false;
   }
 }
 

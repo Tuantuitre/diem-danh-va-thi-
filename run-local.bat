@@ -6,6 +6,7 @@ REM =================================================================
 REM  Cach dung:
 REM    run-local.bat           Chay he thong (dup chuot, hoac chuot phai - Run as administrator)
 REM    run-local.bat check     Chi kiem tra moi truong (Java, MySQL, cong 8088, JAR), KHONG bat server
+REM    run-local.bat seed      Nap lai du lieu mau (gv01, Le Anh Tuan, de thi, diem danh) vao MySQL
 REM    run-local.bat build     Build lai JAR bang Maven roi chay (can cai Maven)
 REM  Luu y: file nay phai de dinh dang CRLF va chi chua ky tu ASCII.
 REM =================================================================
@@ -48,6 +49,7 @@ where mvn >nul 2>&1
 if not errorlevel 1 set "HASMVN=1"
 
 if /i "%MODE%"=="check" goto CHECK
+if /i "%MODE%"=="seed" goto SEED
 if defined PORTBUSY goto PORTBUSY_STOP
 if /i "%MODE%"=="build" goto BUILD
 if defined HASJAR goto RUN_JAR
@@ -73,6 +75,32 @@ echo.
 call mvn spring-boot:run
 set "RC=%ERRORLEVEL%"
 goto AFTER
+
+:SEED
+echo.
+echo =================================================================
+echo   Nap du lieu mau vao MySQL (qr_attend_exam)
+echo =================================================================
+set "MYSQL_EXE="
+if exist "C:\xampp\mysql\bin\mysql.exe" set "MYSQL_EXE=C:\xampp\mysql\bin\mysql.exe"
+if not defined MYSQL_EXE (
+    where mysql >nul 2>&1
+    if not errorlevel 1 set "MYSQL_EXE=mysql"
+)
+if not defined MYSQL_EXE (
+    echo [LOI] Khong tim thay mysql.exe. Hay cai dat MySQL hoac bat XAMPP.
+    goto AFTER
+)
+echo [*] Dang nap database\sample-data.sql bang %MYSQL_EXE%...
+"%MYSQL_EXE%" -u root -p123456 qr_attend_exam < "%~dp0database\sample-data.sql"
+if errorlevel 1 (
+    echo [LOI] Nap du lieu mau that bai. Hay kiem tra MySQL da bat chua va mat khau root la 123456.
+) else (
+    echo [OK] Da nap du lieu mau thanh cong vao qr_attend_exam!
+    echo [i] Tai khoan: gv01 / 123456, admin / 123456
+    echo [i] Sinh vien: 20231243 - Le Anh Tuan (Lop CNTT-K18A, mon Cong nghe Java)
+)
+goto END
 
 :BUILD
 if not defined HASMVN goto NOMVN

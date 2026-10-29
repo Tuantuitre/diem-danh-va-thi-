@@ -16,6 +16,7 @@ public class StudentDto {
     private String fullName;
     private String email;
     private String phone;
+    private Integer cohort;
     private String className;
     private String classCode;
     private Long classId;
@@ -29,6 +30,7 @@ public class StudentDto {
                 .fullName(student.getFullName())
                 .email(student.getEmail())
                 .phone(student.getPhone())
+                .cohort(student.getCohort())
                 .createdAt(student.getCreatedAt())
                 .updatedAt(student.getUpdatedAt())
                 .build();

@@ -21,6 +21,8 @@ public class ExamGradingDtos {
         @DecimalMin(value = "0.0", message = "Điểm phải lớn hơn hoặc bằng 0")
         private BigDecimal score;
 
+        private Boolean isCorrect;
+
         private String comment;
     }
 

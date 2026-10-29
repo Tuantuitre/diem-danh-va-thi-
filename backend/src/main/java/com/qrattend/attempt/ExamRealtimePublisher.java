@@ -123,6 +123,10 @@ public class ExamRealtimePublisher {
         sendTopic("/topic/exam/" + examId + "/monitor", "VIOLATION", violationData);
     }
 
+    public void publishExamEvent(Long examId, Object eventData) {
+        sendTopic("/topic/exam/" + examId + "/monitor", "EVENT", eventData);
+    }
+
     public void publishDeviceAlert(Long examId, Object alertData) {
         sendTopic("/topic/exam/" + examId + "/monitor", "DEVICE_ALERT", alertData);
     }
@@ -142,7 +146,10 @@ public class ExamRealtimePublisher {
     }
 
     public void sendForceSubmit(Long attemptId, String reason) {
-        sendToAttempt(attemptId, "FORCE_SUBMIT", Map.of("reason", reason));
+        sendToAttempt(attemptId, "FORCE_SUBMIT", Map.of(
+                "reason", reason,
+                "serverTs", TimeUtil.formatIso(TimeUtil.now())
+        ));
     }
 
     public void sendTimeExtended(Long attemptId, int minutes) {

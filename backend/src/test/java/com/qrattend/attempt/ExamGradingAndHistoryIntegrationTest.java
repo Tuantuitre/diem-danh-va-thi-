@@ -242,6 +242,114 @@ public class ExamGradingAndHistoryIntegrationTest {
     }
 
     @Test
+    @DisplayName("S8: Giảng viên sửa điểm MCQ có lý do + Chấm lại tự động MCQ (regrade) có audit log")
+    void testMcqOverrideAndRegrade_AuditLogSaved() {
+        Exam mcqExam = examRepository.save(Exam.builder()
+                .courseSectionId(courseSection1.getId())
+                .title("Kiểm tra trắc nghiệm 2 câu")
+                .type("MCQ")
+                .status("ENDED")
+                .durationMinutes(30)
+                .maxScore(new BigDecimal("10.00"))
+                .createdBy(teacher1.getId())
+                .build());
+
+        // Tạo câu hỏi MCQ 1 và 2 (mỗi câu 5đ)
+        Question q1 = questionRepository.save(Question.builder()
+                .examId(mcqExam.getId())
+                .content("Câu hỏi 1")
+                .kind("SINGLE")
+                .points(new BigDecimal("5.00"))
+                .orderNo(1)
+                .build());
+        QuestionOption opt1A = questionOptionRepository.save(QuestionOption.builder()
+                .questionId(q1.getId()).content("Đáp án A đúng").isCorrect(true).orderNo(1).build());
+        QuestionOption opt1B = questionOptionRepository.save(QuestionOption.builder()
+                .questionId(q1.getId()).content("Đáp án B sai").isCorrect(false).orderNo(2).build());
+
+        Question q2 = questionRepository.save(Question.builder()
+                .examId(mcqExam.getId())
+                .content("Câu hỏi 2")
+                .kind("SINGLE")
+                .points(new BigDecimal("5.00"))
+                .orderNo(2)
+                .build());
+        QuestionOption opt2A = questionOptionRepository.save(QuestionOption.builder()
+                .questionId(q2.getId()).content("Đáp án A đúng").isCorrect(true).orderNo(1).build());
+        QuestionOption opt2B = questionOptionRepository.save(QuestionOption.builder()
+                .questionId(q2.getId()).content("Đáp án B sai").isCorrect(false).orderNo(2).build());
+
+        // SV đúng 1 sai 1: mcqScore = totalScore = 5.00
+        ExamAttempt attempt = examAttemptRepository.save(ExamAttempt.builder()
+                .examId(mcqExam.getId())
+                .studentCode("SV_S8_TEST")
+                .fullName("Lê Văn Tám")
+                .status("SUBMITTED")
+                .tokenHash("hash_sv_s8_" + System.currentTimeMillis())
+                .lookupCode("RCS8001")
+                .mcqScore(new BigDecimal("5.00"))
+                .essayScore(BigDecimal.ZERO)
+                .totalScore(new BigDecimal("5.00"))
+                .gradingStatus("GRADED")
+                .build());
+
+        attemptAnswerRepository.save(AttemptAnswer.builder()
+                .attemptId(attempt.getId())
+                .questionId(q1.getId())
+                .selectedOptionIds(String.valueOf(opt1A.getId()))
+                .isCorrect(true)
+                .score(new BigDecimal("5.00"))
+                .build());
+
+        attemptAnswerRepository.save(AttemptAnswer.builder()
+                .attemptId(attempt.getId())
+                .questionId(q2.getId())
+                .selectedOptionIds(String.valueOf(opt2B.getId()))
+                .isCorrect(false)
+                .score(BigDecimal.ZERO)
+                .build());
+
+        // Kiểm tra ScoreResolver
+        assertThat(com.qrattend.common.ScoreResolver.resolveDisplayScore(attempt))
+                .isEqualByComparingTo("5.00");
+
+        // Giảng viên sửa điểm câu 2 lên 5.00đ kèm lý do
+        GradeAnswerRequest gradeReq = GradeAnswerRequest.builder()
+                .score(new BigDecimal("5.00"))
+                .isCorrect(true)
+                .comment("Đề bài câu 2 có từ ngữ gây hiểu nhầm, cộng điểm")
+                .build();
+
+        AttemptGradingDetailDto detail = examGradingService.gradeAnswer(
+                mcqExam.getId(), attempt.getId(), q2.getId(), gradeReq, teacher1.getId()
+        );
+
+        assertThat(detail.getTotalScore()).isEqualByComparingTo("10.00");
+        assertThat(detail.getMcqScore()).isEqualByComparingTo("10.00");
+
+        // Kiểm tra AuditLog OVERRIDE_MCQ_SCORE
+        List<AuditLog> overrideLogs = auditLogRepository.findAll().stream()
+                .filter(l -> "OVERRIDE_MCQ_SCORE".equals(l.getAction()))
+                .toList();
+        assertThat(overrideLogs).isNotEmpty();
+        assertThat(overrideLogs.get(overrideLogs.size() - 1).getDetail()).contains("từ ngữ gây hiểu nhầm");
+
+        // Chấm lại tự động (regradeMcq): điểm câu 2 phải trở lại 0đ vì đáp án SV chọn là B (sai)
+        java.util.Map<String, Object> regradeRes = examGradingService.regradeMcq(mcqExam.getId(), teacher1.getId());
+        assertThat(regradeRes.get("regradedCount")).isEqualTo(1);
+
+        ExamAttempt regradedAttempt = examAttemptRepository.findById(attempt.getId()).orElseThrow();
+        assertThat(regradedAttempt.getTotalScore()).isEqualByComparingTo("5.00");
+        assertThat(regradedAttempt.getMcqScore()).isEqualByComparingTo("5.00");
+
+        // Kiểm tra AuditLog REGRADE_MCQ_EXAM
+        List<AuditLog> regradeLogs = auditLogRepository.findAll().stream()
+                .filter(l -> "REGRADE_MCQ_EXAM".equals(l.getAction()))
+                .toList();
+        assertThat(regradeLogs).isNotEmpty();
+    }
+
+    @Test
     @DisplayName("P8.2: Chốt bài thi bị chặn nếu còn bài PENDING; Mở khoá (unlock) yêu cầu lý do")
     void testFinalizeValidationAndUnlock() {
         // Attempt 1: GRADED

@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS student (            -- KHÔNG phải tài khoản đ
   id            BIGINT AUTO_INCREMENT PRIMARY KEY,
   student_code  VARCHAR(30)  NOT NULL UNIQUE,   -- MSSV (chuẩn hoá UPPER)
   full_name     VARCHAR(100) NOT NULL,
+  cohort        SMALLINT NULL,                  -- Khóa tuyển sinh (K18 -> 18, 1..99) (S11)
   email         VARCHAR(100) NULL,
   phone         VARCHAR(20)  NULL,
   created_at    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),

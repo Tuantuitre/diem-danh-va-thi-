@@ -268,6 +268,18 @@ public class ExamGradingService {
                         .questionId(questionId)
                         .build());
 
+        boolean isMcq = !"ESSAY".equalsIgnoreCase(question.getKind());
+        if (isMcq) {
+            if (request.getComment() == null || request.getComment().trim().isEmpty()) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR, "Bắt buộc nhập lý do khi sửa điểm câu trắc nghiệm");
+            }
+            if (request.getIsCorrect() != null) {
+                answer.setIsCorrect(request.getIsCorrect());
+            } else {
+                answer.setIsCorrect(request.getScore().compareTo(BigDecimal.ZERO) > 0);
+            }
+        }
+
         answer.setScore(request.getScore().setScale(2, RoundingMode.HALF_UP));
         answer.setTeacherComment(request.getComment() != null ? request.getComment().trim() : null);
         answer.setGradedBy(teacherId);
@@ -279,30 +291,43 @@ public class ExamGradingService {
         Map<Long, AttemptAnswer> answerMap = allAnswers.stream()
                 .collect(Collectors.toMap(AttemptAnswer::getQuestionId, a -> a, (k1, k2) -> k1));
 
-        List<Question> essayQuestions = allQuestions.stream()
-                .filter(q -> "ESSAY".equalsIgnoreCase(q.getKind()))
-                .toList();
-
+        BigDecimal totalMcq = BigDecimal.ZERO;
         BigDecimal totalEssay = BigDecimal.ZERO;
         boolean allEssaysGraded = true;
+        boolean hasAnyMcqAnswers = false;
 
-        for (Question eq : essayQuestions) {
-            AttemptAnswer ans = answerMap.get(eq.getId());
-            if (ans != null && ans.getScore() != null) {
-                totalEssay = totalEssay.add(ans.getScore());
+        for (Question q : allQuestions) {
+            AttemptAnswer ans = answerMap.get(q.getId());
+            if ("ESSAY".equalsIgnoreCase(q.getKind())) {
+                if (ans != null && ans.getScore() != null) {
+                    totalEssay = totalEssay.add(ans.getScore());
+                } else {
+                    allEssaysGraded = false;
+                }
             } else {
-                allEssaysGraded = false;
+                if (ans != null && ans.getScore() != null) {
+                    totalMcq = totalMcq.add(ans.getScore());
+                    hasAnyMcqAnswers = true;
+                }
             }
         }
 
+        if (!hasAnyMcqAnswers && attempt.getMcqScore() != null) {
+            totalMcq = attempt.getMcqScore();
+        }
+
+        attempt.setMcqScore(totalMcq.setScale(2, RoundingMode.HALF_UP));
         attempt.setEssayScore(totalEssay.setScale(2, RoundingMode.HALF_UP));
 
-        BigDecimal mcq = attempt.getMcqScore() != null ? attempt.getMcqScore() : BigDecimal.ZERO;
-        BigDecimal total = mcq.add(totalEssay).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal total = totalMcq.add(totalEssay).setScale(2, RoundingMode.HALF_UP);
         if (total.compareTo(exam.getMaxScore()) > 0) {
             total = exam.getMaxScore();
         }
         attempt.setTotalScore(total);
+
+        List<Question> essayQuestions = allQuestions.stream()
+                .filter(q -> "ESSAY".equalsIgnoreCase(q.getKind()))
+                .toList();
 
         if (essayQuestions.isEmpty() || allEssaysGraded) {
             attempt.setGradingStatus("GRADED");
@@ -311,6 +336,17 @@ public class ExamGradingService {
         }
 
         examAttemptRepository.save(attempt);
+
+        if (isMcq) {
+            auditLogRepository.save(AuditLog.builder()
+                    .actorId(teacherId)
+                    .action("OVERRIDE_MCQ_SCORE")
+                    .entity("ATTEMPT_ANSWER")
+                    .entityId(answer.getId())
+                    .detail("Giảng viên sửa điểm câu hỏi #" + question.getOrderNo() + " của SV " + attempt.getStudentCode() +
+                            ": " + request.getScore() + "đ. Lý do: " + request.getComment().trim())
+                    .build());
+        }
 
         if ("ENDED".equals(exam.getStatus())) {
             exam.setStatus("GRADING");
@@ -524,6 +560,127 @@ public class ExamGradingService {
                 .answeredCount(attempt.getAnsweredCount())
                 .violationCount(attempt.getViolationCount())
                 .build();
+    }
+
+    /**
+     * S8: Chấm lại tự động MCQ cho toàn bộ lượt thi đã nộp của bài thi
+     */
+    @Transactional
+    public Map<String, Object> regradeMcq(Long examId, Long teacherId) {
+        Exam exam = examRepository.findByIdAndDeletedAtIsNull(examId)
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
+
+        verifyOwnership(exam, teacherId);
+
+        if ("FINALIZED".equals(exam.getStatus())) {
+            throw new AppException(ErrorCode.STATE_INVALID, "Bài thi đã chốt điểm (FINALIZED), không thể chấm lại");
+        }
+
+        List<Question> allQuestions = questionRepository.findByExamIdOrderByOrderNoAsc(examId);
+        List<Question> mcqQuestions = allQuestions.stream()
+                .filter(q -> !"ESSAY".equalsIgnoreCase(q.getKind()))
+                .toList();
+
+        if (mcqQuestions.isEmpty()) {
+            return Map.of("regradedCount", 0, "message", "Đề thi không có câu hỏi trắc nghiệm");
+        }
+
+        BigDecimal sumRaw = allQuestions.stream()
+                .map(Question::getPoints)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal scale = (sumRaw.compareTo(BigDecimal.ZERO) > 0)
+                ? exam.getMaxScore().divide(sumRaw, 6, RoundingMode.HALF_UP)
+                : BigDecimal.ONE;
+
+        List<com.qrattend.exam.QuestionOption> allExamOptions = questionOptionRepository.findByExamId(examId);
+        Map<Long, List<com.qrattend.exam.QuestionOption>> optionsMap = allExamOptions.stream()
+                .collect(Collectors.groupingBy(com.qrattend.exam.QuestionOption::getQuestionId));
+
+        List<ExamAttempt> submittedAttempts = examAttemptRepository.findByExamIdAndStatus(examId, "SUBMITTED");
+        int regradedCount = 0;
+
+        for (ExamAttempt attempt : submittedAttempts) {
+            List<AttemptAnswer> answers = attemptAnswerRepository.findByAttemptId(attempt.getId());
+            Map<Long, AttemptAnswer> answerMap = answers.stream()
+                    .collect(Collectors.toMap(AttemptAnswer::getQuestionId, a -> a, (k1, k2) -> k1));
+
+            BigDecimal newMcqScore = BigDecimal.ZERO;
+
+            for (Question q : mcqQuestions) {
+                BigDecimal scaledMax = q.getPoints().multiply(scale).setScale(2, RoundingMode.HALF_UP);
+                AttemptAnswer ans = answerMap.get(q.getId());
+                if (ans == null) {
+                    ans = AttemptAnswer.builder()
+                            .attemptId(attempt.getId())
+                            .questionId(q.getId())
+                            .isCorrect(false)
+                            .score(BigDecimal.ZERO)
+                            .build();
+                }
+
+                // Parse selected option ids from answer
+                Set<Long> selectedIds = Collections.emptySet();
+                if (ans.getSelectedOptionIds() != null && !ans.getSelectedOptionIds().isBlank()) {
+                    try {
+                        selectedIds = Arrays.stream(ans.getSelectedOptionIds().split(","))
+                                .map(String::trim)
+                                .filter(s -> !s.isEmpty())
+                                .map(Long::parseLong)
+                                .collect(Collectors.toSet());
+                    } catch (Exception ignored) {}
+                }
+
+                List<com.qrattend.exam.QuestionOption> qOptions = optionsMap.getOrDefault(q.getId(), Collections.emptyList());
+                boolean isCorrect = false;
+
+                if ("SINGLE".equalsIgnoreCase(q.getKind())) {
+                    Long correctOptId = qOptions.stream()
+                            .filter(opt -> Boolean.TRUE.equals(opt.getIsCorrect()))
+                            .map(com.qrattend.exam.QuestionOption::getId)
+                            .findFirst().orElse(null);
+                    isCorrect = correctOptId != null && selectedIds.size() == 1 && selectedIds.contains(correctOptId);
+                } else if ("MULTIPLE".equalsIgnoreCase(q.getKind())) {
+                    Set<Long> correctOptIds = qOptions.stream()
+                            .filter(opt -> Boolean.TRUE.equals(opt.getIsCorrect()))
+                            .map(com.qrattend.exam.QuestionOption::getId)
+                            .collect(Collectors.toSet());
+                    isCorrect = !correctOptIds.isEmpty() && selectedIds.equals(correctOptIds);
+                }
+
+                ans.setIsCorrect(isCorrect);
+                ans.setScore(isCorrect ? scaledMax : BigDecimal.ZERO);
+                attemptAnswerRepository.save(ans);
+
+                if (isCorrect) {
+                    newMcqScore = newMcqScore.add(scaledMax);
+                }
+            }
+
+            attempt.setMcqScore(newMcqScore.setScale(2, RoundingMode.HALF_UP));
+            BigDecimal essay = attempt.getEssayScore() != null ? attempt.getEssayScore() : BigDecimal.ZERO;
+            BigDecimal total = newMcqScore.add(essay).setScale(2, RoundingMode.HALF_UP);
+            if (total.compareTo(exam.getMaxScore()) > 0) {
+                total = exam.getMaxScore();
+            }
+            attempt.setTotalScore(total);
+            examAttemptRepository.save(attempt);
+            regradedCount++;
+        }
+
+        auditLogRepository.save(AuditLog.builder()
+                .actorId(teacherId)
+                .action("REGRADE_MCQ_EXAM")
+                .entity("EXAM")
+                .entityId(examId)
+                .detail("Giảng viên chấm lại tự động toàn bộ câu trắc nghiệm cho " + regradedCount + " bài thi đã nộp")
+                .build());
+
+        return Map.of(
+                "regradedCount", regradedCount,
+                "message", "Đã chấm lại tự động " + regradedCount + " bài thi trắc nghiệm"
+        );
     }
 
     private void verifyOwnership(Exam exam, Long teacherId) {

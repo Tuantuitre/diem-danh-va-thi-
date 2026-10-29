@@ -10,6 +10,7 @@ import com.qrattend.catalog.*;
 import com.qrattend.security.JwtService;
 import com.qrattend.user.User;
 import com.qrattend.user.UserRepository;
+import com.qrattend.ratelimit.RateLimitService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -94,8 +95,12 @@ class AttendanceIntegrationTest {
     @Autowired
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private RateLimitService rateLimitService;
+
     @BeforeEach
     void setUp() {
+        rateLimitService.clearAll();
         jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 0");
         jdbcTemplate.execute("TRUNCATE TABLE attendance_record");
         jdbcTemplate.execute("TRUNCATE TABLE attendance_session");
@@ -191,7 +196,7 @@ class AttendanceIntegrationTest {
         // 1. Teacher A creates attendance session
         CreateSessionRequest createReq = new CreateSessionRequest();
         createReq.setCourseSectionId(courseSection.getId());
-        createReq.setTitle("Buổi 1: Giới thiệu môn học");
+        createReq.setTitle("Buá»•i 1: Giá»›i thiá»‡u mÃ´n há»c");
         createReq.setGeoRequired(true);
         createReq.setGeoRadiusM(20);
         createReq.setGeoLat(ROOM_LAT);
@@ -230,6 +235,7 @@ class AttendanceIntegrationTest {
         // 4. Student 1 checks in inside geofence (~5m away) -> PRESENT
         CheckInRequest checkIn1 = new CheckInRequest();
         checkIn1.setStudentCode("SV001");
+        checkIn1.setFullName("Nguyen Van A");
         checkIn1.setLat(BigDecimal.valueOf(10.7769300));
         checkIn1.setLng(BigDecimal.valueOf(106.7009300));
         checkIn1.setAccuracyM(5);
@@ -245,6 +251,7 @@ class AttendanceIntegrationTest {
         // 5. Student 2 checks in outside geofence (300m away) -> UNEXCUSED, OUT_OF_RANGE
         CheckInRequest checkIn2 = new CheckInRequest();
         checkIn2.setStudentCode("SV002");
+        checkIn2.setFullName("Tran Thi B");
         checkIn2.setLat(BigDecimal.valueOf(10.7795000));
         checkIn2.setLng(BigDecimal.valueOf(106.7009000));
         checkIn2.setAccuracyM(10);
@@ -260,6 +267,7 @@ class AttendanceIntegrationTest {
         // 6. Student 3 checks in with no GPS -> PENDING, NO_GPS
         CheckInRequest checkIn3 = new CheckInRequest();
         checkIn3.setStudentCode("SV003");
+        checkIn3.setFullName("Le Van C");
         checkIn3.setDeviceId("device-3");
 
         mockMvc.perform(post("/api/v1/public/attendance/" + qrToken + "/check-in")
@@ -272,6 +280,7 @@ class AttendanceIntegrationTest {
         // 7. Student 3 re-checks in with valid GPS -> UPGRADED from PENDING to PRESENT
         CheckInRequest checkIn3Upgrade = new CheckInRequest();
         checkIn3Upgrade.setStudentCode("SV003");
+        checkIn3Upgrade.setFullName("Le Van C");
         checkIn3Upgrade.setLat(BigDecimal.valueOf(10.7769100));
         checkIn3Upgrade.setLng(BigDecimal.valueOf(106.7009100));
         checkIn3Upgrade.setAccuracyM(8);
@@ -289,13 +298,7 @@ class AttendanceIntegrationTest {
                 .findBySessionIdAndStudentCodeIgnoreCase(sessionId, "SV003").orElseThrow();
         assertThat(s3Record.getStatus()).isEqualTo("PRESENT");
 
-        // 8. Teacher A completes session -> status becomes REVIEW
-        mockMvc.perform(post("/api/v1/attendance/sessions/" + sessionId + "/complete")
-                        .header("Authorization", "Bearer " + tokenTeacherA))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("REVIEW"));
-
-        // 9a. Không có sinh viên vãng lai: thêm tay SV ngoài danh sách lớp bị từ chối
+        // 9a. KhÃ´ng cÃ³ sinh viÃªn vÃ£ng lai: thÃªm tay SV ngoÃ i danh sÃ¡ch lá»›p bá»‹ tá»« chá»‘i
         CreateRecordRequest outsiderReq = new CreateRecordRequest();
         outsiderReq.setStudentCode("SV_GUEST");
         outsiderReq.setFullName("Sinh Vien Ngoai Lop");
@@ -321,6 +324,12 @@ class AttendanceIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("PENDING"));
 
+        // 8. Teacher A completes session -> status becomes REVIEW
+        mockMvc.perform(post("/api/v1/attendance/sessions/" + sessionId + "/complete")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REVIEW"));
+
         // 10. Attempt to FINALIZE while PENDING records exist -> MUST return 409 STATE_INVALID
         mockMvc.perform(post("/api/v1/attendance/sessions/" + sessionId + "/finalize")
                         .header("Authorization", "Bearer " + tokenTeacherA))
@@ -334,7 +343,7 @@ class AttendanceIntegrationTest {
 
         UpdateRecordRequest updateReq = new UpdateRecordRequest();
         updateReq.setStatus("PRESENT");
-        updateReq.setNote("Đã xác minh mặt trực tiếp");
+        updateReq.setNote("ÄÃ£ xÃ¡c minh máº·t trá»±c tiáº¿p");
 
         mockMvc.perform(put("/api/v1/attendance/records/" + guestRecord.getId())
                         .header("Authorization", "Bearer " + tokenTeacherA)
@@ -351,7 +360,7 @@ class AttendanceIntegrationTest {
 
         // 13. Unlock session requires reason, records audit log
         UpdateSessionLocationRequest.UnlockPayload unlockReq = new UpdateSessionLocationRequest.UnlockPayload();
-        unlockReq.setReason("Cần sửa nhầm sinh viên SV002 do định vị sai lệch");
+        unlockReq.setReason("Cáº§n sá»­a nháº§m sinh viÃªn SV002 do Ä‘á»‹nh vá»‹ sai lá»‡ch");
 
         mockMvc.perform(post("/api/v1/attendance/sessions/" + sessionId + "/unlock")
                         .header("Authorization", "Bearer " + tokenTeacherA)
@@ -364,7 +373,7 @@ class AttendanceIntegrationTest {
         List<AuditLog> auditLogs = auditLogRepository.findAll();
         assertThat(auditLogs).hasSize(1);
         assertThat(auditLogs.get(0).getAction()).isEqualTo("UNLOCK_ATTENDANCE_SESSION");
-        assertThat(auditLogs.get(0).getDetail()).contains("Cần sửa nhầm sinh viên");
+        assertThat(auditLogs.get(0).getDetail()).contains("Cáº§n sá»­a nháº§m sinh viÃªn");
 
         // 14. Ownership check: Teacher B cannot manage Teacher A's session -> 403 FORBIDDEN
         mockMvc.perform(get("/api/v1/attendance/sessions/" + sessionId)

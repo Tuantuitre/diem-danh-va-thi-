@@ -88,6 +88,7 @@ class CatalogIntegrationTest {
         jdbcTemplate.execute("TRUNCATE TABLE class_group");
         jdbcTemplate.execute("TRUNCATE TABLE subject");
         jdbcTemplate.execute("TRUNCATE TABLE faculty");
+        jdbcTemplate.execute("TRUNCATE TABLE teacher_faculty");
         jdbcTemplate.execute("TRUNCATE TABLE users");
         jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 1");
 
@@ -321,5 +322,133 @@ class CatalogIntegrationTest {
                 .andExpect(jsonPath("$", hasSize(2)))
                 .andExpect(jsonPath("$[0].studentCode").value("20230001"))
                 .andExpect(jsonPath("$[1].studentCode").value("20230002"));
+    }
+
+    @Test
+    void testCohortExcelImport_AndCohortFiltering_AndSubjectFacetFilter() throws Exception {
+        Faculty faculty = facultyRepository.save(Faculty.builder()
+                .code("CNTT")
+                .name("CNTT")
+                .build());
+
+        ClassGroup classGroup = classGroupRepository.save(ClassGroup.builder()
+                .code("CNTT-K18A")
+                .name("Lớp CNTT K18A")
+                .facultyId(faculty.getId())
+                .build());
+
+        Subject sub1 = subjectRepository.save(Subject.builder()
+                .code("IT3080")
+                .name("Mạng máy tính")
+                .credits(3)
+                .totalSessions(15)
+                .facultyId(faculty.getId())
+                .build());
+
+        Subject sub2 = subjectRepository.save(Subject.builder()
+                .code("IT3090")
+                .name("Cơ sở dữ liệu")
+                .credits(2)
+                .totalSessions(10)
+                .facultyId(faculty.getId())
+                .build());
+
+        courseSectionRepository.save(CourseSection.builder()
+                .classId(classGroup.getId())
+                .subjectId(sub1.getId())
+                .teacherId(teacherA.getId())
+                .term("2026-2027-K1-D1")
+                .totalSessions(15)
+                .maxAbsentPercent(new java.math.BigDecimal("20.00"))
+                .countExcusedInBan(false)
+                .attendanceBaseScore(new java.math.BigDecimal("10.00"))
+                .build());
+
+        // Build Excel with Khóa column
+        byte[] excelBytes;
+        try (XSSFWorkbook workbook = new XSSFWorkbook();
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+
+            Sheet sheet = workbook.createSheet("Students");
+            Row header = sheet.createRow(0);
+            header.createCell(0).setCellValue("MSSV");
+            header.createCell(1).setCellValue("Họ và tên");
+            header.createCell(2).setCellValue("Khóa");
+
+            // Row 1: Valid K18
+            Row r1 = sheet.createRow(1);
+            r1.createCell(0).setCellValue("20230001");
+            r1.createCell(1).setCellValue("Nguyen Van An");
+            r1.createCell(2).setCellValue("K18");
+
+            // Row 2: Valid 17
+            Row r2 = sheet.createRow(2);
+            r2.createCell(0).setCellValue("20220001");
+            r2.createCell(1).setCellValue("Tran Van Binh");
+            r2.createCell(2).setCellValue("17");
+
+            // Row 3: Invalid cohort 150 (> 99)
+            Row r3 = sheet.createRow(3);
+            r3.createCell(0).setCellValue("20210001");
+            r3.createCell(1).setCellValue("Le Van Cuong");
+            r3.createCell(2).setCellValue("150");
+
+            workbook.write(bos);
+            excelBytes = bos.toByteArray();
+        }
+
+        MockMultipartFile file = new MockMultipartFile(
+                "file",
+                "students_cohort.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                excelBytes
+        );
+
+        // Import Excel
+        mockMvc.perform(multipart("/api/v1/classes/" + classGroup.getId() + "/students/import")
+                        .file(file)
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.created").value(2))
+                .andExpect(jsonPath("$.errors", hasSize(1)));
+
+        // S11 & S12: Verify student filter options return cohorts (K18, K17)
+        mockMvc.perform(get("/api/v1/students/filter-options")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cohorts", hasSize(2)))
+                .andExpect(jsonPath("$.cohorts[0].code").value("K18"))
+                .andExpect(jsonPath("$.cohorts[1].code").value("K17"));
+
+        // Filter students by cohort 18
+        mockMvc.perform(get("/api/v1/students?cohort=18")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].studentCode").value("20230001"))
+                .andExpect(jsonPath("$.items[0].cohort").value(18));
+
+        // S10: Verify subject filter options (faculties & credits)
+        mockMvc.perform(get("/api/v1/subjects/filter-options")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.credits", hasSize(2)))
+                .andExpect(jsonPath("$.credits[0]").value(2))
+                .andExpect(jsonPath("$.credits[1]").value(3));
+
+        // Filter subjects by credits = 3
+        mockMvc.perform(get("/api/v1/subjects?credits=3")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].code").value("IT3080"));
+
+        // S9: Verify class list has subjects array
+        mockMvc.perform(get("/api/v1/classes")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].subjects", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].subjects[0].code").value("IT3080"));
     }
 }

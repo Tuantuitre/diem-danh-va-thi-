@@ -332,7 +332,8 @@
       <div class="qr-presentation-body">
         <RotatingQrCard
           :join-url="joinUrl"
-          :join-code="exam?.joinCode"
+          :join-code="qrInfo?.joinCode || exam?.joinCode"
+          :qr-url-warning="qrInfo?.warning"
           :rotating="Boolean(exam?.qrRotating)"
           :rotate-seconds="30"
           :subject-name="exam?.title"
@@ -465,7 +466,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus';
 import {
@@ -474,6 +475,7 @@ import {
 } from '@element-plus/icons-vue';
 import QRCode from 'qrcode';
 import dayjs from 'dayjs';
+import { copyToClipboard } from '@/utils/clipboard';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import StatCard from '@/components/ui/StatCard.vue';
 import RotatingQrCard from '@/components/ui/RotatingQrCard.vue';
@@ -520,10 +522,43 @@ const showExtendDialog = ref(false);
 const extendMinutesValue = ref(10);
 
 // Socket setup
-useExamSocket({
+const { isConnected } = useExamSocket({
   examId: examId.value,
   role: 'TEACHER',
   onEvent: handleSocketEvent
+});
+
+let wsDisconnectTimer: any = null;
+let fallbackPollingTimer: any = null;
+
+watch(isConnected, (connected, wasConnected) => {
+  if (connected) {
+    if (wsDisconnectTimer) {
+      clearTimeout(wsDisconnectTimer);
+      wsDisconnectTimer = null;
+    }
+    if (fallbackPollingTimer) {
+      clearInterval(fallbackPollingTimer);
+      fallbackPollingTimer = null;
+    }
+    // S3: Sau mỗi lần WS reconnect gọi lại REST snapshot (resync)
+    if (wasConnected === false) {
+      loadData();
+    }
+  } else {
+    // S3: Bật polling dự phòng 3s tự động khi WS không kết nối được sau 5s (A41)
+    if (!wsDisconnectTimer) {
+      wsDisconnectTimer = setTimeout(() => {
+        if (!isConnected.value && !fallbackPollingTimer) {
+          fallbackPollingTimer = setInterval(() => {
+            if (!isConnected.value) {
+              loadData();
+            }
+          }, 3000);
+        }
+      }, 5000);
+    }
+  }
 });
 
 function handleSocketEvent(event: ExamSocketEnvelope) {
@@ -545,6 +580,33 @@ function handleSocketEvent(event: ExamSocketEnvelope) {
     const idx = students.value.findIndex(s => s.attemptId === student.attemptId);
     if (idx >= 0) {
       students.value[idx] = { ...students.value[idx], ...student };
+    }
+  } else if (event.type === 'EVENT') {
+    // S3: Nhận mọi sự kiện mềm/INFO/NETWORK/CLIENT_ERROR từ sinh viên
+    const ev = event.data as any;
+    if (ev) {
+      recentEvents.value.unshift({
+        id: Date.now(),
+        examId: examId.value,
+        attemptId: ev.attemptId,
+        studentCode: ev.studentCode,
+        fullName: ev.fullName,
+        type: ev.type,
+        severity: ev.severity || 'INFO',
+        counted: Boolean(ev.counted),
+        meta: ev.meta,
+        serverTs: ev.serverTs || new Date().toISOString()
+      });
+      if (recentEvents.value.length > 50) recentEvents.value.pop();
+
+      if (ev.severity === 'ERROR' || ev.type === 'SUBMIT_FAILED' || ev.type === 'CLIENT_ERROR') {
+        ElNotification({
+          title: `Lỗi từ thí sinh ${ev.studentCode}`,
+          message: `${ev.fullName}: ${ev.meta || getEventLabel(ev.type)}`,
+          type: 'error',
+          duration: 5000
+        });
+      }
     }
   } else if (event.type === 'VIOLATION') {
     const v = event.data as any;
@@ -607,22 +669,27 @@ const filteredStudents = computed(() => {
   });
 });
 
+const qrInfo = ref<any>(null);
+
 const joinUrl = computed(() => {
-  if (!exam.value?.joinToken) return '';
-  return `${window.location.origin}/e/${exam.value.joinToken}`;
+  return qrInfo.value?.joinUrl || '';
 });
 
 async function loadData() {
   if (!examId.value) return;
   loading.value = true;
   try {
-    const [examRes, snapshot] = await Promise.all([
+    const [examRes, snapshot, qrRes] = await Promise.all([
       examApi.getExam(examId.value),
-      getMonitoringSnapshot(examId.value)
+      getMonitoringSnapshot(examId.value),
+      examApi.getQr(examId.value).catch(() => null)
     ]);
     exam.value = examRes.data;
     students.value = snapshot.candidates || [];
     recentEvents.value = snapshot.recentEvents || [];
+    if (qrRes?.data) {
+      qrInfo.value = qrRes.data;
+    }
 
     if (showQrModal.value) {
       renderQr();
@@ -920,7 +987,7 @@ function getEventLabel(type: string): string {
 }
 
 function getEventBadgeClass(type: string): string {
-  if (['TAB_HIDDEN', 'FULLSCREEN_EXIT', 'MULTI_TAB', 'PAGE_RELOAD', 'DEVICE_CHANGED'].includes(type)) {
+  if (['TAB_HIDDEN', 'FULLSCREEN_EXIT', 'MULTI_TAB', 'DEVICE_CHANGED'].includes(type)) {
     return 'badge-danger';
   }
   if (['WINDOW_BLUR', 'COPY', 'CUT', 'PASTE', 'DEVTOOLS_KEY', 'PRINT_SCREEN'].includes(type)) {
@@ -958,10 +1025,14 @@ function formatFullTime(val?: string): string {
   return dayjs(val).format('HH:mm:ss DD/MM/YYYY');
 }
 
-function copyJoinUrl() {
+async function copyJoinUrl() {
   if (joinUrl.value) {
-    navigator.clipboard.writeText(joinUrl.value);
-    ElMessage.success('Đã sao chép liên kết vào thi!');
+    const ok = await copyToClipboard(joinUrl.value);
+    if (ok) {
+      ElMessage.success('Đã sao chép liên kết vào thi!');
+    } else {
+      ElMessage.warning(`Liên kết: ${joinUrl.value}`);
+    }
   }
 }
 
@@ -982,6 +1053,11 @@ async function renderQr() {
 
 onMounted(() => {
   loadData();
+});
+
+onUnmounted(() => {
+  if (wsDisconnectTimer) clearTimeout(wsDisconnectTimer);
+  if (fallbackPollingTimer) clearInterval(fallbackPollingTimer);
 });
 </script>
 

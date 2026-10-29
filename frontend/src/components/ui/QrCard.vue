@@ -37,6 +37,7 @@
 import { ref, onMounted, watch, computed } from 'vue';
 import QRCode from 'qrcode';
 import { ElMessage } from 'element-plus';
+import { copyToClipboard } from '@/utils/clipboard';
 
 const props = defineProps<{
   joinUrl: string;
@@ -99,10 +100,10 @@ function renderQr() {
 
 async function copyJoinUrl() {
   if (!props.joinUrl) return;
-  try {
-    await navigator.clipboard.writeText(props.joinUrl);
+  const ok = await copyToClipboard(props.joinUrl);
+  if (ok) {
     ElMessage.success('Đã sao chép liên kết vào bộ nhớ tạm');
-  } catch {
+  } else {
     ElMessage.info(props.joinUrl);
   }
 }

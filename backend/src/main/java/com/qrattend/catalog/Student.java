@@ -31,6 +31,33 @@ public class Student {
     @Column(name = "phone", length = 20)
     private String phone;
 
+    @Column(name = "cohort")
+    private Short cohort;
+
+    public Integer getCohort() {
+        return cohort == null ? null : cohort.intValue();
+    }
+
+    public void setCohort(Integer cohort) {
+        this.cohort = cohort == null ? null : cohort.shortValue();
+    }
+
+    public void setCohort(Short cohort) {
+        this.cohort = cohort;
+    }
+
+    public static class StudentBuilder {
+        public StudentBuilder cohort(Integer cohort) {
+            this.cohort = cohort == null ? null : cohort.shortValue();
+            return this;
+        }
+
+        public StudentBuilder cohort(Short cohort) {
+            this.cohort = cohort;
+            return this;
+        }
+    }
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

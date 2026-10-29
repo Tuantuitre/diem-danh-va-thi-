@@ -18,6 +18,7 @@ export function useExamGuard(options: UseExamGuardOptions) {
   const STORAGE_KEY = 'qr_exam_offline_events';
   let batchTimer: number | null = null;
   let blurTimer: number | null = null;
+  let visibilityTimer: number | null = null;
   let broadcastChannel: BroadcastChannel | null = null;
 
   function getToken(): string {
@@ -151,24 +152,52 @@ export function useExamGuard(options: UseExamGuardOptions) {
 
   // --- Listeners ---
 
+  function handlePageHide() {
+    try {
+      sessionStorage.setItem('qr_exam_unloading', '1');
+    } catch {}
+    if (visibilityTimer) {
+      clearTimeout(visibilityTimer);
+      visibilityTimer = null;
+    }
+    if (blurTimer) {
+      clearTimeout(blurTimer);
+      blurTimer = null;
+    }
+  }
+
   function handleVisibilityChange() {
     if (!getIsActive()) return;
+    if (sessionStorage.getItem('qr_exam_unloading') === '1') return;
+
     if (document.visibilityState === 'hidden') {
-      enqueueEvent({
-        type: 'TAB_HIDDEN',
-        severity: 'WARN',
-        meta: 'Chuyển tab hoặc ẩn trình duyệt'
-      }, true);
+      if (visibilityTimer) clearTimeout(visibilityTimer);
+      // S4: Trì hoãn 250ms để nếu là sự kiện tải lại trang hoặc điều hướng (pagehide), cờ qr_exam_unloading kịp bật, không sinh nhầm TAB_HIDDEN
+      visibilityTimer = window.setTimeout(() => {
+        if (document.visibilityState === 'hidden' && getIsActive() && sessionStorage.getItem('qr_exam_unloading') !== '1') {
+          enqueueEvent({
+            type: 'TAB_HIDDEN',
+            severity: 'WARN',
+            meta: 'Chuyển tab hoặc ẩn trình duyệt'
+          }, true);
+        }
+      }, 250);
+    } else if (document.visibilityState === 'visible') {
+      if (visibilityTimer) {
+        clearTimeout(visibilityTimer);
+        visibilityTimer = null;
+      }
     }
   }
 
   function handleBlur() {
     if (!getIsActive()) return;
+    if (sessionStorage.getItem('qr_exam_unloading') === '1') return;
     if (blurTimer) clearTimeout(blurTimer);
 
     // Wait 3 seconds to avoid transient blurs
     blurTimer = window.setTimeout(() => {
-      if (document.visibilityState !== 'hidden' && getIsActive()) {
+      if (document.visibilityState !== 'hidden' && getIsActive() && sessionStorage.getItem('qr_exam_unloading') !== '1') {
         enqueueEvent({
           type: 'WINDOW_BLUR',
           severity: 'WARN',
@@ -210,6 +239,14 @@ export function useExamGuard(options: UseExamGuardOptions) {
 
   function handleKeyDown(e: KeyboardEvent) {
     if (!getIsActive()) return;
+
+    // S4: Phát hiện phím F5 hoặc Ctrl+R tải lại trang -> đánh dấu cờ unloading để không bắt nhầm TAB_HIDDEN
+    const isReloadKey = e.key === 'F5' || e.keyCode === 116 || (e.ctrlKey && (e.key === 'r' || e.key === 'R'));
+    if (isReloadKey) {
+      try {
+        sessionStorage.setItem('qr_exam_unloading', '1');
+      } catch {}
+    }
 
     // F12 or DevTools shortcuts
     const isF12 = e.key === 'F12' || e.keyCode === 123;
@@ -293,6 +330,7 @@ export function useExamGuard(options: UseExamGuardOptions) {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleBlur);
     window.addEventListener('focus', handleFocus);
+    window.addEventListener('pagehide', handlePageHide);
     document.addEventListener('fullscreenchange', checkFullscreenState);
     document.addEventListener('webkitfullscreenchange', checkFullscreenState);
 
@@ -320,6 +358,7 @@ export function useExamGuard(options: UseExamGuardOptions) {
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     window.removeEventListener('blur', handleBlur);
     window.removeEventListener('focus', handleFocus);
+    window.removeEventListener('pagehide', handlePageHide);
     document.removeEventListener('fullscreenchange', checkFullscreenState);
     document.removeEventListener('webkitfullscreenchange', checkFullscreenState);
 
@@ -330,19 +369,37 @@ export function useExamGuard(options: UseExamGuardOptions) {
 
     if (batchTimer) clearInterval(batchTimer);
     if (blurTimer) clearTimeout(blurTimer);
+    if (visibilityTimer) clearTimeout(visibilityTimer);
     if (broadcastChannel) broadcastChannel.close();
 
     // Flush any remaining events
     flushEvents();
   });
 
-  // Check reload
-  if (sessionStorage.getItem('qr_exam_in_progress') === '1') {
+  // S4: Kiểm tra tải lại trang (PAGE_RELOAD) không phải vi phạm, severity INFO, dọn cờ unloading
+  const wasUnloading = sessionStorage.getItem('qr_exam_unloading') === '1';
+  sessionStorage.removeItem('qr_exam_unloading');
+
+  let isReloadNav = false;
+  try {
+    const navEntries = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+    if (navEntries.length > 0) {
+      isReloadNav = navEntries[0].type === 'reload';
+    } else if ((performance as any)?.navigation) {
+      isReloadNav = (performance as any).navigation.type === 1; // TYPE_RELOAD
+    }
+  } catch {
+    // ignore
+  }
+
+  const isReload = isReloadNav || wasUnloading;
+
+  if (isReload && sessionStorage.getItem('qr_exam_in_progress') === '1') {
     enqueueEvent({
       type: 'PAGE_RELOAD',
-      severity: 'WARN',
+      severity: 'INFO',
       meta: 'Thí sinh tải lại trang bài thi'
-    }, true);
+    }, false);
   }
 
   watch(options.isActive, (active) => {

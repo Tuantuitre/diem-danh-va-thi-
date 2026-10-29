@@ -6,23 +6,47 @@
     />
 
     <div class="content-body">
-      <!-- Thanh công cụ: thay cho bộ lọc theo khoa/viện -->
+      <!-- Thanh công cụ & Bộ lọc đa chiều: Khoa ↔ Tín chỉ (S10) -->
       <div class="filter-bar">
         <el-button type="success" class="btn-cta" @click="openCreateDialog">
           <el-icon><Plus /></el-icon>
           <span>Thêm môn học mới</span>
         </el-button>
 
-        <!-- Khi mở từ trang Khoa ("Xem môn học") vẫn giữ lọc theo khoa, có thể bỏ lọc bằng dấu x -->
-        <el-tag
-          v-if="selectedFacultyId"
-          type="info"
-          closable
-          effect="plain"
-          @close="clearFacultyFilter"
+        <el-select
+          v-model="filters.facultyId"
+          placeholder="Khoa / Viện"
+          clearable
+          filterable
+          style="width: 240px"
+          no-data-text="Không có khoa phù hợp"
+          @change="schedule"
         >
-          Khoa: {{ facultyLabel(selectedFacultyId) }}
-        </el-tag>
+          <el-option
+            v-for="f in options.faculties || []"
+            :key="f.id"
+            :label="`${f.name} (${f.code})`"
+            :value="f.id"
+          />
+        </el-select>
+
+        <el-select
+          v-model="filters.credits"
+          placeholder="Tín chỉ"
+          clearable
+          style="width: 140px"
+          no-data-text="Không có tín chỉ phù hợp"
+          @change="schedule"
+        >
+          <el-option
+            v-for="cr in options.credits || []"
+            :key="cr"
+            :label="`${cr} tín chỉ`"
+            :value="cr"
+          />
+        </el-select>
+
+        <el-button :disabled="!hasActiveFilter" @click="clearFilters">Xóa bộ lọc</el-button>
       </div>
 
       <DataTable
@@ -398,12 +422,13 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
 import { Plus, Edit, Delete, View } from '@element-plus/icons-vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
+import { useFacetFilters } from '@/composables/useFacetFilters';
 import {
   catalogApi,
   type SubjectItem,
@@ -424,13 +449,10 @@ import {
 } from '@/utils/term';
 
 const route = useRoute();
-const router = useRouter();
 
-const loading = ref(false);
 const subjects = ref<SubjectItem[]>([]);
 const total = ref(0);
 const searchQuery = ref('');
-const selectedFacultyId = ref<number | undefined>(undefined);
 const allFaculties = ref<FacultyItem[]>([]);
 // Khoa giảng viên đang dạy: chỉ được tạo môn / lớp cho các khoa này
 const teachingFaculties = ref<TeachingFacultyItem[]>([]);
@@ -449,15 +471,35 @@ const dialogFaculties = computed<FacultyItem[]>(() => {
 });
 const allClasses = ref<ClassGroupItem[]>([]);
 
-function facultyLabel(id: number) {
-  const f = allFaculties.value.find((x) => x.id === id);
-  return f ? `${f.name} (${f.code})` : `#${id}`;
+// Bộ lọc đa chiều: Khoa ↔ Tín chỉ (S10)
+const { filters, options, loading, hasActiveFilter, refresh, schedule, clearFilters } = useFacetFilters<{
+  facultyId: number | undefined;
+  credits: number | undefined;
+}>({
+  initial: {
+    facultyId: route.query.facultyId ? Number(route.query.facultyId) : undefined,
+    credits: undefined,
+  },
+  allowed: {
+    facultyId: (o) => o.faculties?.map((f) => f.id),
+    credits: (o) => o.credits,
+  },
+  fetchOptions: async (f, signal) => (await catalogApi.getSubjectFilterOptions(f, signal)).data,
+  fetchList: async (f, signal) => {
+    const res = await catalogApi.getSubjects({ ...f, q: searchQuery.value, size: 50 }, signal);
+    subjects.value = res.data.items;
+    total.value = res.data.total;
+  },
+  onError: (err: any) => ElMessage.error(err.message || 'Không thể tải danh sách môn học'),
+});
+
+function loadSubjects() {
+  return refresh();
 }
 
-function clearFacultyFilter() {
-  selectedFacultyId.value = undefined;
-  router.replace({ path: route.path, query: { ...route.query, facultyId: undefined } });
-  loadSubjects();
+function handleSearch(q: string) {
+  searchQuery.value = q;
+  schedule();
 }
 
 // ---------------- Drawer chi tiết + danh sách lớp dạy ----------------
@@ -553,28 +595,6 @@ async function loadDropdowns() {
   }
 }
 
-async function loadSubjects() {
-  loading.value = true;
-  try {
-    const res = await catalogApi.getSubjects({
-      facultyId: selectedFacultyId.value,
-      q: searchQuery.value,
-      size: 50,
-    });
-    subjects.value = res.data.items;
-    total.value = res.data.total;
-  } catch (err: any) {
-    ElMessage.error(err.message || 'Không thể tải danh sách môn học');
-  } finally {
-    loading.value = false;
-  }
-}
-
-function handleSearch(q: string) {
-  searchQuery.value = q;
-  loadSubjects();
-}
-
 function handleCreditsChange(credits: number | undefined) {
   // Gợi ý tổng số buổi = tín chỉ × 5 chừng nào người dùng chưa tự nhập
   if (!totalSessionsTouched.value && credits) {
@@ -591,9 +611,7 @@ function openCreateDialog() {
     name: '',
     credits: 3,
     totalSessions: 15,
-    facultyId: teachingFacultyOptions.value.some((f) => f.id === selectedFacultyId.value)
-      ? selectedFacultyId.value
-      : teachingFacultyOptions.value[0]?.id,
+    facultyId: filters.facultyId || teachingFacultyOptions.value[0]?.id,
   };
   dialogVisible.value = true;
 }
@@ -812,11 +830,7 @@ async function saveSection() {
 }
 
 onMounted(async () => {
-  if (route.query.facultyId) {
-    selectedFacultyId.value = Number(route.query.facultyId);
-  }
   await loadDropdowns();
-  await loadSubjects();
 });
 </script>
 

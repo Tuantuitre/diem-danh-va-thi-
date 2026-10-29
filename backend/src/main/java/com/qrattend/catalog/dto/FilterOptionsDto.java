@@ -24,4 +24,10 @@ public class FilterOptionsDto {
     private List<FilterOptionDto> subjects;
     /** Lớp (chỉ trang Sinh viên dùng). */
     private List<FilterOptionDto> classes;
+    /** Khóa (K19, K18..., -1 là Chưa có khóa). */
+    private List<FilterOptionDto> cohorts;
+    /** Khoa (dùng cho trang Môn học - S10). */
+    private List<FilterOptionDto> faculties;
+    /** Tín chỉ (dùng cho trang Môn học - S10). */
+    private List<Integer> credits;
 }

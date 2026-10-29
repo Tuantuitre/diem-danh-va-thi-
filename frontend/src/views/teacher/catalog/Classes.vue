@@ -81,27 +81,43 @@
           style="width: 100%"
           class="custom-table"
         >
-          <el-table-column prop="code" label="Mã lớp" width="160">
+          <el-table-column prop="code" label="Mã lớp" width="130">
             <template #default="{ row }">
               <span class="code-badge">{{ row.code }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="name" label="Tên lớp" min-width="220">
-            <template #default="{ row }">
-              <span class="class-name">{{ row.name }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="facultyName" label="Khoa / Viện" min-width="200">
+          <el-table-column prop="facultyName" label="Khoa / Viện" min-width="140">
             <template #default="{ row }">
               <span>{{ row.facultyName || '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="schoolYear" label="Niên khoá" width="140">
+          <el-table-column label="Môn học" min-width="160">
             <template #default="{ row }">
-              <span class="text-secondary">{{ row.schoolYear || '—' }}</span>
+              <div v-if="row.subjects && row.subjects.length" style="display: flex; flex-wrap: wrap; gap: 4px;">
+                <el-tag
+                  v-for="s in row.subjects.slice(0, 2)"
+                  :key="s.id"
+                  size="small"
+                  type="success"
+                  effect="plain"
+                  round
+                >
+                  {{ s.code }}
+                </el-tag>
+                <el-tooltip
+                  v-if="row.subjects.length > 2"
+                  :content="row.subjects.map((s: any) => `${s.name} (${s.code})`).join(', ')"
+                  placement="top"
+                >
+                  <el-tag size="small" type="info" round effect="plain">
+                    +{{ row.subjects.length - 2 }}
+                  </el-tag>
+                </el-tooltip>
+              </div>
+              <span v-else class="text-secondary">—</span>
             </template>
           </el-table-column>
-          <el-table-column label="Học kỳ" min-width="200">
+          <el-table-column label="Học kỳ" min-width="140">
             <template #default="{ row }">
               <div v-if="row.terms && row.terms.length" class="term-tags">
                 <el-tag v-for="t in row.terms" :key="t" size="small" type="primary" effect="plain" round>
@@ -111,12 +127,12 @@
               <span v-else class="text-secondary">Chưa có lớp dạy</span>
             </template>
           </el-table-column>
-          <el-table-column prop="studentCount" label="Sĩ số" width="100" align="center">
+          <el-table-column prop="studentCount" label="Sĩ số" width="90" align="center">
             <template #default="{ row }">
               <el-tag size="small" type="info" round>{{ row.studentCount }} SV</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="Trạng thái" width="150" align="center">
+          <el-table-column label="Trạng thái" width="120" align="center">
             <template #default="{ row }">
               <el-tooltip
                 v-if="row.status === 'COMPLETED'"
@@ -124,7 +140,7 @@
                 placement="top"
               >
                 <el-tag size="small" type="info" effect="dark" round>
-                  <el-icon class="status-icon"><CircleCheckFilled /></el-icon> Đã hoàn thành
+                  <el-icon class="status-icon"><CircleCheckFilled /></el-icon> Đã xong
                 </el-tag>
               </el-tooltip>
               <el-tag v-else size="small" type="success" effect="light" round>
@@ -132,33 +148,43 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="Hành động" width="380" fixed="right" align="right">
+          <el-table-column label="Hành động" width="130" align="right">
             <template #default="{ row }">
-              <el-button size="small" type="primary" plain @click="openRosterDrawer(row)">
-                <el-icon><User /></el-icon> Danh sách SV
-              </el-button>
-              <el-button size="small" plain @click="openEditDialog(row)">
-                <el-icon><Edit /></el-icon> Sửa
-              </el-button>
-              <el-button
-                v-if="row.status !== 'COMPLETED'"
-                size="small"
-                type="warning"
-                plain
-                @click="confirmComplete(row)"
-              >
-                <el-icon><Select /></el-icon> Hoàn thành
-              </el-button>
-              <el-tooltip v-if="row.status === 'COMPLETED'" content="Lớp đã hoàn thành (đã chốt) nên không thể xoá" placement="top">
-                <span class="inline-block">
-                  <el-button size="small" type="danger" plain disabled>
-                    <el-icon><Delete /></el-icon>
+              <div style="display: inline-flex; align-items: center; gap: 4px;">
+                <el-tooltip content="Danh sách sinh viên" placement="top">
+                  <el-button size="small" type="primary" plain circle @click="openRosterDrawer(row)">
+                    <el-icon><User /></el-icon>
                   </el-button>
-                </span>
-              </el-tooltip>
-              <el-button v-else size="small" type="danger" plain :loading="impactLoadingId === row.id" @click="confirmDelete(row)">
-                <el-icon><Delete /></el-icon>
-              </el-button>
+                </el-tooltip>
+                <el-tooltip content="Chỉnh sửa lớp" placement="top">
+                  <el-button size="small" plain circle @click="openEditDialog(row)">
+                    <el-icon><Edit /></el-icon>
+                  </el-button>
+                </el-tooltip>
+                <el-dropdown trigger="click">
+                  <el-button size="small" plain circle>
+                    <el-icon><MoreFilled /></el-icon>
+                  </el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item v-if="row.status !== 'COMPLETED'" @click="confirmComplete(row)">
+                        <el-icon><Select /></el-icon> Hoàn thành lớp
+                      </el-dropdown-item>
+                      <el-dropdown-item
+                        v-if="row.status !== 'COMPLETED'"
+                        :divided="true"
+                        style="color: var(--el-color-danger);"
+                        @click="confirmDelete(row)"
+                      >
+                        <el-icon><Delete /></el-icon> Xoá lớp
+                      </el-dropdown-item>
+                      <el-dropdown-item v-else disabled>
+                        Lớp đã chốt hoàn thành
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
             </template>
           </el-table-column>
         </el-table>
@@ -437,7 +463,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus';
-import { Plus, Edit, Delete, User, Upload, UploadFilled, Select, CircleCheckFilled } from '@element-plus/icons-vue';
+import { Plus, Edit, Delete, User, Upload, UploadFilled, Select, CircleCheckFilled, MoreFilled } from '@element-plus/icons-vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';

@@ -459,3 +459,55 @@ Mục đích: agent biết **chính xác cái gì đang sai/thiếu** trước k
 | 15 | Không có `@Version/@Lock/@DynamicUpdate`; heartbeat/`checkMissedHeartbeats` đọc entity rồi `save`; `endExam` truyền entity | B | lost-update, deadlock | R4.1–R4.3, R4.7 |
 | 16 | `.gitignore` chỉ 4 dòng (`backend/target/`, `*.jar`, `frontend/node_modules/`, `frontend/dist/`) | B | không loại keystore/.env/face data | N5, R9.5 |
 | 17 | `docs/04` mô tả `check-in` còn `fullName?` và `locationStatus` 4 giá trị | doc | đã ghi đè ở `docs/04` §10 | ✅ doc |
+
+## 19. Đợt S: Khắc phục lỗi thực chiến & Kiểm thử toàn diện (2026-10-29)
+- **S5-backend (Transaction & Lock Integrity)**:
+  - Khắc phục lỗi self-invocation trong Spring AOP: các hàm `joinExam`, `saveAnswer`, `submitExam` (ở `ExamAttemptService`) và `checkIn` (ở `AttendanceCheckInService`) gọi các phương thức nội bộ `do*Transactional` qua `this` bên trong lambda `TxRetry.execute(...)`.
+  - Giải pháp áp dụng: Tiêm `PlatformTransactionManager`, sử dụng `new TransactionTemplate(transactionManager)` với cấu hình `PROPAGATION_REQUIRES_NEW` bao bọc lấy các thao tác DB bên trong mỗi vòng retry của `TxRetry`.
+  - Kết quả: Đảm bảo mọi câu truy vấn `findByIdForUpdate` (sử dụng `LockModeType.PESSIMISTIC_WRITE`) luôn nằm trong một transaction Spring hợp lệ. Đáp án trắc nghiệm/tự luận được lưu bền vững vào bảng `attempt_answer`, tính nguyên tử và cơ chế khóa chống nộp/lưu đồng thời hoạt động chính xác.
+  - Đã vượt qua 4 integration test bắt buộc: T1 (Lưu đáp án -> Nộp thành công, DB có bản ghi), T2 (Đúng 1 sai 1 = 5.00 điểm), T3 (Khóa chống ghi đáp án sau khi đã nộp), T4 (Rollback sạch khi có lỗi hệ thống).
+- **S5-frontend (Nộp bài không kẹt)**:
+  - Khắc phục việc xóa `timerInterval` / `heartbeatInterval` sớm ở `doSubmit`: duy trì timer và heartbeat hoạt động liên tục; chỉ dừng khi nhận HTTP 200 từ `POST /submit`.
+  - Triển khai modal lỗi chặn màn hình (không đóng bằng ESC hoặc click nền), tích hợp cơ chế tự động thử lại luỹ tiến (2s, 4s, 8s, 16s...) tối đa 5 lần gửi kèm toàn bộ đáp án dự phòng (`allAnswers`).
+  - Bổ sung nút sao chép thông tin lỗi kèm cơ chế fallback `execCommand('copy')` an toàn qua `utils/clipboard.ts`.
+  - Cấu hình timeout riêng cho endpoint `submitExam` là 60s (tránh đứt mạng giả).
+  - Vòng lặp heartbeat (5s) tự động phát hiện khi bài thi đã chuyển trạng thái `SUBMITTED` (do hết giờ hoặc ép nộp) và tự động chuyển màn hình sang "Đã nộp", thông báo rõ ràng cho thí sinh.
+- **S6 (Thông báo lỗi chi tiết & truy vết)**:
+  - Backend: `ApiError` bổ sung `errorId` (UUID 8 ký tự), `hint` (gợi ý hành động), `path`. `GlobalExceptionHandler` bắt ngoại lệ DB/Persistence/Transaction và gắn `errorId`, thông điệp phân biệt theo hành động (nộp bài, lưu đáp án, điểm danh, vào phòng), xử lý `HttpMessageNotReadable` (400), `MaxUploadSizeExceeded` (413).
+  - Frontend: `frontend/src/utils/error.ts` triển khai `describeError(err, context)` phân tích chi tiết các tình huống lỗi mạng, timeout, 401, 403, 404, 409, 422, 429, 5xx kèm `hint` và `errorId` để người dùng/thí sinh biết nguyên nhân cụ thể và cách xử lý thay vì thông báo mơ hồ; đồng bộ danh mục mã lỗi tại `docs/04-api-design.md`.
+- **S7 (Ép nộp: Thông báo minh bạch + Chuyển trang tự động)**:
+  - Frontend (`ExamPublicFlow.vue`): Triển khai modal chặn không thể đóng (`:close-on-click-modal="false"`, `:close-on-press-escape="false"`, `:show-close="false"`) khi bài thi bị chấm dứt bởi 1 trong 4 lý do: `FORCED_BY_TEACHER` (Giám thị phòng thi ép nộp bài), `VIOLATION_LIMIT` (Hệ thống tự động ép nộp do vượt giới hạn vi phạm), `EXAM_ENDED` (Giảng viên kết thúc ca thi), `TIME_UP` (Hết thời gian làm bài).
+  - Modal hiển thị thông tin chi tiết: Lý do kết thúc, Người thực hiện, Thời điểm ghi nhận, Trạng thái bài nộp (Đã lưu đầy đủ và nộp an toàn), kèm bộ đếm ngược 3 giây tự động chuyển sang màn hình hoàn thành/biên nhận hoặc nút "Xem biên nhận bài thi ngay".
+  - Tích hợp đa kênh đảm bảo không bị bỏ sót: Kênh WebSocket STOMP (`/user/queue/exam` sự kiện `FORCE_SUBMIT`, `/topic/exam/{id}/monitor` sự kiện `EXAM_ENDED`), bộ đếm thời gian máy khách (`timeLeftSeconds === 0`), và vòng lặp heartbeat (5s phát hiện `status !== 'IN_PROGRESS'`). Không dùng `ElNotification` thoáng qua để tránh việc thí sinh bị điều hướng bất ngờ mà không hiểu lý do.
+- **S4 (Tải lại trang không phạt oan & Không dùng unload)**:
+  - Loại bỏ `PAGE_RELOAD` khỏi danh sách `HARD_VIOLATIONS` trong `ExamMonitoringService.java`, ghi nhận ở mức `INFO` và đặt cờ `counted = false`.
+  - Trong `useExamGuard.ts`, loại bỏ hoàn toàn `unload` và `beforeunload` (tránh Permissions-Policy violation). Phát hiện reload bằng `performance.getEntriesByType('navigation')` kết hợp sự kiện `pagehide` lưu cờ `sessionStorage.qr_exam_unloading`.
+- **S2 (Sao chép Clipboard vạn năng)**:
+  - Tạo `frontend/src/utils/clipboard.ts` (`copyText`, `copyToClipboard`) tự động phát hiện `navigator.clipboard` (khi có Secure Context / HTTPS) và fallback sang phần tử `textarea` ẩn kết hợp `document.execCommand('copy')` khi chạy trên HTTP/LAN.
+  - Tích hợp nút sao chép vào `QrCard.vue`, `ExamList.vue`, và `ExamRoom.vue`.
+- **S1 (Độ tin cậy URL & Cảnh báo Insecure HTTP)**:
+  - `AppProperties.java` xác định URL công khai theo thứ tự ưu tiên: biến môi trường `PUBLIC_BASE_URL` -> tệp `runtime/public-url.txt` -> header `X-Forwarded-Proto/Host` -> LAN IP.
+  - `RotatingQrCard.vue` hiển thị banner cảnh báo `INSECURE_HTTP` khi origin không phải HTTPS/localhost, chặn hiển thị QR code trên HTTP (có nút mở tạm thời cho môi trường dev), hiển thị liên kết trực tiếp kèm nút sao chép. Cập nhật các script tunnel `run-tunnel.ps1/.bat/.sh`.
+- **S3 (Đồng bộ giám sát thi & Báo lỗi thí sinh)**:
+  - `ExamRealtimePublisher.java` phát sự kiện `EVENT` lên kênh `/topic/exam/{id}/monitor` cho mọi thao tác của thí sinh.
+  - Bổ sung endpoint `POST /api/v1/public/attempts/me/client-error` để máy thí sinh gửi báo cáo lỗi frontend về máy chủ giám sát.
+  - `ExamRoom.vue` nhận diện `EVENT`, thông báo khi có lỗi thí sinh, tự động tái đồng bộ snapshot khi kết nối WebSocket phục hồi và kích hoạt cơ chế polling 3 giây dự phòng sau 5 giây ngắt kết nối.
+- **S8 (Hiển thị điểm chính xác & Can thiệp điểm trắc nghiệm)**:
+  - Tạo `ScoreResolver.java` (`resolveDisplayScore`): chỉ trả điểm thi khi lượt thi ở trạng thái `SUBMITTED`, các trạng thái khác trả `null` thay vì 0.00. Thay thế logic `null -> 0` trong `ManagerService.java` và `ReportService.java`.
+  - Cho phép giảng viên sửa điểm trắc nghiệm trong `ExamGradingService.java:gradeAnswer`, tính lại điểm tổng và ghi audit log `OVERRIDE_MCQ_SCORE`. Bổ sung endpoint `POST /api/v1/exams/{id}/regrade-mcq` để chấm lại hàng loạt khi sửa đáp án đúng của đề thi.
+- **S13 (Khắc phục chuyển tab Lịch sử)**:
+  - Trong `HistoryView.vue`: bổ sung `watch(viewMode, loadData)` để nạp lại dữ liệu ngay khi chuyển tab; sử dụng `currentRequestId` để bảo đảm chỉ áp dụng kết quả từ request mới nhất ("latest wins"); hiển thị skeleton loader trong khi chờ dữ liệu.
+- **S11 & S12 (Quản lý Khóa sinh viên)**:
+  - Thêm cột `cohort SMALLINT NULL` (1–99) trong bảng `student`, cập nhật `database/schema.sql`, `database/sample-data.sql`, và `SchemaPatch.java`.
+  - Ánh xạ entity `Student.java` dùng kiểu `Short` để vượt qua Hibernate 6 Schema Validation, so sánh JPQL bằng `CAST(s.cohort AS integer)`.
+  - Hỗ trợ nhập cột "Khóa" từ file Excel trong `ClassGroupService.java`. Bổ sung bộ lọc đa chiều (faceted filter) Khóa tại `Students.vue` và API `/students/filter-options`.
+- **S10 (Quản lý môn học: Bộ lọc đa chiều Khoa - Tín chỉ)**:
+  - Cập nhật `SubjectRepository.java`, `SubjectService.java`, và `CatalogFilterService.java` hỗ trợ tìm kiếm và tính toán facet theo Khoa và Số tín chỉ.
+  - Bổ sung endpoint `GET /api/v1/subjects/filter-options` và tích hợp `useFacetFilters` vào `Subjects.vue` kèm nút "Xóa bộ lọc".
+- **S9 (Bố cục Lớp dạy tinh gọn)**:
+  - `ClassGroupDto.java` bổ sung danh sách môn học đang dạy (`subjects`).
+  - `Classes.vue`: lược bỏ cột "Tên lớp", bổ sung cột "Môn học" hiển thị dạng thẻ kèm tooltip `+n môn` khi tràn; thu gọn cột thao tác còn 130px dùng icon và menu dropdown `el-dropdown` ("⋯"), loại bỏ triệt để thanh cuộn ngang ở độ phân giải 1024px và 1280px.
+
+
+
+

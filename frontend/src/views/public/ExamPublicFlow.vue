@@ -422,6 +422,132 @@
           </el-button>
         </template>
       </el-dialog>
+
+      <!-- MODAL: SUBMISSION ERROR & RETRY (S5-frontend) -->
+      <el-dialog
+        v-model="submitErrorModalVisible"
+        title="KHÔNG THỂ GỬI BÀI THI LÊN MÁY CHỦ"
+        width="520px"
+        :close-on-click-modal="false"
+        :close-on-press-escape="false"
+        :show-close="false"
+        class="submit-error-dialog"
+      >
+        <div class="submit-error-dialog-body">
+          <div class="error-dialog-icon">
+            <el-icon class="err-big-icon"><CircleCloseFilled /></el-icon>
+          </div>
+          <div class="error-dialog-content">
+            <h3 class="error-title">Gửi bài thi chưa thành công</h3>
+            <p class="error-desc">
+              {{ submitErrorDetails.message || 'Hệ thống gặp sự cố kết nối hoặc máy chủ đang bận xử lý. Toàn bộ đáp án của bạn đã được lưu an toàn trên máy.' }}
+            </p>
+
+            <div class="error-meta-box">
+              <div v-if="submitErrorDetails.code" class="meta-row">
+                <span class="meta-label">Mã lỗi:</span>
+                <span class="meta-value font-mono">{{ submitErrorDetails.code }}</span>
+              </div>
+              <div v-if="submitErrorDetails.errorId" class="meta-row">
+                <span class="meta-label">Mã vết:</span>
+                <span class="meta-value font-mono">{{ submitErrorDetails.errorId }}</span>
+              </div>
+              <div v-if="submitErrorDetails.hint" class="meta-row hint-row">
+                <span class="meta-label">Gợi ý:</span>
+                <span class="meta-value">{{ submitErrorDetails.hint }}</span>
+              </div>
+            </div>
+
+            <div v-if="retryCountdown > 0" class="retry-countdown-alert">
+              <el-icon class="is-loading"><Loading /></el-icon>
+              <span>Hệ thống sẽ tự động thử lại sau <strong>{{ retryCountdown }}s</strong> (Lần {{ submitRetryCount }}/{{ maxSubmitRetries }})...</span>
+            </div>
+            <div v-else-if="submitRetryCount >= maxSubmitRetries" class="max-retry-alert">
+              ⚠️ Đã thử lại {{ maxSubmitRetries }} lần chưa thành công. Vui lòng bấm <strong>Sao chép mã lỗi</strong> và báo trực tiếp cho Giám thị phòng thi, không tải lại trang.
+            </div>
+          </div>
+        </div>
+
+        <template #footer>
+          <div class="submit-error-actions">
+            <el-button
+              type="info"
+              plain
+              @click="copySubmitErrorInfo"
+            >
+              <el-icon><CopyDocument /></el-icon> Sao chép mã lỗi
+            </el-button>
+
+            <el-button
+              type="primary"
+              :loading="isSubmitting"
+              @click="handleManualRetrySubmit"
+            >
+              Thử lại ngay
+            </el-button>
+          </div>
+        </template>
+      </el-dialog>
+
+      <!-- MODAL: TERMINATION NOTICE DIALOG (S7) -->
+      <el-dialog
+        v-model="terminationModal.visible"
+        :title="terminationModal.title"
+        width="520px"
+        :close-on-click-modal="false"
+        :close-on-press-escape="false"
+        :show-close="false"
+        class="termination-dialog"
+      >
+        <div class="termination-dialog-body">
+          <div class="term-big-icon" :class="{ 'icon-danger': terminationModal.reason === 'VIOLATION_LIMIT' || terminationModal.reason === 'FORCED_BY_TEACHER', 'icon-warning': terminationModal.reason === 'TIME_UP' || terminationModal.reason === 'EXAM_ENDED' }">
+            <el-icon v-if="terminationModal.reason === 'VIOLATION_LIMIT' || terminationModal.reason === 'FORCED_BY_TEACHER'"><WarningFilled /></el-icon>
+            <el-icon v-else><Clock /></el-icon>
+          </div>
+          <div class="term-dialog-content">
+            <h3 class="term-heading">{{ terminationModal.title }}</h3>
+            <p class="term-desc">{{ terminationModal.description }}</p>
+
+            <div class="term-meta-box">
+              <div class="meta-row">
+                <span class="meta-label">Thời điểm:</span>
+                <span class="meta-value font-mono">{{ terminationModal.timestamp }}</span>
+              </div>
+              <div class="meta-row">
+                <span class="meta-label">Người thực hiện:</span>
+                <span class="meta-value font-semibold">{{ terminationModal.actor }}</span>
+              </div>
+              <div class="meta-row">
+                <span class="meta-label">Lý do hệ thống:</span>
+                <span class="meta-value font-mono text-xs">{{ terminationModal.reason }}</span>
+              </div>
+            </div>
+
+            <div v-if="terminationModal.isSubmitting" class="submitting-status">
+              <el-icon class="is-loading"><Loading /></el-icon>
+              <span>Đang thu nộp bài làm và đồng bộ đáp án lên máy chủ...</span>
+            </div>
+            <div v-else class="submitted-success-status">
+              <el-icon class="success-icon"><CircleCheckFilled /></el-icon>
+              <span>Đã nộp bài thành công! Tự động chuyển sau <strong>{{ terminationModal.autoRedirectSeconds }}s</strong>...</span>
+            </div>
+          </div>
+        </div>
+
+        <template #footer>
+          <div class="termination-actions">
+            <el-button
+              type="primary"
+              size="large"
+              :disabled="terminationModal.isSubmitting"
+              class="confirm-term-btn"
+              @click="confirmTerminationRedirect"
+            >
+              {{ terminationModal.isSubmitting ? 'Đang gửi bài...' : 'Xem biên nhận bài thi ngay' }}
+            </el-button>
+          </div>
+        </template>
+      </el-dialog>
     </main>
   </div>
 </template>
@@ -432,9 +558,11 @@ import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   Timer, Calendar, Clock, Location, LocationFilled, InfoFilled, User,
-  WarningFilled, RefreshRight, Warning, Loading, Check, CircleCheckFilled, CopyDocument, FullScreen
+  WarningFilled, RefreshRight, Warning, Loading, Check, CircleCheckFilled, CircleCloseFilled, CopyDocument, FullScreen
 } from '@element-plus/icons-vue';
 import dayjs from 'dayjs';
+import { copyToClipboard } from '@/utils/clipboard';
+import { describeError } from '@/utils/error';
 import {
   getPublicExamInfo, joinExam, getMyAttempt, retryLocation,
   heartbeatAttempt, submitExam, ackMessage, requestDeviceUnlock,
@@ -492,6 +620,46 @@ const currentWarningMessage = ref<{
   violationCount?: number;
   title?: string;
 } | null>(null);
+
+// S5-frontend State: Submit Error & Retry Modal
+const submitErrorModalVisible = ref(false);
+const isSubmitting = ref(false);
+const submitRetryCount = ref(0);
+const maxSubmitRetries = 5;
+const retryCountdown = ref(0);
+let retryCountdownTimer: any = null;
+const lastSubmitReason = ref('MANUAL');
+const submitErrorDetails = ref<{
+  message: string;
+  code?: string;
+  errorId?: string;
+  hint?: string;
+  status?: number;
+}>({ message: '' });
+
+// S7 State: Termination Notice Modal
+interface TerminationInfo {
+  visible: boolean;
+  reason: string;
+  title: string;
+  description: string;
+  actor: string;
+  timestamp: string;
+  isSubmitting: boolean;
+  autoRedirectSeconds: number;
+}
+
+const terminationModal = ref<TerminationInfo>({
+  visible: false,
+  reason: '',
+  title: '',
+  description: '',
+  actor: '',
+  timestamp: '',
+  isSubmitting: false,
+  autoRedirectSeconds: 3,
+});
+let terminationRedirectTimer: any = null;
 
 const isTaking = computed(() => currentStep.value === 'taking');
 const activeAttemptToken = computed(() => sessionStorage.getItem('attemptToken') || '');
@@ -562,14 +730,11 @@ function handleSocketEvent(event: ExamSocketEnvelope) {
     ElMessage.success('Bài thi đã chính thức bắt đầu!');
     fetchAttempt();
   } else if (event.type === 'EXAM_ENDED') {
-    ElMessage.warning('Bài thi đã kết thúc. Đang tự động nộp bài...');
-    doSubmit('EXAM_ENDED');
+    handleExamTermination('EXAM_ENDED', 'Giảng viên chủ nhiệm phòng thi');
   } else if (event.type === 'FORCE_SUBMIT') {
     const reason = event.data?.reason || 'FORCED_BY_TEACHER';
-    ElMessage.error(reason === 'VIOLATION_LIMIT'
-      ? 'Bạn đã vượt quá số lần vi phạm cho phép. Bài thi tự động bị thu nộp!'
-      : 'Giảng viên đã ép nộp bài của bạn.');
-    doSubmit(reason);
+    const actor = event.data?.teacherName || (reason === 'VIOLATION_LIMIT' ? 'Hệ thống giám sát tự động' : 'Giám thị phòng thi');
+    handleExamTermination(reason, actor);
   } else if (event.type === 'WARNING') {
     currentWarningMessage.value = {
       messageId: event.data?.messageId,
@@ -678,7 +843,7 @@ async function handleJoin() {
     if (err?.code === 'DEVICE_CONFLICT_SESSION' || err?.status === 409) {
       deviceConflictDetected.value = true;
     }
-    ElMessage.error(err.message || 'Không thể vào phòng thi');
+    ElMessage.error(describeError(err, 'Vào thi').formatted);
   } finally {
     joining.value = false;
   }
@@ -696,7 +861,7 @@ async function handleRequestDeviceUnlock() {
     });
     ElMessage.success(res.message || 'Đã gửi yêu cầu đổi thiết bị cho giám thị. Sau khi giám thị bấm Duyệt, hãy bấm Vào phòng thi lại!');
   } catch (err: any) {
-    ElMessage.error(err.message || 'Không gửi được yêu cầu đổi máy');
+    ElMessage.error(describeError(err, 'Đổi thiết bị').formatted);
   } finally {
     requestingUnlock.value = false;
   }
@@ -721,7 +886,7 @@ async function handleRetryLocation() {
       }
       routeToStep(res.status);
     } catch (err: any) {
-      ElMessage.error(err.message || 'Lỗi khi gửi toạ độ');
+      ElMessage.error(describeError(err, 'Gửi toạ độ').formatted);
     } finally {
       retryingGps.value = false;
     }
@@ -801,8 +966,7 @@ function setupTaking() {
       timeLeftSeconds.value--;
     }
     if (timeLeftSeconds.value === 0) {
-      ElMessage.warning('Hết thời gian làm bài! Đang tự động nộp bài...');
-      doSubmit('TIME_UP');
+      handleExamTermination('TIME_UP', 'Đồng hồ máy chủ phòng thi');
     }
   }, 1000);
 
@@ -816,6 +980,12 @@ function setupTaking() {
       }
       if (hb?.expiresAt && attemptInfo.value) {
         attemptInfo.value.expiresAt = hb.expiresAt;
+      }
+      // S5.5 & S7: Khi hết thời gian hoặc server đã tự nộp / giáo viên ép nộp -> kích hoạt modal thông báo rõ ràng
+      if (hb?.status && hb.status !== 'IN_PROGRESS' && currentStep.value === 'taking') {
+        if (!terminationModal.value.visible) {
+          handleExamTermination(hb.status === 'SUBMITTED' ? 'TIME_UP' : 'EXAM_ENDED', 'Hệ thống máy chủ');
+        }
       }
     } catch (e) {
       console.warn('Heartbeat error:', e);
@@ -922,26 +1092,201 @@ function promptSubmit() {
 }
 
 async function doSubmit(reason = 'MANUAL') {
-  if (timerInterval) clearInterval(timerInterval);
-  if (heartbeatInterval) clearInterval(heartbeatInterval);
+  lastSubmitReason.value = reason;
+  if (isSubmitting.value) return;
+  isSubmitting.value = true;
 
   try {
     await flushAllPending();
     const allAnswers = buildAllAnswersPayload();
     const res = await submitExam({ reason, answers: allAnswers });
+
+    // S5.1: CHỈ dừng timer / heartbeat / outbox SAU KHI nhận response thành công từ POST /submit
+    if (timerInterval) clearInterval(timerInterval);
+    if (heartbeatInterval) clearInterval(heartbeatInterval);
     clearOutboxStorage();
+    if (retryCountdownTimer) clearInterval(retryCountdownTimer);
+
     submitResponse.value = res;
+    submitErrorModalVisible.value = false;
     currentStep.value = 'done';
     ElMessage.success('Đã nộp bài thi thành công!');
   } catch (err: any) {
-    ElMessage.error(err.message || 'Lỗi khi nộp bài');
+    console.error('doSubmit error:', err);
+
+    // S5.6: Báo lỗi client-side lên GV qua kênh sự kiện
+    try {
+      logAction('SUBMIT_FAILED', {
+        reason,
+        code: err.code || 'NETWORK_ERROR',
+        error: err.message || 'Lỗi nộp bài',
+        status: err.status || 500,
+        answeredCount: answeredCount.value
+      });
+    } catch {
+      // ignore
+    }
+
+    // Nếu bài thi thực tế đã SUBMITTED trên server (409 STATE_INVALID do đã commit trước đó)
+    if (err.status === 409 || err.code === 'STATE_INVALID') {
+      try {
+        const hb = await heartbeatAttempt();
+        if (hb?.status === 'SUBMITTED') {
+          if (timerInterval) clearInterval(timerInterval);
+          if (heartbeatInterval) clearInterval(heartbeatInterval);
+          clearOutboxStorage();
+          if (retryCountdownTimer) clearInterval(retryCountdownTimer);
+          submitErrorModalVisible.value = false;
+          if (!submitResponse.value) {
+            submitResponse.value = {
+              attemptId: attemptInfo.value?.id || 0,
+              status: 'SUBMITTED',
+              submittedAt: hb.serverNow || dayjs().toISOString(),
+              submitReason: reason,
+              lookupCode: attemptInfo.value?.studentCode ? `EX-${attemptInfo.value.studentCode}` : 'EX-COMPLETED',
+              totalQuestions: questions.value.length || 0,
+              message: 'Bài thi đã được ghi nhận nộp thành công trên hệ thống.'
+            };
+          }
+          currentStep.value = 'done';
+          ElMessage.success('Đã nộp bài thi thành công!');
+          return;
+        }
+      } catch {
+        // Tiếp tục hiển thị modal lỗi nếu không xác minh được
+      }
+    }
+
+    // S6: Dùng describeError để phân tích chi tiết lỗi
+    const desc = describeError(err, 'Nộp bài thi');
+    submitErrorDetails.value = {
+      message: desc.message,
+      code: desc.code,
+      errorId: desc.errorId,
+      hint: desc.hint,
+      status: desc.status
+    };
+
+    submitErrorModalVisible.value = true;
+
+    // S5.2: Tự động thử lại luỹ tiến (2s, 4s, 8s, 16s...) tối đa maxSubmitRetries lần
+    if (submitRetryCount.value < maxSubmitRetries) {
+      submitRetryCount.value++;
+      const delay = Math.min(Math.pow(2, submitRetryCount.value), 16);
+      retryCountdown.value = delay;
+
+      if (retryCountdownTimer) clearInterval(retryCountdownTimer);
+      retryCountdownTimer = setInterval(() => {
+        if (retryCountdown.value > 1) {
+          retryCountdown.value--;
+        } else {
+          clearInterval(retryCountdownTimer);
+          retryCountdown.value = 0;
+          doSubmit(lastSubmitReason.value);
+        }
+      }, 1000);
+    }
+  } finally {
+    isSubmitting.value = false;
   }
 }
 
-function copyLookupCode() {
+function handleManualRetrySubmit() {
+  if (retryCountdownTimer) clearInterval(retryCountdownTimer);
+  retryCountdown.value = 0;
+  doSubmit(lastSubmitReason.value);
+}
+
+// S7: Unified Exam Termination Handler (GV ép nộp, vi phạm quá số lần, GV kết thúc, hết giờ)
+async function handleExamTermination(reason: string, actorName?: string) {
+  if (currentStep.value === 'done') return;
+
+  let title = 'KẾT THÚC LƯỢT THI';
+  let desc = 'Lượt thi của bạn đã kết thúc. Đang tiến hành nộp bài làm lên máy chủ.';
+  let actor = actorName || 'Hệ thống phòng thi';
+
+  if (reason === 'FORCED_BY_TEACHER') {
+    title = 'GIẢNG VIÊN ĐÃ ÉP NỘP BÀI THI';
+    desc = 'Lượt thi của bạn đã được Giám thị yêu cầu thu nộp trực tiếp từ màn hình giám sát phòng thi.';
+    actor = actorName || 'Giám thị phòng thi';
+  } else if (reason === 'VIOLATION_LIMIT') {
+    title = 'THU NỘP BÀI DO VI PHẠM QUY CHẾ';
+    desc = 'Hệ thống giám sát ghi nhận bạn đã vượt quá số lần vi phạm quy chế thi cho phép. Bài thi tự động bị thu nộp.';
+    actor = 'Hệ thống giám sát tự động';
+  } else if (reason === 'EXAM_ENDED') {
+    title = 'CA THI ĐÃ CHÍNH THỨC KẾT THÚC';
+    desc = 'Giảng viên đã kết thúc ca thi cho tất cả thí sinh trong phòng. Toàn bộ bài làm của bạn đang được nộp lên máy chủ.';
+    actor = actorName || 'Giảng viên phụ trách phòng thi';
+  } else if (reason === 'TIME_UP') {
+    title = 'HẾT THỜI GIAN LÀM BÀI';
+    desc = 'Thời gian làm bài đã hết theo quy định. Hệ thống đang tự động thu và nộp toàn bộ bài làm của bạn.';
+    actor = 'Đồng hồ máy chủ phòng thi';
+  }
+
+  terminationModal.value = {
+    visible: true,
+    reason,
+    title,
+    description: desc,
+    actor,
+    timestamp: dayjs().format('HH:mm:ss DD/MM/YYYY'),
+    isSubmitting: true,
+    autoRedirectSeconds: 3,
+  };
+
+  try {
+    await doSubmit(reason);
+  } finally {
+    terminationModal.value.isSubmitting = false;
+    // Bắt đầu đếm ngược tự chuyển trang sang 'done'
+    if (terminationRedirectTimer) clearInterval(terminationRedirectTimer);
+    terminationModal.value.autoRedirectSeconds = 3;
+    terminationRedirectTimer = setInterval(() => {
+      if (terminationModal.value.autoRedirectSeconds > 1) {
+        terminationModal.value.autoRedirectSeconds--;
+      } else {
+        confirmTerminationRedirect();
+      }
+    }, 1000);
+  }
+}
+
+function confirmTerminationRedirect() {
+  if (terminationRedirectTimer) clearInterval(terminationRedirectTimer);
+  terminationModal.value.visible = false;
+  currentStep.value = 'done';
+}
+
+async function copySubmitErrorInfo() {
+  const text = [
+    `=== THÔNG TIN BÁO LỖI NỘP BÀI THI ===`,
+    `Họ tên: ${attemptInfo.value?.fullName || fullName.value || 'N/A'}`,
+    `MSSV: ${studentCode.value || attemptInfo.value?.studentCode || 'N/A'}`,
+    `Mã lượt thi: ${attemptInfo.value?.id || 'N/A'}`,
+    `Mã đề thi: ${examInfo.value?.id || 'N/A'}`,
+    `Mã lỗi: ${submitErrorDetails.value.code || 'UNKNOWN'}`,
+    `Mã vết (Error ID): ${submitErrorDetails.value.errorId || 'N/A'}`,
+    `HTTP Status: ${submitErrorDetails.value.status || 'N/A'}`,
+    `Thông báo lỗi: ${submitErrorDetails.value.message}`,
+    `Thời gian: ${dayjs().format('YYYY-MM-DD HH:mm:ss')}`
+  ].join('\n');
+
+  const ok = await copyToClipboard(text);
+  if (ok) {
+    ElMessage.success('Đã sao chép thông tin lỗi vào bộ nhớ tạm!');
+  } else {
+    ElMessage.warning('Không thể tự động sao chép. Vui lòng chụp lại màn hình thông báo!');
+  }
+}
+
+async function copyLookupCode() {
   if (submitResponse.value?.lookupCode) {
-    navigator.clipboard.writeText(submitResponse.value.lookupCode);
-    ElMessage.success('Đã sao chép mã biên nhận!');
+    const ok = await copyToClipboard(submitResponse.value.lookupCode);
+    if (ok) {
+      ElMessage.success('Đã sao chép mã biên nhận!');
+    } else {
+      ElMessage.warning(`Mã biên nhận: ${submitResponse.value.lookupCode}`);
+    }
   }
 }
 
@@ -980,13 +1325,15 @@ onMounted(async () => {
       }
     }
   } catch (err: any) {
-    ElMessage.error(err.message || 'Không tìm thấy thông tin bài thi');
+    ElMessage.error(describeError(err, 'Tải thông tin bài thi').formatted);
   }
 });
 
 onUnmounted(() => {
   if (timerInterval) clearInterval(timerInterval);
   if (heartbeatInterval) clearInterval(heartbeatInterval);
+  if (retryCountdownTimer) clearInterval(retryCountdownTimer);
+  if (terminationRedirectTimer) clearInterval(terminationRedirectTimer);
   stopLobbyPolling();
   disconnectSocket();
 });
@@ -1833,6 +2180,259 @@ onUnmounted(() => {
   .enter-fs-btn {
     width: 100%;
     font-weight: 700;
+  }
+}
+
+:deep(.submit-error-dialog) {
+  border-radius: 14px;
+  overflow: hidden;
+
+  .el-dialog__header {
+    background: #fef2f2;
+    padding: 16px 20px;
+    margin-right: 0;
+    border-bottom: 1px solid #fee2e2;
+
+    .el-dialog__title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #b91c1c;
+      letter-spacing: 0.3px;
+    }
+  }
+
+  .submit-error-dialog-body {
+    display: flex;
+    gap: 16px;
+    padding: 10px 0;
+
+    .err-big-icon {
+      font-size: 44px;
+      color: #ef4444;
+      flex-shrink: 0;
+    }
+
+    .error-dialog-content {
+      flex: 1;
+
+      .error-title {
+        font-size: 16px;
+        font-weight: 700;
+        color: #1e293b;
+        margin: 0 0 6px;
+      }
+
+      .error-desc {
+        font-size: 14px;
+        color: #475569;
+        line-height: 1.5;
+        margin: 0 0 12px;
+      }
+
+      .error-meta-box {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-bottom: 12px;
+        font-size: 13px;
+
+        .meta-row {
+          display: flex;
+          gap: 8px;
+          margin-bottom: 4px;
+          &:last-child {
+            margin-bottom: 0;
+          }
+
+          .meta-label {
+            color: #64748b;
+            font-weight: 600;
+            min-width: 80px;
+          }
+
+          .meta-value {
+            color: #1e293b;
+            word-break: break-all;
+            &.font-mono {
+              font-family: monospace;
+              color: #dc2626;
+              font-weight: 600;
+            }
+          }
+
+          &.hint-row {
+            margin-top: 6px;
+            padding-top: 6px;
+            border-top: 1px dashed #e2e8f0;
+            .meta-label {
+              color: #0284c7;
+            }
+            .meta-value {
+              color: #0369a1;
+            }
+          }
+        }
+      }
+
+      .retry-countdown-alert {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        background: #eff6ff;
+        color: #1d4ed8;
+        border-radius: 6px;
+        font-size: 13px;
+        border: 1px solid #dbeafe;
+      }
+
+      .max-retry-alert {
+        padding: 8px 12px;
+        background: #fef2f2;
+        color: #991b1b;
+        border-radius: 6px;
+        font-size: 13px;
+        border: 1px solid #fee2e2;
+        line-height: 1.4;
+      }
+    }
+  }
+
+  .submit-error-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+    width: 100%;
+  }
+}
+
+:deep(.termination-dialog) {
+  border-radius: 14px;
+  overflow: hidden;
+
+  .el-dialog__header {
+    background: #fff7ed;
+    padding: 16px 20px;
+    margin-right: 0;
+    border-bottom: 1px solid #fed7aa;
+
+    .el-dialog__title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #c2410c;
+      letter-spacing: 0.3px;
+    }
+  }
+
+  .termination-dialog-body {
+    display: flex;
+    gap: 16px;
+    padding: 10px 0;
+
+    .term-big-icon {
+      font-size: 44px;
+      flex-shrink: 0;
+      &.icon-danger {
+        color: #ef4444;
+      }
+      &.icon-warning {
+        color: #f97316;
+      }
+    }
+
+    .term-dialog-content {
+      flex: 1;
+
+      .term-heading {
+        font-size: 16px;
+        font-weight: 700;
+        color: #1e293b;
+        margin: 0 0 6px;
+      }
+
+      .term-desc {
+        font-size: 14px;
+        color: #475569;
+        line-height: 1.5;
+        margin: 0 0 12px;
+      }
+
+      .term-meta-box {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-bottom: 12px;
+        font-size: 13px;
+
+        .meta-row {
+          display: flex;
+          gap: 8px;
+          margin-bottom: 4px;
+          &:last-child {
+            margin-bottom: 0;
+          }
+
+          .meta-label {
+            color: #64748b;
+            font-weight: 600;
+            min-width: 110px;
+          }
+
+          .meta-value {
+            color: #1e293b;
+            &.font-semibold {
+              font-weight: 600;
+            }
+            &.font-mono {
+              font-family: monospace;
+            }
+            &.text-xs {
+              font-size: 12px;
+              color: #64748b;
+            }
+          }
+        }
+      }
+
+      .submitting-status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        background: #eff6ff;
+        color: #1d4ed8;
+        border-radius: 6px;
+        font-size: 13px;
+        border: 1px solid #dbeafe;
+      }
+
+      .submitted-success-status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        background: #f0fdf4;
+        color: #15803d;
+        border-radius: 6px;
+        font-size: 13px;
+        border: 1px solid #bbf7d0;
+
+        .success-icon {
+          font-size: 16px;
+          color: #16a34a;
+        }
+      }
+    }
+  }
+
+  .termination-actions {
+    width: 100%;
+    .confirm-term-btn {
+      width: 100%;
+      font-weight: 700;
+    }
   }
 }
 </style>

@@ -23,8 +23,18 @@ public interface SubjectRepository extends JpaRepository<Subject, Long> {
 
     @Query("SELECT s FROM Subject s WHERE " +
            "(:facultyId IS NULL OR s.facultyId = :facultyId) AND " +
+           "(:credits IS NULL OR s.credits = :credits) AND " +
            "(:q IS NULL OR :q = '' OR LOWER(s.code) LIKE LOWER(CONCAT('%', :q, '%')) OR LOWER(s.name) LIKE LOWER(CONCAT('%', :q, '%')))")
-    Page<Subject> search(@Param("facultyId") Long facultyId, @Param("q") String q, Pageable pageable);
+    Page<Subject> search(@Param("facultyId") Long facultyId,
+                         @Param("credits") Integer credits,
+                         @Param("q") String q,
+                         Pageable pageable);
+
+    @Query("SELECT DISTINCT s.credits FROM Subject s WHERE (:facultyId IS NULL OR s.facultyId = :facultyId) ORDER BY s.credits ASC")
+    List<Integer> findFacetCredits(@Param("facultyId") Long facultyId);
+
+    @Query("SELECT DISTINCT s.facultyId FROM Subject s WHERE (:credits IS NULL OR s.credits = :credits)")
+    List<Long> findFacetFacultyIds(@Param("credits") Integer credits);
 
     List<Subject> findByFacultyIdOrderByNameAsc(Long facultyId);
 

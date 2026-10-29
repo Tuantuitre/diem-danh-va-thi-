@@ -31,15 +31,32 @@
         {{ cameraError }}
       </div>
 
+      <input
+        ref="fileInputRef"
+        type="file"
+        accept="image/*"
+        capture="user"
+        style="display: none"
+        @change="handleFileChange"
+      />
+
       <div class="camera-controls">
-        <el-button
-          v-if="!isCameraOpen"
-          type="primary"
-          plain
-          @click="openFrontCamera"
-        >
-          Bật Camera trước để chụp
-        </el-button>
+        <template v-if="!isCameraOpen">
+          <el-button
+            type="primary"
+            plain
+            @click="openFrontCamera"
+          >
+            Bật Camera trực tiếp
+          </el-button>
+          <el-button
+            type="warning"
+            plain
+            @click="triggerFileInput"
+          >
+            📷 Chụp bằng máy ảnh / Chọn ảnh
+          </el-button>
+        </template>
         <el-button
           v-else
           type="success"
@@ -65,12 +82,14 @@ const emit = defineEmits<{
 }>();
 
 const videoRef = ref<HTMLVideoElement | null>(null);
+const fileInputRef = ref<HTMLInputElement | null>(null);
 const {
   isCameraOpen,
   cameraError,
   capturedDataUrl,
   startCamera,
   captureFrame,
+  processImageFile,
   clearCapture,
 } = useFaceCapture();
 
@@ -85,6 +104,23 @@ watch(
 
 async function openFrontCamera() {
   await startCamera(videoRef.value);
+}
+
+function triggerFileInput() {
+  if (fileInputRef.value) {
+    fileInputRef.value.value = '';
+    fileInputRef.value.click();
+  }
+}
+
+async function handleFileChange(event: Event) {
+  const target = event.target as HTMLInputElement;
+  const file = target?.files?.[0];
+  if (!file) return;
+  const dataUrl = await processImageFile(file);
+  if (dataUrl) {
+    emit('update:modelValue', dataUrl);
+  }
 }
 
 function takeSnapshot() {

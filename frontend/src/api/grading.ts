@@ -138,6 +138,11 @@ export async function releaseResults(examId: number): Promise<any> {
   return res.data;
 }
 
+export async function regradeMcq(examId: number): Promise<{ regradedCount: number; message: string }> {
+  const res = await api.post(`/exams/${examId}/regrade-mcq`);
+  return res.data;
+}
+
 export async function exportExamReport(examId: number, format: 'xlsx' | 'docx' | 'pdf'): Promise<Blob> {
   const res = await api.get(`/exams/${examId}/export?format=${format}`, {
     responseType: 'blob',

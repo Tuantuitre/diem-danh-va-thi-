@@ -225,4 +225,12 @@ public class TeacherExamAttemptController {
     ) {
         return ResponseEntity.ok(examGradingService.toggleReleaseResults(id, currentUser.getId()));
     }
+
+    @PostMapping("/{id}/regrade-mcq")
+    public ResponseEntity<java.util.Map<String, Object>> regradeMcq(
+            @PathVariable Long id,
+            @AuthenticationPrincipal CurrentUser currentUser
+    ) {
+        return ResponseEntity.ok(examGradingService.regradeMcq(id, currentUser.getId()));
+    }
 }

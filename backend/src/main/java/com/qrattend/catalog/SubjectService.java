@@ -26,8 +26,8 @@ public class SubjectService {
     private final TeachingFacultyService teachingFacultyService;
 
     @Transactional(readOnly = true)
-    public PageResponse<SubjectDto> getSubjects(Long facultyId, String q, Pageable pageable) {
-        Page<Subject> page = subjectRepository.search(facultyId, q, pageable);
+    public PageResponse<SubjectDto> getSubjects(Long facultyId, Integer credits, String q, Pageable pageable) {
+        Page<Subject> page = subjectRepository.search(facultyId, credits, q, pageable);
         Map<Long, Faculty> facultyMap = new HashMap<>();
         List<SubjectDto> dtoList = page.getContent().stream()
                 .map(s -> {

@@ -25,6 +25,8 @@ public class ClassGroupDto {
     private LocalDateTime completedAt;
     /** Các học kỳ mà lớp này có lớp học phần (mới nhất trước). */
     private java.util.List<String> terms;
+    /** Các môn học mà giảng viên phụ trách trong lớp này. */
+    private java.util.List<FilterOptionDto> subjects;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 

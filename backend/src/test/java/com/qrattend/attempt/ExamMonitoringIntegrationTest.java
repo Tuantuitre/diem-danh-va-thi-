@@ -178,6 +178,7 @@ class ExamMonitoringIntegrationTest {
     private String joinAndStartExam() throws Exception {
         JoinExamRequest joinReq = JoinExamRequest.builder()
                 .studentCode(student1.getStudentCode())
+                .fullName(student1.getFullName())
                 .deviceId("device-monitor-01")
                 .build();
 
@@ -360,5 +361,56 @@ class ExamMonitoringIntegrationTest {
         att = examAttemptRepository.findById(att.getId()).orElseThrow();
         assertThat(att.getStatus()).isEqualTo("JOINED");
         assertThat(att.getSubmitReason()).isNull();
+    }
+
+    @Test
+    @DisplayName("S4 / T-S4: F5 x3 (PAGE_RELOAD) không tính vào vi phạm (violation_count = 0); TAB_HIDDEN thật tăng vi phạm")
+    void testPageReloadDoesNotCountAsViolation() throws Exception {
+        String token = joinAndStartExam();
+        ExamAttempt att = examAttemptRepository.findAll().get(0);
+        assertThat(att.getViolationCount()).isEqualTo(0);
+
+        // 1. Gửi sự kiện PAGE_RELOAD 3 lần liên tiếp (F5 x3)
+        for (int i = 1; i <= 3; i++) {
+            ClientEventDto reloadEv = ClientEventDto.builder()
+                    .type("PAGE_RELOAD")
+                    .severity("INFO")
+                    .meta("Tải lại trang bài thi lần " + i)
+                    .build();
+
+            mockMvc.perform(post("/api/v1/public/attempts/me/events")
+                            .header("X-Attempt-Token", token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(ExamEventBatchRequest.builder().events(List.of(reloadEv)).build())))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(1)))
+                    .andExpect(jsonPath("$[0].type").value("PAGE_RELOAD"))
+                    .andExpect(jsonPath("$[0].counted").value(false))
+                    .andExpect(jsonPath("$[0].severity").value("INFO"));
+        }
+
+        // Kiểm tra sau 3 lần reload: violation_count vẫn bằng 0
+        att = examAttemptRepository.findById(att.getId()).orElseThrow();
+        assertThat(att.getViolationCount()).isEqualTo(0);
+
+        // 2. Gửi sự kiện vi phạm thật (TAB_HIDDEN)
+        ClientEventDto tabHiddenEv = ClientEventDto.builder()
+                .type("TAB_HIDDEN")
+                .severity("WARN")
+                .meta("Chuyển tab hoặc ẩn trình duyệt")
+                .build();
+
+        mockMvc.perform(post("/api/v1/public/attempts/me/events")
+                        .header("X-Attempt-Token", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(ExamEventBatchRequest.builder().events(List.of(tabHiddenEv)).build())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].type").value("TAB_HIDDEN"))
+                .andExpect(jsonPath("$[0].counted").value(true));
+
+        // Kiểm tra sau TAB_HIDDEN: violation_count tăng lên 1
+        att = examAttemptRepository.findById(att.getId()).orElseThrow();
+        assertThat(att.getViolationCount()).isEqualTo(1);
     }
 }

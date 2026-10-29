@@ -90,6 +90,12 @@ public interface CourseSectionRepository extends JpaRepository<CourseSection, Lo
             @Param("subjectId") Long subjectId
     );
 
+    @Query("SELECT DISTINCT cs.classId, s.id, s.code, s.name " +
+           "FROM CourseSection cs, Subject s " +
+           "WHERE s.id = cs.subjectId AND cs.classId IN :classIds AND cs.teacherId = :teacherId " +
+           "ORDER BY s.code ASC")
+    List<Object[]> findSubjectsByClassIdsAndTeacherId(@Param("classIds") List<Long> classIds, @Param("teacherId") Long teacherId);
+
     /** Số lớp dạy của giảng viên thuộc từng khoa (khoa của lớp sinh hoạt). */
     @Query("SELECT cg.facultyId, COUNT(cs) FROM CourseSection cs, ClassGroup cg " +
            "WHERE cg.id = cs.classId AND cs.teacherId = :teacherId GROUP BY cg.facultyId")

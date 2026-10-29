@@ -311,6 +311,14 @@ public class SchemaPatch {
                         """);
             }
         });
+
+        // S11: student.cohort (Khóa tuyển sinh: K18 -> 18, 1..99)
+        runPatch("student.cohort", () -> {
+            if (!columnExists(jdbc, "student", "cohort")) {
+                jdbc.execute("ALTER TABLE student ADD COLUMN cohort SMALLINT NULL AFTER full_name");
+                log.info("Đã thêm cột student.cohort");
+            }
+        });
     }
 
     private static void runPatch(String name, Runnable action) {

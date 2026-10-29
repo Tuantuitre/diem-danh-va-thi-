@@ -1,11 +1,19 @@
 <template>
   <div class="rotating-qr-card">
+    <!-- Cảnh báo nếu URL nhúng trong QR không có HTTPS trên thiết bị thật (S1) -->
+    <div v-if="hasInsecureWarning && !devBypass" class="qr-insecure-alert">
+      <div class="alert-title">💡 Thông báo đường dẫn</div>
+      <p class="alert-desc">
+        Đang dùng mạng LAN: <code>{{ joinUrl }}</code>. Quét QR để vào thi trực tiếp. (Muốn dùng HTTPS để mở camera WebRTC, chạy <code>run-tunnel.bat</code>).
+      </p>
+    </div>
+
     <!-- Cảnh báo nếu URL nhúng trong QR đang trỏ localhost -->
-    <div v-if="qrUrlWarning" class="qr-localhost-warn">
-      <strong>⚠️ Cảnh báo địa chỉ QR:</strong> {{ qrUrlWarning }}
+    <div v-else-if="qrUrlWarning === 'QR_BASE_URL_LOCALHOST'" class="qr-localhost-warn">
+      <strong>⚠️ Cảnh báo địa chỉ QR:</strong> Đang dùng localhost
       <div class="warn-sub">
-        Điện thoại sinh viên quét mã localhost sẽ không mở được trang. Hãy chạy <code>run-tunnel.bat</code> hoặc cấu hình
-        <code>APP_PUBLIC_BASE_URL</code>.
+        Điện thoại sinh viên quét mã localhost sẽ không mở được trang. Hãy chạy <code>run-tunnel.bat</code> hoặc đặt biến môi trường
+        <code>PUBLIC_BASE_URL</code>.
       </div>
     </div>
 
@@ -32,6 +40,12 @@
         :show-text="false"
         status="success"
       />
+    </div>
+
+    <!-- Hiển thị link đầy đủ cạnh mã 6 số (S1) -->
+    <div v-if="joinUrl" class="join-link-box">
+      <div class="link-label">ĐƯỜNG DẪN TRỰC TIẾP CHO THÍ SINH:</div>
+      <a :href="joinUrl" target="_blank" class="link-url">{{ joinUrl }}</a>
     </div>
 
     <!-- Mã 6 số dự phòng hiển thị to rõ trên máy chiếu -->
@@ -126,7 +140,16 @@ const emit = defineEmits<{
 const qrDataUrl = ref<string>('');
 const countdownSec = ref<number>(props.rotateSeconds || 30);
 const projectorOpen = ref(false);
+const devBypass = ref(false);
 let tickTimer: number | null = null;
+
+const hasInsecureWarning = computed(() => {
+  if (props.qrUrlWarning === 'INSECURE_HTTP') return true;
+  if (!props.joinUrl) return false;
+  return props.joinUrl.startsWith('http://') &&
+    !props.joinUrl.includes('localhost') &&
+    !props.joinUrl.includes('127.0.0.1');
+});
 
 const originHost = computed(() => {
   try {

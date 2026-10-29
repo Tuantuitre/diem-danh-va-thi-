@@ -13,8 +13,23 @@
     </PageHeader>
 
     <div class="content-body">
-      <!-- Bộ lọc đa chiều: lớp ↔ học kỳ ↔ môn học -->
+      <!-- Bộ lọc đa chiều: khóa → lớp ↔ học kỳ ↔ môn học -->
       <div class="filter-bar">
+        <el-select
+          v-model="filters.cohort"
+          placeholder="Khóa"
+          clearable
+          style="width: 170px"
+          no-data-text="Không có khóa phù hợp"
+          @change="schedule"
+        >
+          <el-option
+            v-for="co in options.cohorts || []"
+            :key="co.id"
+            :label="co.name"
+            :value="co.id"
+          />
+        </el-select>
         <el-select
           v-model="filters.classId"
           placeholder="Lớp"
@@ -84,6 +99,12 @@
               <span class="code-badge">{{ row.studentCode }}</span>
             </template>
           </el-table-column>
+          <el-table-column prop="cohort" label="Khóa" width="90" align="center">
+            <template #default="{ row }">
+              <el-tag v-if="row.cohort" size="small" type="success">K{{ row.cohort }}</el-tag>
+              <span v-else class="text-secondary">—</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="fullName" label="Họ và tên" min-width="200">
             <template #default="{ row }">
               <span class="student-name">{{ row.fullName }}</span>
@@ -146,6 +167,15 @@
             v-model="form.fullName"
             placeholder="Ví dụ: Nguyễn Văn An..."
             maxlength="150"
+          />
+        </el-form-item>
+        <el-form-item label="Khóa (K)" prop="cohort">
+          <el-input-number
+            v-model="form.cohort"
+            :min="1"
+            :max="99"
+            placeholder="Ví dụ: 18 (K18)..."
+            style="width: 100%"
           />
         </el-form-item>
         <el-form-item label="Lớp dạy trực thuộc" prop="classId">
@@ -227,6 +257,7 @@ const form = ref({
   id: 0,
   studentCode: '',
   fullName: '',
+  cohort: undefined as number | undefined,
   email: '',
   phone: '',
   classId: undefined as number | undefined,
@@ -256,14 +287,16 @@ async function loadClasses() {
   }
 }
 
-// Lọc đa chiều: lớp ↔ học kỳ ↔ môn học (xem composables/useFacetFilters.ts)
+// Lọc đa chiều: khóa → lớp ↔ học kỳ ↔ môn học (xem composables/useFacetFilters.ts)
 const { filters, options, loading, hasActiveFilter, refresh, schedule, clearFilters } = useFacetFilters<{
+  cohort: number | undefined;
   classId: number | undefined;
   term: string | undefined;
   subjectId: number | undefined;
 }>({
-  initial: { classId: undefined, term: undefined, subjectId: undefined },
+  initial: { cohort: undefined, classId: undefined, term: undefined, subjectId: undefined },
   allowed: {
+    cohort: (o) => o.cohorts?.map((c) => c.id),
     classId: (o) => o.classes?.map((c) => c.id),
     term: (o) => o.terms,
     subjectId: (o) => o.subjects?.map((s) => s.id),
@@ -288,7 +321,7 @@ function handleSearch(q: string) {
 
 function openCreateDialog() {
   isEditing.value = false;
-  form.value = { id: 0, studentCode: '', fullName: '', email: '', phone: '', classId: undefined };
+  form.value = { id: 0, studentCode: '', fullName: '', cohort: undefined, email: '', phone: '', classId: undefined };
   dialogVisible.value = true;
 }
 
@@ -298,6 +331,7 @@ function openEditDialog(item: StudentItem) {
     id: item.id,
     studentCode: item.studentCode,
     fullName: item.fullName,
+    cohort: item.cohort,
     email: item.email || '',
     phone: item.phone || '',
     classId: item.classId,
@@ -314,6 +348,7 @@ async function saveStudent() {
       if (isEditing.value) {
         await catalogApi.updateStudent(form.value.id, {
           fullName: form.value.fullName,
+          cohort: form.value.cohort,
           email: form.value.email,
           phone: form.value.phone,
           classId: form.value.classId,
@@ -323,6 +358,7 @@ async function saveStudent() {
         await catalogApi.createStudent({
           studentCode: form.value.studentCode,
           fullName: form.value.fullName,
+          cohort: form.value.cohort,
           email: form.value.email,
           phone: form.value.phone,
           classId: form.value.classId,

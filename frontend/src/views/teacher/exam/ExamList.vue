@@ -503,6 +503,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
+import { copyToClipboard } from '@/utils/clipboard';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import StatCard from '@/components/ui/StatCard.vue';
@@ -804,10 +805,14 @@ async function openQrModal(exam: ExamDto) {
   }
 }
 
-function copyJoinUrl() {
+async function copyJoinUrl() {
   if (!qrInfo.value?.joinUrl) return;
-  navigator.clipboard.writeText(qrInfo.value.joinUrl);
-  ElMessage.success('Đã sao chép liên kết phòng thi');
+  const ok = await copyToClipboard(qrInfo.value.joinUrl);
+  if (ok) {
+    ElMessage.success('Đã sao chép liên kết phòng thi');
+  } else {
+    ElMessage.warning(`Liên kết: ${qrInfo.value.joinUrl}`);
+  }
 }
 
 async function handleDeleteExam(exam: ExamDto) {

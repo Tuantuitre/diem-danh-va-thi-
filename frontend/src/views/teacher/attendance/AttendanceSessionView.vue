@@ -672,8 +672,7 @@ const sessionMetaDescription = computed(() => {
 });
 
 const joinUrl = computed(() => {
-  if (!session.value?.qrToken) return '';
-  return `${window.location.origin}/a/${session.value.qrToken}`;
+  return qrDetails.value?.joinUrl || '';
 });
 
 const stats = computed(() => {

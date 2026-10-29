@@ -210,7 +210,7 @@ public class ManagerService {
 
             List<ExamAttempt> attempts = examAttemptRepository.findByExamId(exam.getId());
             for (ExamAttempt a : attempts) {
-                BigDecimal score = a.getTotalScore() != null ? a.getTotalScore() : BigDecimal.ZERO;
+                BigDecimal score = com.qrattend.common.ScoreResolver.resolveDisplayScore(a);
                 result.add(new ManagerDto.ExamResultItem(
                         a.getId(),
                         a.getStudentCode(),

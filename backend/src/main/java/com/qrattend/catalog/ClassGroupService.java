@@ -38,12 +38,29 @@ public class ClassGroupService {
         Page<ClassGroup> page = classGroupRepository.search(
                 facultyId, q, CatalogFilterService.blankToNull(term), subjectId, teacherId, pageable);
         Map<Long, Faculty> facultyMap = new HashMap<>();
+
+        List<Long> classIds = page.getContent().stream().map(ClassGroup::getId).toList();
+        Map<Long, List<FilterOptionDto>> subjectsMap = new HashMap<>();
+        if (!classIds.isEmpty() && teacherId != null) {
+            List<Object[]> rows = courseSectionRepository.findSubjectsByClassIdsAndTeacherId(classIds, teacherId);
+            for (Object[] row : rows) {
+                Long cId = ((Number) row[0]).longValue();
+                Long sId = ((Number) row[1]).longValue();
+                String sCode = (String) row[2];
+                String sName = (String) row[3];
+                subjectsMap.computeIfAbsent(cId, k -> new ArrayList<>())
+                        .add(new FilterOptionDto(sId, sCode, sName));
+            }
+        }
+
         List<ClassGroupDto> dtoList = page.getContent().stream()
                 .map(cg -> {
                     Faculty faculty = facultyMap.computeIfAbsent(cg.getFacultyId(),
                             id -> facultyRepository.findById(id).orElse(null));
                     long count = classStudentRepository.countByIdClassId(cg.getId());
-                    return withTerms(ClassGroupDto.from(cg, faculty, count));
+                    ClassGroupDto dto = withTerms(ClassGroupDto.from(cg, faculty, count));
+                    dto.setSubjects(subjectsMap.getOrDefault(cg.getId(), List.of()));
+                    return dto;
                 })
                 .toList();
         return PageResponse.of(dtoList, page.getNumber(), page.getSize(), page.getTotalElements());
@@ -316,6 +333,7 @@ public class ClassGroupService {
             int nameCol = 1;
             int emailCol = -1;
             int phoneCol = -1;
+            int cohortCol = -1;
             int startRow = 0;
 
             // Header detection
@@ -336,6 +354,8 @@ public class ClassGroupService {
                         emailCol = c;
                     } else if (val.contains("phone") || val.contains("sđt") || val.contains("điện thoại")) {
                         phoneCol = c;
+                    } else if (val.contains("khóa") || val.contains("khoá") || val.contains("cohort")) {
+                        cohortCol = c;
                     }
                 }
                 if (foundHeader) {
@@ -375,6 +395,17 @@ public class ClassGroupService {
 
                 String email = emailCol >= 0 && row.getCell(emailCol) != null ? getCellValueAsString(row.getCell(emailCol)).trim() : null;
                 String phone = phoneCol >= 0 && row.getCell(phoneCol) != null ? getCellValueAsString(row.getCell(phoneCol)).trim() : null;
+                Integer cohort = null;
+                if (cohortCol >= 0 && row.getCell(cohortCol) != null) {
+                    String rawCohort = getCellValueAsString(row.getCell(cohortCol)).trim();
+                    if (!rawCohort.isBlank()) {
+                        cohort = parseCohort(rawCohort);
+                        if (cohort == null) {
+                            errors.add(new ImportStudentsResponse.ImportRowError(displayRowNum, "Khóa '" + rawCohort + "' không hợp lệ (phải từ 1 đến 99 hoặc K1-K99)"));
+                            continue;
+                        }
+                    }
+                }
 
                 Optional<Student> opt = studentRepository.findByStudentCodeIgnoreCase(studentCode);
                 Student student;
@@ -383,6 +414,7 @@ public class ClassGroupService {
                     student.setFullName(fullName);
                     if (email != null && !email.isBlank()) student.setEmail(email);
                     if (phone != null && !phone.isBlank()) student.setPhone(phone);
+                    if (cohort != null) student.setCohort(cohort);
                     studentRepository.save(student);
                     updated++;
                 } else {
@@ -391,6 +423,7 @@ public class ClassGroupService {
                             .fullName(fullName)
                             .email(email != null && !email.isBlank() ? email : null)
                             .phone(phone != null && !phone.isBlank() ? phone : null)
+                            .cohort(cohort)
                             .build());
                     created++;
                 }
@@ -440,5 +473,17 @@ public class ClassGroupService {
             }
             default -> "";
         };
+    }
+
+    private Integer parseCohort(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String cleaned = raw.replaceAll("(?i)^k", "").trim();
+        try {
+            int val = Integer.parseInt(cleaned);
+            if (val >= 1 && val <= 99) {
+                return val;
+            }
+        } catch (NumberFormatException ignored) {}
+        return null;
     }
 }

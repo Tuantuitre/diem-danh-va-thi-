@@ -84,6 +84,53 @@ export function useFaceCapture() {
     return dataUrl;
   }
 
+  async function processImageFile(file: File): Promise<string | null> {
+    cameraError.value = null;
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 480;
+          let dstW = img.width;
+          let dstH = img.height;
+          if (dstW > maxDim || dstH > maxDim) {
+            if (dstW >= dstH) {
+              dstW = maxDim;
+              dstH = Math.round((img.height * maxDim) / img.width);
+            } else {
+              dstH = maxDim;
+              dstW = Math.round((img.width * maxDim) / img.height);
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = dstW;
+          canvas.height = dstH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, dstW, dstH);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
+          capturedDataUrl.value = dataUrl;
+          stopCamera();
+          resolve(dataUrl);
+        };
+        img.onerror = () => {
+          cameraError.value = 'Không thể đọc dữ liệu ảnh chụp.';
+          resolve(null);
+        };
+        img.src = e.target?.result as string;
+      };
+      reader.onerror = () => {
+        cameraError.value = 'Lỗi khi đọc file ảnh.';
+        resolve(null);
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   function clearCapture() {
     capturedDataUrl.value = null;
   }
@@ -108,6 +155,7 @@ export function useFaceCapture() {
     capturedDataUrl,
     startCamera,
     captureFrame,
+    processImageFile,
     clearCapture,
     stopCamera,
   };

@@ -113,10 +113,11 @@ public class ExamAttemptService {
 
     public JoinExamResponse joinExam(String tokenOrCode, JoinExamRequest request, String ipAddress, String userAgent) {
         rateLimitService.checkCheckInAllowed(ipAddress, tokenOrCode);
-        return TxRetry.execute(() -> doJoinExamTransactional(tokenOrCode, request, ipAddress, userAgent));
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        return TxRetry.execute(() -> tx.execute(status -> doJoinExamTransactional(tokenOrCode, request, ipAddress, userAgent)));
     }
 
-    @Transactional
     protected JoinExamResponse doJoinExamTransactional(String tokenOrCode, JoinExamRequest request, String ipAddress, String userAgent) {
         Exam exam = findExamByTokenOrCode(tokenOrCode);
 
@@ -451,10 +452,11 @@ public class ExamAttemptService {
         if (attempt == null) {
             throw new AppException(ErrorCode.UNAUTHORIZED, "Phiên làm bài không hợp lệ");
         }
-        return TxRetry.execute(() -> doSaveAnswerTransactional(attempt.getId(), questionId, req));
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        return TxRetry.execute(() -> tx.execute(status -> doSaveAnswerTransactional(attempt.getId(), questionId, req)));
     }
 
-    @Transactional
     protected SaveAnswerResponse doSaveAnswerTransactional(Long attemptId, Long questionId, SaveAnswerRequest req) {
         // R4.1 & R4.2: Pessimistic lock on exam_attempt first
         ExamAttempt attempt = examAttemptRepository.findByIdForUpdate(attemptId)
@@ -542,10 +544,11 @@ public class ExamAttemptService {
         if (attempt == null) {
             throw new AppException(ErrorCode.UNAUTHORIZED, "Phiên làm bài không hợp lệ");
         }
-        return TxRetry.execute(() -> doSubmitExamTransactional(attempt.getId(), reason, fallbackAnswers));
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        return TxRetry.execute(() -> tx.execute(status -> doSubmitExamTransactional(attempt.getId(), reason, fallbackAnswers)));
     }
 
-    @Transactional
     protected SubmitExamResponse doSubmitExamTransactional(Long attemptId, String reason, List<AnswerPayload> fallbackAnswers) {
         ExamAttempt attempt = examAttemptRepository.findByIdForUpdate(attemptId)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi"));

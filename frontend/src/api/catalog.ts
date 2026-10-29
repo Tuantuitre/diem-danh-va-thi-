@@ -36,6 +36,7 @@ export interface ClassGroupItem {
   schoolYear?: string;
   studentCount: number;
   terms?: string[];
+  subjects?: FilterOption[];
   /** TEACHING = Đang dạy · COMPLETED = Đã hoàn thành (không xoá được) */
   status: 'TEACHING' | 'COMPLETED';
   completedAt?: string | null;
@@ -72,6 +73,7 @@ export interface StudentItem {
   id: number;
   studentCode: string;
   fullName: string;
+  cohort?: number;
   email?: string;
   phone?: string;
   classId?: number;
@@ -119,6 +121,9 @@ export interface FilterOptions {
   terms?: string[];
   subjects?: FilterOption[];
   classes?: FilterOption[];
+  cohorts?: FilterOption[];
+  faculties?: FilterOption[];
+  credits?: number[];
 }
 
 export const catalogApi = {
@@ -195,8 +200,17 @@ export const catalogApi = {
   },
 
   // --- Subjects ---
-  getSubjects(params?: { facultyId?: number; q?: string; page?: number; size?: number }) {
-    return api.get<PageResult<SubjectItem>>('/subjects', { params });
+  getSubjects(
+    params?: { facultyId?: number; credits?: number; q?: string; page?: number; size?: number },
+    signal?: AbortSignal,
+  ) {
+    return api.get<PageResult<SubjectItem>>('/subjects', { params, signal });
+  },
+  getSubjectFilterOptions(
+    params: { facultyId?: number; credits?: number },
+    signal?: AbortSignal,
+  ) {
+    return api.get<FilterOptions>('/subjects/filter-options', { params, signal });
   },
   getAllSubjects(facultyId?: number) {
     return api.get<SubjectItem[]>('/subjects/all', { params: { facultyId } });
@@ -216,13 +230,13 @@ export const catalogApi = {
 
   // --- Students ---
   getStudents(
-    params?: { q?: string; classId?: number; term?: string; subjectId?: number; page?: number; size?: number },
+    params?: { q?: string; cohort?: number; classId?: number; term?: string; subjectId?: number; page?: number; size?: number },
     signal?: AbortSignal,
   ) {
     return api.get<PageResult<StudentItem>>('/students', { params, signal });
   },
   getStudentFilterOptions(
-    params: { classId?: number; term?: string; subjectId?: number },
+    params: { cohort?: number; classId?: number; term?: string; subjectId?: number },
     signal?: AbortSignal,
   ) {
     return api.get<FilterOptions>('/students/filter-options', { params, signal });
@@ -230,10 +244,10 @@ export const catalogApi = {
   getStudent(id: number) {
     return api.get<StudentItem>(`/students/${id}`);
   },
-  createStudent(data: { studentCode: string; fullName: string; email?: string; phone?: string; classId?: number }) {
+  createStudent(data: { studentCode: string; fullName: string; cohort?: number; email?: string; phone?: string; classId?: number }) {
     return api.post<StudentItem>('/students', data);
   },
-  updateStudent(id: number, data: { fullName: string; email?: string; phone?: string; classId?: number }) {
+  updateStudent(id: number, data: { fullName: string; cohort?: number; email?: string; phone?: string; classId?: number }) {
     return api.put<StudentItem>(`/students/${id}`, data);
   },
   deleteStudent(id: number) {

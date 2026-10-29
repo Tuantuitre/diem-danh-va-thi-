@@ -21,7 +21,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -47,6 +50,7 @@ public class AttendanceCheckInService {
     private final FaceService faceService;
     private final RateLimitService rateLimitService;
     private final AppProperties appProperties;
+    private final PlatformTransactionManager transactionManager;
 
     @Transactional(readOnly = true)
     public PublicSessionInfoResponse getPublicSessionInfo(String qrToken) {
@@ -87,10 +91,11 @@ public class AttendanceCheckInService {
             String userAgent
     ) {
         rateLimitService.checkCheckInAllowed(ipAddress, qrToken);
-        return TxRetry.execute(() -> doCheckInTransactional(qrToken, request, ipAddress, userAgent));
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return TxRetry.execute(() -> tx.execute(status -> doCheckInTransactional(qrToken, request, ipAddress, userAgent)));
     }
 
-    @Transactional
     protected CheckInResponse doCheckInTransactional(
             String qrToken,
             CheckInRequest request,

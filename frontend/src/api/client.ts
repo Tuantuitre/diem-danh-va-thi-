@@ -5,6 +5,9 @@ export interface ApiErrorResponse {
   status: number;
   code: string;
   message: string;
+  errorId?: string;
+  hint?: string;
+  path?: string;
   fieldErrors?: Array<{ field: string; message: string }>;
   extra?: Record<string, any>;
 }
@@ -52,12 +55,17 @@ api.interceptors.response.use(
     }
 
     const message = errorData?.message || error.message || 'Lỗi kết nối máy chủ';
+    const code = errorData?.code || (error.code === 'ECONNABORTED' ? 'TIMEOUT' : 'NETWORK_ERROR');
     return Promise.reject({
       status,
-      code: errorData?.code || 'NETWORK_ERROR',
+      code,
       message,
+      errorId: errorData?.errorId,
+      hint: errorData?.hint,
+      path: errorData?.path,
       fieldErrors: errorData?.fieldErrors,
       extra: errorData?.extra,
+      raw: error,
     });
   }
 );

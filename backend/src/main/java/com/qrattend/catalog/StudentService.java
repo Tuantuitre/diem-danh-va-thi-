@@ -22,10 +22,10 @@ public class StudentService {
     private final ClassStudentRepository classStudentRepository;
 
     @Transactional(readOnly = true)
-    public PageResponse<StudentDto> getStudents(String q, Long classId, String term, Long subjectId,
+    public PageResponse<StudentDto> getStudents(String q, Integer cohort, Long classId, String term, Long subjectId,
                                                 Long teacherId, Pageable pageable) {
         Page<Student> page = studentRepository.search(
-                q, classId, CatalogFilterService.blankToNull(term), subjectId, teacherId, pageable);
+                q, cohort, classId, CatalogFilterService.blankToNull(term), subjectId, teacherId, pageable);
         List<Long> studentIds = page.getContent().stream().map(Student::getId).toList();
         java.util.Map<Long, String> classMap = new java.util.HashMap<>();
         if (!studentIds.isEmpty()) {
@@ -71,6 +71,7 @@ public class StudentService {
                 .fullName(request.getFullName().trim())
                 .email(request.getEmail() != null ? request.getEmail().trim() : null)
                 .phone(request.getPhone() != null ? request.getPhone().trim() : null)
+                .cohort(request.getCohort())
                 .build();
 
         student = studentRepository.save(student);
@@ -96,6 +97,7 @@ public class StudentService {
         student.setFullName(request.getFullName().trim());
         student.setEmail(request.getEmail() != null ? request.getEmail().trim() : null);
         student.setPhone(request.getPhone() != null ? request.getPhone().trim() : null);
+        student.setCohort(request.getCohort());
 
         student = studentRepository.save(student);
 

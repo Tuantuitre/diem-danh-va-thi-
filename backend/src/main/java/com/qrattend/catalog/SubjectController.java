@@ -23,10 +23,12 @@ import java.util.List;
 public class SubjectController {
 
     private final SubjectService subjectService;
+    private final CatalogFilterService catalogFilterService;
 
     @GetMapping
     public ResponseEntity<PageResponse<SubjectDto>> getSubjects(
             @RequestParam(required = false) Long facultyId,
+            @RequestParam(required = false) Integer credits,
             @RequestParam(required = false) String q,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
@@ -35,7 +37,18 @@ public class SubjectController {
     ) {
         Sort sortObj = dir.equalsIgnoreCase("desc") ? Sort.by(sort).descending() : Sort.by(sort).ascending();
         Pageable pageable = PageRequest.of(Math.max(0, page), Math.min(100, Math.max(1, size)), sortObj);
-        return ResponseEntity.ok(subjectService.getSubjects(facultyId, q, pageable));
+        return ResponseEntity.ok(subjectService.getSubjects(facultyId, credits, q, pageable));
+    }
+
+    /** Lựa chọn còn hợp lệ của các ô lọc Khoa / Tín chỉ (S10). */
+    @GetMapping("/filter-options")
+    public ResponseEntity<com.qrattend.catalog.dto.FilterOptionsDto> getFilterOptions(
+            @RequestParam(required = false) Long facultyId,
+            @RequestParam(required = false) Integer credits,
+            @AuthenticationPrincipal CurrentUser currentUser
+    ) {
+        Long teacherId = currentUser != null ? currentUser.getId() : null;
+        return ResponseEntity.ok(catalogFilterService.subjectPageOptions(teacherId, facultyId, credits));
     }
 
     @GetMapping("/all")

@@ -266,3 +266,42 @@ Phản hồi `faceStatus`: `OK` \| `ENROLLED` \| `FACE_MISSING` \| `FACE_FAILED`
 | `/api/**` | `Cache-Control: no-store` | — |
 | Mọi API | phản hồi < 30 s (proxy cắt ~100 s) | — |
 
+## 11. Đợt S — Danh mục mã lỗi và thông điệp hiển thị (S6)
+
+Cấu trúc `ApiError` chuẩn phản hồi khi có lỗi:
+```json
+{
+  "timestamp": "2026-10-29T18:30:00.000",
+  "status": 500,
+  "code": "DATABASE_ERROR",
+  "message": "Lỗi xử lý nộp bài thi trong cơ sở dữ liệu",
+  "errorId": "a1b2c3d4",
+  "hint": "Vui lòng bấm Thử lại hoặc sao chép mã lỗi kèm mã vết (a1b2c3d4) báo cho Giám thị / Quản trị viên để kiểm tra.",
+  "path": "/api/v1/attempts/me/submit"
+}
+```
+
+### Bảng danh mục mã lỗi và thông điệp hiển thị
+
+| Mã lỗi (`code`) | HTTP | Thông điệp Sinh viên thấy | Thông điệp Giảng viên thấy | Gợi ý xử lý (`hint`) |
+|---|---|---|---|---|
+| `VALIDATION_ERROR` | 400 | Dữ liệu không hợp lệ | Dữ liệu gửi lên không đúng định dạng hoặc thiếu trường | Kiểm tra lại các ô nhập liệu |
+| `UNAUTHORIZED` | 401 | Chưa xác thực hoặc phiên đã hết hạn | Phiên làm việc đã hết hạn | Đăng nhập lại để tiếp tục |
+| `FORBIDDEN` | 403 | Không có quyền thực hiện thao tác này | Tài khoản không có quyền trên tài nguyên | Liên hệ Quản trị viên hoặc Giám thị |
+| `NOT_FOUND` | 404 | Không tìm thấy phòng hoặc tài nguyên | Không tìm thấy bản ghi yêu cầu | Kiểm tra lại mã phòng hoặc đường dẫn |
+| `CONFLICT` | 409 | Dữ liệu vừa được cập nhật bởi thao tác khác | Xung đột cập nhật dữ liệu đồng thời | Làm mới trang để lấy dữ liệu mới nhất |
+| `STATE_INVALID` | 409 | Trạng thái bài thi/buổi điểm danh không hợp lệ | Trạng thái bản ghi không cho phép thực hiện thao tác | Tải lại trang để kiểm tra trạng thái mới nhất |
+| `EXAM_NOT_OPEN` | 400 | Bài thi chưa mở hoặc đã kết thúc | Bài thi không ở trạng thái RUNNING | Chờ giảng viên bấm Bắt đầu bài thi |
+| `EXAM_BANNED` | 403 | Sinh viên bị cấm thi | Sinh viên vượt ngưỡng vắng quy định | Liên hệ giảng viên phụ trách môn học |
+| `EXAM_LATE_ENTRY` | 403 | Đã hết thời gian cho phép vào thi muộn | Thí sinh vào sau thời hạn cho phép | Giám thị có thể gia hạn hoặc can thiệp nếu cần |
+| `ENTRY_DENIED` | 403 | Yêu cầu vào phòng thi đã bị từ chối | Giảng viên đã từ chối lượt thi này | Hỏi trực tiếp Giám thị tại phòng thi |
+| `TIME_UP` | 400 | Thời gian làm bài đã kết thúc | Bài thi đã hết hạn làm bài | Hệ thống đang tự động thu bài |
+| `IDENTITY_MISMATCH`| 422 | Thông tin không khớp danh sách lớp | MSSV hoặc họ tên không trùng khớp | Nhập chính xác Họ tên và MSSV theo danh sách |
+| `JOIN_CODE_INVALID`| 404 | Mã không đúng hoặc phòng đã đóng | Mã tham gia 6 số không hợp lệ | Kiểm tra lại mã số trên bảng/máy chiếu |
+| `DEVICE_NOT_ALLOWED`| 403 | Buổi này yêu cầu dùng điện thoại | Chính sách phòng thi không cho phép Desktop | Chuyển sang dùng trình duyệt trên điện thoại |
+| `RATE_LIMITED` | 429 | Thao tác quá nhanh, vui lòng thử lại sau | Yêu cầu vượt ngưỡng tần suất (Rate limit) | Đợi vài giây rồi thực hiện lại |
+| `DATABASE_ERROR` | 500 | Lỗi thao tác cơ sở dữ liệu trên máy chủ | Lỗi DB/Transaction/Deadlock tại endpoint | Sao chép mã lỗi kèm mã vết (Error ID) gửi Giám thị |
+| `SERVER_BUSY` | 503 | Hệ thống đang bận, đang tự thử lại... | Cơ sở dữ liệu đang có tranh chấp khóa | Hệ thống tự động thử lại sau 1 giây |
+| `INTERNAL_ERROR` | 500 | Đã xảy ra lỗi nội bộ trên máy chủ | Ngoại lệ chưa kiểm soát trên backend | Báo cho Quản trị viên kèm mã vết (Error ID) |
+
+

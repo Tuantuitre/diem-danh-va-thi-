@@ -59,8 +59,13 @@
 
       <!-- Main Display -->
       <div class="view-container" v-loading="loading">
+        <!-- Skeleton when initial loading (S13) -->
+        <div v-if="loading && isDataEmpty" style="padding: 24px; background: white; border-radius: 8px;">
+          <el-skeleton :rows="8" animated />
+        </div>
+
         <!-- 1. TREE VIEW -->
-        <div v-if="viewMode === 'tree'" class="tree-wrapper">
+        <div v-else-if="viewMode === 'tree'" class="tree-wrapper">
           <el-tree
             v-if="treeData.length > 0"
             :data="treeData"
@@ -257,7 +262,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, computed, watch, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Grid, Menu, Refresh } from '@element-plus/icons-vue';
@@ -287,6 +292,18 @@ const examFlatData = ref<ExamHistoryItemDto[]>([]);
 const attendanceFlatData = ref<AttendanceHistoryItemDto[]>([]);
 
 let debounceTimeout: any = null;
+let currentRequestId = 0;
+
+const isDataEmpty = computed(() => {
+  if (viewMode.value === 'tree') return treeData.value.length === 0;
+  if (activeTab.value === 'EXAMS') return examFlatData.value.length === 0;
+  return attendanceFlatData.value.length === 0;
+});
+
+// S13: Tự động tải lại dữ liệu khi chuyển đổi giữa chế độ Cây và Bảng
+watch(viewMode, () => {
+  loadData();
+});
 
 function debouncedSearch() {
   clearTimeout(debounceTimeout);
@@ -306,6 +323,7 @@ function resetFilters() {
 }
 
 async function loadData() {
+  const reqId = ++currentRequestId;
   loading.value = true;
   const from = dateRange.value ? dateRange.value[0] : undefined;
   const to = dateRange.value ? dateRange.value[1] : undefined;
@@ -314,21 +332,29 @@ async function loadData() {
   try {
     if (activeTab.value === 'EXAMS') {
       if (viewMode.value === 'tree') {
-        treeData.value = await getExamHistoryTree({ from, to, q });
+        const res = await getExamHistoryTree({ from, to, q });
+        if (reqId === currentRequestId) treeData.value = res;
       } else {
-        examFlatData.value = await getExamHistoryFlat({ from, to, q });
+        const res = await getExamHistoryFlat({ from, to, q });
+        if (reqId === currentRequestId) examFlatData.value = res;
       }
     } else {
       if (viewMode.value === 'tree') {
-        treeData.value = await getAttendanceHistoryTree({ from, to, q });
+        const res = await getAttendanceHistoryTree({ from, to, q });
+        if (reqId === currentRequestId) treeData.value = res;
       } else {
-        attendanceFlatData.value = await getAttendanceHistoryFlat({ from, to, q });
+        const res = await getAttendanceHistoryFlat({ from, to, q });
+        if (reqId === currentRequestId) attendanceFlatData.value = res;
       }
     }
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || 'Không thể tải dữ liệu lịch sử');
+    if (reqId === currentRequestId) {
+      ElMessage.error(err.response?.data?.message || 'Không thể tải dữ liệu lịch sử');
+    }
   } finally {
-    loading.value = false;
+    if (reqId === currentRequestId) {
+      loading.value = false;
+    }
   }
 }
 

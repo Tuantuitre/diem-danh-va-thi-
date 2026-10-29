@@ -34,6 +34,15 @@ public class PublicExamController {
         private String captureNonce;
     }
 
+    @Getter
+    @Setter
+    public static class ClientErrorRequest {
+        private String errorType;
+        private String errorCode;
+        private String message;
+        private String meta;
+    }
+
     @GetMapping("/exams/{tokenOrCode}")
     public ResponseEntity<PublicExamInfoDto> getPublicExamInfo(@PathVariable String tokenOrCode) {
         return ResponseEntity.ok(examAttemptService.getPublicExamInfo(tokenOrCode));
@@ -135,6 +144,18 @@ public class PublicExamController {
         ExamAttempt attempt = (ExamAttempt) request.getAttribute(AttemptTokenFilter.ATTEMPT_ATTR);
         java.util.List<ClientEventDto> events = batchRequest != null ? batchRequest.getEvents() : java.util.Collections.emptyList();
         return ResponseEntity.ok(examMonitoringService.logEvents(attempt, events));
+    }
+
+    @PostMapping("/attempts/me/client-error")
+    public ResponseEntity<Void> logClientError(
+            @RequestBody ClientErrorRequest errReq,
+            HttpServletRequest request
+    ) {
+        ExamAttempt attempt = (ExamAttempt) request.getAttribute(AttemptTokenFilter.ATTEMPT_ATTR);
+        if (errReq != null) {
+            examMonitoringService.logClientError(attempt, errReq.getErrorType(), errReq.getErrorCode(), errReq.getMessage(), errReq.getMeta());
+        }
+        return ResponseEntity.ok().build();
     }
 
     @PostMapping("/attempts/me/messages/{messageId}/ack")

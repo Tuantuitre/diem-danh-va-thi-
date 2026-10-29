@@ -143,19 +143,21 @@ public class ReportService {
         List<ReportDto.StudentGradeItem> studentGradeItems = new ArrayList<>();
 
         for (ExamAttempt a : attempts) {
-            BigDecimal score = a.getTotalScore() != null ? a.getTotalScore() : BigDecimal.ZERO;
+            BigDecimal score = com.qrattend.common.ScoreResolver.resolveDisplayScore(a);
             String classification = classifyGrade(score);
 
-            if (score.compareTo(BigDecimal.valueOf(8.5)) >= 0) excellent++;
-            else if (score.compareTo(BigDecimal.valueOf(7.0)) >= 0) good++;
-            else if (score.compareTo(BigDecimal.valueOf(5.5)) >= 0) average++;
-            else if (score.compareTo(BigDecimal.valueOf(4.0)) >= 0) weak++;
-            else poor++;
+            if (score != null) {
+                if (score.compareTo(BigDecimal.valueOf(8.5)) >= 0) excellent++;
+                else if (score.compareTo(BigDecimal.valueOf(7.0)) >= 0) good++;
+                else if (score.compareTo(BigDecimal.valueOf(5.5)) >= 0) average++;
+                else if (score.compareTo(BigDecimal.valueOf(4.0)) >= 0) weak++;
+                else poor++;
 
-            sum = sum.add(score);
-            if (score.compareTo(max) > 0) max = score;
-            if (score.compareTo(min) < 0) min = score;
-            gradedCount++;
+                sum = sum.add(score);
+                if (score.compareTo(max) > 0) max = score;
+                if (score.compareTo(min) < 0) min = score;
+                gradedCount++;
+            }
 
             studentGradeItems.add(new ReportDto.StudentGradeItem(
                     a.getStudentCode(),
@@ -169,6 +171,7 @@ public class ReportService {
         BigDecimal avg = gradedCount > 0
                 ? sum.divide(BigDecimal.valueOf(gradedCount), 2, RoundingMode.HALF_UP)
                 : BigDecimal.ZERO;
+        BigDecimal reportedMin = gradedCount > 0 ? min : BigDecimal.ZERO;
 
         return new ReportDto.ExamGradeSummary(
                 courseSectionId,
@@ -178,7 +181,7 @@ public class ReportService {
                 attempts.size(),
                 avg,
                 max,
-                min,
+                reportedMin,
                 new ReportDto.GradeDistribution(excellent, good, average, weak, poor),
                 studentGradeItems
         );

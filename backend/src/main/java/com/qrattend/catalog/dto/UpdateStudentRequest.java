@@ -1,5 +1,7 @@
 package com.qrattend.catalog.dto;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
@@ -18,6 +20,10 @@ public class UpdateStudentRequest {
 
     @Size(max = 20, message = "Số điện thoại tối đa 20 ký tự")
     private String phone;
+
+    @Min(value = 1, message = "Khóa phải từ 1 đến 99")
+    @Max(value = 99, message = "Khóa phải từ 1 đến 99")
+    private Integer cohort;
 
     private Long classId;
 }

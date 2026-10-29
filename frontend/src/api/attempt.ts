@@ -125,8 +125,8 @@ export interface SubmitExamResponse {
   maxScore?: number;
   totalScore?: number;
   correctCount?: number;
-  totalQuestions: number;
-  message: string;
+  totalQuestions?: number;
+  message?: string;
 }
 
 export interface LobbyStudentDto {
@@ -200,7 +200,11 @@ export async function heartbeatAttempt(customToken?: string): Promise<{ serverNo
 
 export async function submitExam(data?: SubmitExamRequest, customToken?: string): Promise<SubmitExamResponse> {
   const headers = customToken ? { 'X-Attempt-Token': customToken } : undefined;
-  const res = await api.post<SubmitExamResponse>('/public/attempts/me/submit', data || { reason: 'MANUAL' }, { headers });
+  // S5.4: Timeout riêng cho submit >= 60s (tránh đứt mạng giả khi server đang chấm điểm / lock)
+  const res = await api.post<SubmitExamResponse>('/public/attempts/me/submit', data || { reason: 'MANUAL' }, {
+    headers,
+    timeout: 60000
+  });
   return res.data;
 }
 

@@ -35,7 +35,6 @@ public class ExamMonitoringService {
     private static final Set<String> HARD_VIOLATIONS = Set.of(
             "TAB_HIDDEN",
             "FULLSCREEN_EXIT",
-            "PAGE_RELOAD",
             "MULTI_TAB",
             "DEVICE_CHANGED"
     );
@@ -77,7 +76,12 @@ public class ExamMonitoringService {
             String type = dto.getType().trim().toUpperCase();
             String severity = dto.getSeverity() != null ? dto.getSeverity().trim().toUpperCase() : "INFO";
 
-            boolean isEligibleForCount = isCountable(type, Boolean.TRUE.equals(exam.getCountSoftEvents()));
+            // S4: Tải lại trang (PAGE_RELOAD) không phải là hành vi vi phạm, luôn ghi với mức INFO và không đếm
+            if ("PAGE_RELOAD".equals(type)) {
+                severity = "INFO";
+            }
+
+            boolean isEligibleForCount = !"PAGE_RELOAD".equals(type) && isCountable(type, Boolean.TRUE.equals(exam.getCountSoftEvents()));
             boolean counted = false;
 
             if (isEligibleForCount && "IN_PROGRESS".equals(attempt.getStatus())) {
@@ -102,6 +106,18 @@ public class ExamMonitoringService {
                     .build();
 
             toSave.add(event);
+
+            // S3: Phát EVENT lên /topic/exam/{id}/monitor cho mọi sự kiện
+            realtimePublisher.publishExamEvent(exam.getId(), Map.of(
+                    "attemptId", attempt.getId(),
+                    "studentCode", attempt.getStudentCode(),
+                    "fullName", attempt.getFullName(),
+                    "type", type,
+                    "severity", severity,
+                    "counted", counted,
+                    "meta", dto.getMeta() != null ? dto.getMeta() : "",
+                    "serverTs", TimeUtil.formatIso(now)
+            ));
 
             if (counted) {
                 countedDelta++;
@@ -204,6 +220,48 @@ public class ExamMonitoringService {
             msg.setAckAt(TimeUtil.now());
             examMessageRepository.save(msg);
         }
+    }
+
+    /**
+     * S3: POST /public/attempts/me/client-error để SV báo lỗi lên GV
+     */
+    @Transactional
+    public void logClientError(ExamAttempt attempt, String errorType, String errorCode, String message, String metaInfo) {
+        if (attempt == null) {
+            throw new AppException(ErrorCode.UNAUTHORIZED, "Phiên làm bài không hợp lệ");
+        }
+
+        LocalDateTime now = TimeUtil.now();
+        String type = (errorType != null && !errorType.isBlank()) ? errorType.trim().toUpperCase() : "CLIENT_ERROR";
+        String meta = (errorCode != null ? "[" + errorCode + "] " : "")
+                + (message != null ? message : "")
+                + (metaInfo != null && !metaInfo.isBlank() ? " (" + metaInfo + ")" : "");
+        if (meta.length() > 500) {
+            meta = meta.substring(0, 500);
+        }
+
+        ExamEvent event = ExamEvent.builder()
+                .examId(attempt.getExamId())
+                .attemptId(attempt.getId())
+                .type(type)
+                .severity("WARN")
+                .counted(false)
+                .meta(meta)
+                .clientTs(now)
+                .serverTs(now)
+                .build();
+        examEventRepository.save(event);
+
+        realtimePublisher.publishExamEvent(attempt.getExamId(), Map.of(
+                "attemptId", attempt.getId(),
+                "studentCode", attempt.getStudentCode(),
+                "fullName", attempt.getFullName(),
+                "type", type,
+                "severity", "WARN",
+                "counted", false,
+                "meta", meta,
+                "serverTs", TimeUtil.formatIso(now)
+        ));
     }
 
     @Transactional(readOnly = true)
