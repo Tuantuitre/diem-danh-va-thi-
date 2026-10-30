@@ -52,6 +52,7 @@
               placeholder="Nhập MSSV (vd: 20230001)"
               size="large"
               clearable
+              inputmode="numeric"
               class="large-input"
               @change="form.studentCode = form.studentCode.trim().toUpperCase()"
             />
@@ -72,7 +73,42 @@
             v-model="form.faceImage"
           />
 
-          <div class="geo-notice">
+          <!-- Card lấy vị trí GPS trực tiếp (P1) -->
+          <div v-if="sessionInfo.geoRequired" class="geo-control-box" :class="{ 'geo-ok': Boolean(userCoords?.lat), 'geo-warn': Boolean(geoErrorMessage) }">
+            <div class="geo-status-row">
+              <div class="geo-status-info">
+                <el-icon class="geo-icon" :class="{ 'is-loading': isLocating, 'icon-ok': Boolean(userCoords?.lat), 'icon-err': Boolean(geoErrorMessage) }">
+                  <Location v-if="!isLocating && Boolean(userCoords?.lat)" />
+                  <Loading v-else-if="isLocating" />
+                  <LocationInformation v-else />
+                </el-icon>
+                <div class="geo-status-texts">
+                  <div class="geo-title">
+                    <span v-if="isLocating">Đang lấy toạ độ GPS...</span>
+                    <span v-else-if="userCoords?.lat" class="text-success">✅ Đã xác định toạ độ GPS</span>
+                    <span v-else-if="geoErrorMessage" class="text-danger">❌ Chưa có toạ độ GPS</span>
+                    <span v-else>📍 Bắt buộc vị trí GPS buổi học</span>
+                  </div>
+                  <div class="geo-desc">
+                    <span v-if="userCoords?.lat">Sai số GPS hiện tại: <strong>{{ userCoords.accuracyM }}m</strong> (Bán kính lớp: {{ sessionInfo.geoRadiusM || 20 }}m)</span>
+                    <span v-else-if="geoErrorMessage" class="text-danger-sub">{{ geoErrorMessage }}</span>
+                    <span v-else>Điện thoại cần bật GPS và cấp quyền vị trí cho trình duyệt để đối chiếu khoảng cách.</span>
+                  </div>
+                </div>
+              </div>
+              <el-button
+                :type="userCoords?.lat ? 'success' : 'primary'"
+                :plain="Boolean(userCoords?.lat)"
+                size="default"
+                :loading="isLocating"
+                @click="acquireGps(true)"
+              >
+                {{ userCoords?.lat ? 'Cập nhật lại GPS' : '📍 Lấy vị trí GPS' }}
+              </el-button>
+            </div>
+          </div>
+
+          <div v-else class="geo-notice">
             <el-icon><LocationInformation /></el-icon>
             <span>Trình duyệt sẽ yêu cầu quyền vị trí để đối chiếu khoảng cách với lớp học.</span>
           </div>
@@ -159,8 +195,8 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
-import { ElMessage } from 'element-plus';
-import { Check, Warning, Clock, LocationInformation, CircleClose } from '@element-plus/icons-vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { Check, Warning, Clock, LocationInformation, CircleClose, Location, Loading } from '@element-plus/icons-vue';
 import { attendanceApi, type PublicSessionInfoResponse } from '@/api/attendance';
 import { getOrCreateSharedDeviceId } from '@/composables/useDeviceProfile';
 import DeviceGate from '@/components/ui/DeviceGate.vue';
@@ -207,29 +243,53 @@ const resultData = ref({
   distanceM: null as number | null,
 });
 
-function getGeoLocation(): Promise<{ lat?: number; lng?: number; accuracyM?: number }> {
+const isLocating = ref(false);
+const userCoords = ref<{ lat?: number; lng?: number; accuracyM?: number } | null>(null);
+const geoErrorMessage = ref<string>('');
+
+function acquireGps(showFeedback = true): Promise<{ lat?: number; lng?: number; accuracyM?: number }> {
+  if (!navigator.geolocation) {
+    geoErrorMessage.value = 'Trình duyệt không hỗ trợ Geolocation';
+    if (showFeedback) ElMessage.warning(geoErrorMessage.value);
+    return Promise.resolve({});
+  }
+  isLocating.value = true;
+  geoErrorMessage.value = '';
   return new Promise((resolve) => {
-    if (!navigator.geolocation) {
-      resolve({});
-      return;
-    }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const acc = Math.round(pos.coords.accuracy);
         currentAccuracyM.value = acc;
-        if (acc > 30) {
-          geoAccuracyWarning.value = true;
-        }
-        resolve({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
+        geoAccuracyWarning.value = acc > 30;
+        const res = {
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
           accuracyM: acc,
-        });
+        };
+        userCoords.value = res;
+        isLocating.value = false;
+        if (showFeedback) {
+          ElMessage.success(`Đã lấy vị trí GPS thành công (Sai số: ±${acc}m)`);
+        }
+        resolve(res);
       },
-      () => {
+      (err) => {
+        isLocating.value = false;
+        let msg = 'Không thể lấy toạ độ GPS';
+        if (err.code === 1) {
+          msg = 'Quyền vị trí bị từ chối. Hãy bấm vào biểu tượng khoá cạnh thanh URL hoặc mở Cài đặt để Cấp quyền vị trí.';
+        } else if (err.code === 2) {
+          msg = 'Vị trí không khả dụng. Vui lòng bật GPS trên điện thoại và thử lại.';
+        } else if (err.code === 3) {
+          msg = 'Hết thời gian chờ lấy GPS. Hãy ra gần cửa sổ hoặc bật Wi-Fi để tăng tốc định vị.';
+        }
+        geoErrorMessage.value = msg;
+        if (showFeedback) {
+          ElMessage.error(msg);
+        }
         resolve({});
       },
-      { enableHighAccuracy: true, timeout: 9000, maximumAge: 0 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   });
 }
@@ -246,7 +306,28 @@ async function handleCheckIn() {
     localStorage.setItem('qr_student_code', form.studentCode.trim().toUpperCase());
     localStorage.setItem('qr_full_name', form.fullName.trim());
 
-    const geo = await getGeoLocation();
+    let geo = userCoords.value;
+    if (!geo?.lat && sessionInfo.value.geoRequired) {
+      geo = await acquireGps(false);
+    }
+
+    if (sessionInfo.value.geoRequired && !geo?.lat) {
+      try {
+        await ElMessageBox.confirm(
+          'Thiết bị chưa lấy được toạ độ GPS (do GPS tắt hoặc quyền bị chặn). Điểm danh của bạn sẽ được chuyển sang trạng thái CHỜ GIẢNG VIÊN DUYỆT (PENDING). Bạn có muốn gửi ngay không?',
+          'Cảnh báo chưa có GPS',
+          {
+            confirmButtonText: 'Vẫn gửi (Chờ duyệt)',
+            cancelButtonText: 'Để tôi bật GPS lại',
+            type: 'warning'
+          }
+        );
+      } catch {
+        loading.value = false;
+        return;
+      }
+    }
+
     const deviceId = getOrCreateSharedDeviceId();
     const queryTicket = typeof route.query.t === 'string' ? route.query.t : undefined;
 
@@ -254,9 +335,9 @@ async function handleCheckIn() {
       studentCode: form.studentCode.trim().toUpperCase(),
       fullName: form.fullName.trim(),
       deviceId,
-      lat: geo.lat,
-      lng: geo.lng,
-      accuracyM: geo.accuracyM,
+      lat: geo?.lat,
+      lng: geo?.lng,
+      accuracyM: geo?.accuracyM,
       ticket: queryTicket || sessionInfo.value.checkinTicket,
       faceImage: form.faceImage,
       captureNonce: sessionInfo.value.captureNonce,
@@ -294,6 +375,8 @@ onMounted(async () => {
     sessionInfo.value = res.data;
     if (res.data.status !== 'OPEN') {
       sessionClosed.value = true;
+    } else if (res.data.geoRequired) {
+      acquireGps(false);
     }
   } catch (err: any) {
     sessionClosed.value = true;
@@ -410,6 +493,73 @@ onMounted(async () => {
   .large-input :deep(.el-input__wrapper) {
     height: 48px;
     font-size: 16px;
+  }
+
+  .geo-control-box {
+    background: var(--c-surface-2, #f8fafc);
+    border: 1px solid var(--c-border, #e2e8f0);
+    border-radius: var(--r-md, 8px);
+    padding: 12px 14px;
+    margin: 14px 0 20px;
+    transition: all 0.2s ease;
+
+    &.geo-ok {
+      background: #f0fdf4;
+      border-color: #86efac;
+    }
+
+    &.geo-warn {
+      background: #fef2f2;
+      border-color: #fca5a5;
+    }
+
+    .geo-status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .geo-status-info {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      flex: 1;
+      min-width: 200px;
+    }
+
+    .geo-icon {
+      font-size: 22px;
+      margin-top: 2px;
+      color: var(--c-primary);
+
+      &.icon-ok { color: #16a34a; }
+      &.icon-err { color: #dc2626; }
+    }
+
+    .geo-status-texts {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .geo-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--c-text);
+    }
+
+    .geo-desc {
+      font-size: 11.5px;
+      color: var(--c-text-2, #64748b);
+      line-height: 1.35;
+    }
+
+    .text-danger-sub {
+      color: #dc2626;
+      font-weight: 500;
+    }
   }
 
   .geo-notice {

@@ -73,6 +73,7 @@
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus';
+import { copyToClipboard } from '@/utils/clipboard';
 import { useDeviceProfile } from '@/composables/useDeviceProfile';
 
 withDefaults(
@@ -99,10 +100,10 @@ const {
 } = useDeviceProfile();
 
 async function copyCurrentUrl() {
-  try {
-    await navigator.clipboard.writeText(window.location.href);
+  const ok = await copyToClipboard(window.location.href);
+  if (ok) {
     ElMessage.success('Đã sao chép đường dẫn! Hãy dán vào Safari hoặc Chrome.');
-  } catch {
+  } else {
     ElMessage.info('Hãy sao chép địa chỉ trên thanh trình duyệt và dán vào Safari/Chrome.');
   }
 }

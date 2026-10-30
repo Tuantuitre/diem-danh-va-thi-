@@ -53,6 +53,7 @@ public class ExamAttemptService {
     private final SubjectRepository subjectRepository;
     private final ClassGroupRepository classGroupRepository;
     private final AuditLogRepository auditLogRepository;
+    private final ExamMessageRepository examMessageRepository;
 
     private final AttendanceScoreService attendanceScoreService;
     private final GeoService geoService;
@@ -529,11 +530,33 @@ public class ExamAttemptService {
         examAttemptRepository.updateHeartbeatAtomic(attempt.getId(), now);
         ExamAttempt refreshed = examAttemptRepository.findById(attempt.getId()).orElse(attempt);
 
-        return Map.of(
-                "serverNow", TimeUtil.formatIso(now),
-                "status", refreshed.getStatus(),
-                "expiresAt", refreshed.getExpiresAt() != null ? TimeUtil.formatIso(refreshed.getExpiresAt()) : ""
-        );
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("serverNow", TimeUtil.formatIso(now));
+        resp.put("status", refreshed.getStatus());
+        resp.put("expiresAt", refreshed.getExpiresAt() != null ? TimeUtil.formatIso(refreshed.getExpiresAt()) : "");
+
+        // P3: Fallback delivery of teacher warning/messages if WebSocket dropped
+        List<ExamMessage> unacked = examMessageRepository.findByAttemptIdAndAckAtIsNullOrderByCreatedAtDesc(attempt.getId());
+        if (!unacked.isEmpty()) {
+            ExamMessage latestMsg = unacked.get(0);
+            Map<String, Object> msgMap = new LinkedHashMap<>();
+            msgMap.put("id", latestMsg.getId());
+            msgMap.put("message", latestMsg.getMessage());
+            msgMap.put("kind", latestMsg.getKind());
+            msgMap.put("createdAt", TimeUtil.formatIso(latestMsg.getCreatedAt()));
+            resp.put("pendingMessage", msgMap);
+        }
+
+        // P5: When SUBMITTED (e.g. force-submitted by teacher or scheduler), return official receipt data
+        if ("SUBMITTED".equals(refreshed.getStatus())) {
+            resp.put("lookupCode", refreshed.getLookupCode() != null ? refreshed.getLookupCode() : ("EX-" + refreshed.getStudentCode()));
+            resp.put("totalScore", refreshed.getTotalScore());
+            resp.put("mcqScore", refreshed.getMcqScore());
+            resp.put("submitReason", refreshed.getSubmitReason() != null ? refreshed.getSubmitReason() : "FORCED_BY_TEACHER");
+            resp.put("submittedAt", refreshed.getSubmittedAt() != null ? TimeUtil.formatIso(refreshed.getSubmittedAt()) : TimeUtil.formatIso(now));
+        }
+
+        return resp;
     }
 
     public SubmitExamResponse submitExam(ExamAttempt attempt, String reason) {

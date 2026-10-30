@@ -1,4 +1,4 @@
-import { ref, onUnmounted } from 'vue';
+import { ref, onUnmounted, type Ref, type ComputedRef } from 'vue';
 import { Client } from '@stomp/stompjs';
 import SockJS from 'sockjs-client';
 
@@ -8,31 +8,51 @@ export interface ExamSocketEnvelope {
   data: any;
 }
 
+export type DynamicValue<T> = T | Ref<T> | ComputedRef<T> | (() => T);
+
 export interface UseExamSocketOptions {
-  examId: number;
+  examId: DynamicValue<number>;
   role: 'STUDENT' | 'TEACHER';
-  attemptToken?: string;
-  teacherToken?: string;
+  attemptToken?: DynamicValue<string | undefined>;
+  teacherToken?: DynamicValue<string | undefined>;
   onEvent: (event: ExamSocketEnvelope) => void;
+}
+
+function unwrapDynamic<T>(v: DynamicValue<T> | undefined): T | undefined {
+  if (typeof v === 'function') {
+    return (v as () => T)();
+  }
+  if (v !== null && typeof v === 'object' && 'value' in v) {
+    return (v as Ref<T>).value;
+  }
+  return v as T;
 }
 
 export function useExamSocket(options: UseExamSocketOptions) {
   const isConnected = ref(false);
   let stompClient: Client | null = null;
 
-  function connect() {
-    if (!options.examId) return;
+  function connect(overrideExamId?: number, overrideAttemptToken?: string) {
+    const rawExamId = overrideExamId ?? unwrapDynamic(options.examId);
+    const examId = Number(rawExamId) || 0;
+    if (!examId) {
+      console.warn('[useExamSocket] Missing valid examId, skipping socket connect:', rawExamId);
+      return;
+    }
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws`;
 
     const connectHeaders: Record<string, string> = {};
-    if (options.role === 'STUDENT' && options.attemptToken) {
-      connectHeaders['X-Attempt-Token'] = options.attemptToken;
-    } else if (options.role === 'TEACHER') {
-      const token = options.teacherToken || sessionStorage.getItem('token');
+    if (options.role === 'STUDENT') {
+      const token = overrideAttemptToken ?? unwrapDynamic(options.attemptToken) ?? sessionStorage.getItem('attemptToken');
       if (token) {
-        connectHeaders['Authorization'] = `Bearer ${token}`;
+        connectHeaders['X-Attempt-Token'] = String(token).trim();
+      }
+    } else if (options.role === 'TEACHER') {
+      const token = unwrapDynamic(options.teacherToken) ?? sessionStorage.getItem('token');
+      if (token) {
+        connectHeaders['Authorization'] = `Bearer ${String(token).trim()}`;
       }
     }
 
@@ -45,10 +65,11 @@ export function useExamSocket(options: UseExamSocketOptions) {
       heartbeatOutgoing: 10000,
       onConnect: () => {
         isConnected.value = true;
+        console.log(`[useExamSocket] Connected successfully as ${options.role} for exam ${examId}`);
 
         if (options.role === 'STUDENT') {
           // Subscribe to public exam state
-          stompClient?.subscribe(`/topic/exam/${options.examId}/state`, (message) => {
+          stompClient?.subscribe(`/topic/exam/${examId}/state`, (message) => {
             try {
               const body: ExamSocketEnvelope = JSON.parse(message.body);
               options.onEvent(body);
@@ -61,6 +82,7 @@ export function useExamSocket(options: UseExamSocketOptions) {
           stompClient?.subscribe('/user/queue/exam', (message) => {
             try {
               const body: ExamSocketEnvelope = JSON.parse(message.body);
+              console.log('[useExamSocket] Received private student message:', body.type);
               options.onEvent(body);
             } catch (e) {
               console.error('Failed to parse private exam message:', e);
@@ -68,7 +90,7 @@ export function useExamSocket(options: UseExamSocketOptions) {
           });
         } else if (options.role === 'TEACHER') {
           // Subscribe to lobby
-          stompClient?.subscribe(`/topic/exam/${options.examId}/lobby`, (message) => {
+          stompClient?.subscribe(`/topic/exam/${examId}/lobby`, (message) => {
             try {
               const body: ExamSocketEnvelope = JSON.parse(message.body);
               options.onEvent(body);
@@ -78,7 +100,7 @@ export function useExamSocket(options: UseExamSocketOptions) {
           });
 
           // Subscribe to monitor
-          stompClient?.subscribe(`/topic/exam/${options.examId}/monitor`, (message) => {
+          stompClient?.subscribe(`/topic/exam/${examId}/monitor`, (message) => {
             try {
               const body: ExamSocketEnvelope = JSON.parse(message.body);
               options.onEvent(body);
@@ -88,7 +110,7 @@ export function useExamSocket(options: UseExamSocketOptions) {
           });
 
           // Subscribe to state
-          stompClient?.subscribe(`/topic/exam/${options.examId}/state`, (message) => {
+          stompClient?.subscribe(`/topic/exam/${examId}/state`, (message) => {
             try {
               const body: ExamSocketEnvelope = JSON.parse(message.body);
               options.onEvent(body);
@@ -100,9 +122,10 @@ export function useExamSocket(options: UseExamSocketOptions) {
       },
       onDisconnect: () => {
         isConnected.value = false;
+        console.warn('[useExamSocket] Disconnected from STOMP broker');
       },
       onStompError: (frame) => {
-        console.warn('STOMP error:', frame);
+        console.warn('[useExamSocket] STOMP error frame:', frame);
       }
     });
 

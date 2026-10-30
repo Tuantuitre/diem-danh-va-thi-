@@ -41,6 +41,13 @@ while ((Get-Date) - $start -lt [TimeSpan]::FromSeconds($timeoutSeconds)) {
 
 if ($foundUrl) {
     Set-Content -Path "runtime/public-url.txt" -Value $foundUrl -Encoding UTF8
+    try {
+        $body = @{ url = $foundUrl } | ConvertTo-Json
+        Invoke-RestMethod -Uri "http://localhost:8088/api/v1/public/tunnel-url" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 3 | Out-Null
+        Write-Host "  [AUTO-SYNC] Da cap nhat truc tiep vao backend Spring Boot dang chay tren cong 8088!" -ForegroundColor Green
+    } catch {
+        # Backend not running yet or starting
+    }
     Write-Host ""
     Write-Host "============================================================================" -ForegroundColor Green
     Write-Host "  DA KHOI TAO THANH CONG TUNNEL HTTPS:" -ForegroundColor Green
@@ -55,4 +62,14 @@ if ($foundUrl) {
     Write-Host "[CANH BAO] Chua bat duoc URL tu cloudflared sau $timeoutSeconds s. Hay kiem tra $logFile" -ForegroundColor Yellow
 }
 
-$proc.WaitForExit()
+try {
+    $proc.WaitForExit()
+} finally {
+    if (Test-Path "runtime/public-url.txt") {
+        Remove-Item "runtime/public-url.txt" -Force -ErrorAction SilentlyContinue
+    }
+    try {
+        Invoke-RestMethod -Uri "http://localhost:8088/api/v1/public/tunnel-url" -Method Post -ContentType "application/json" -Body (@{ url = "reset" } | ConvertTo-Json) -TimeoutSec 2 | Out-Null
+    } catch {}
+    Write-Host "`n[TUNNEL DA DUNG] Da khoi phuc backend ve dia chi mang LAN mac dinh." -ForegroundColor Yellow
+}

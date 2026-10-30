@@ -8,6 +8,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -91,6 +93,31 @@ public class PublicTimeController {
         resp.put("joinByCodeEnabled", appProperties.isJoinByCodeEnabled());
         resp.put("faceEnabled", appProperties.getFace().isEnabled());
         resp.put("faceServiceStatus", faceClient.getServiceStatus());
+        return resp;
+    }
+
+    @GetMapping("/config")
+    public Map<String, Object> getPublicConfig(HttpServletRequest request) {
+        AppProperties.ResolvedBaseUrl resolved = appProperties.resolvePublicBaseUrl(request);
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("publicBaseUrl", resolved.baseUrl());
+        resp.put("warnings", resolved.getWarnings());
+        resp.put("isHttps", resolved.baseUrl() != null && resolved.baseUrl().toLowerCase().startsWith("https://"));
+        return resp;
+    }
+
+    @PostMapping("/tunnel-url")
+    public Map<String, Object> setTunnelUrl(@RequestBody(required = false) Map<String, String> body, HttpServletRequest request) {
+        String url = body != null ? body.get("url") : null;
+        appProperties.setManualPublicUrl(url);
+        AppProperties.ResolvedBaseUrl resolved = appProperties.resolvePublicBaseUrl(request);
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("publicBaseUrl", resolved.baseUrl());
+        resp.put("warnings", resolved.getWarnings());
+        resp.put("isHttps", resolved.baseUrl() != null && resolved.baseUrl().toLowerCase().startsWith("https://"));
+        resp.put("message", (url == null || url.isBlank() || "reset".equalsIgnoreCase(url) || "lan".equalsIgnoreCase(url))
+                ? "Đã chuyển về mạng LAN (HTTP) thành công"
+                : "Đã cập nhật URL công khai thành công");
         return resp;
     }
 }

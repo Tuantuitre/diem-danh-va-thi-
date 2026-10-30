@@ -168,7 +168,7 @@
             :subject-name="qrDetails.subjectName || session.subjectName"
             :class-name="qrDetails.className || session.className"
             :room-label="qrDetails.roomLabel || session.roomLabel"
-            :qr-url-warning="qrDetails.qrUrlWarning"
+            :qr-url-warning="qrDetails.warning || qrDetails.qrUrlWarning"
             @refresh="refreshQrDetails"
           />
           <QrCard
@@ -439,13 +439,38 @@
           Toạ độ chỉ áp dụng cho <strong>buổi này</strong> (mỗi buổi có thể học ở phòng khác nhau). Hãy đứng tại phòng học rồi lấy GPS trước khi mở QR.
         </p>
 
+        <!-- Điền nhanh toạ độ chuẩn trường & đồng bộ từ điện thoại quét -->
+        <div class="geo-presets-bar">
+          <span class="preset-label">Toạ độ chuẩn &amp; Đồng bộ nhanh:</span>
+          <div class="preset-buttons">
+            <el-button type="success" size="small" plain @click="setEautLocation">
+              🏫 Cơ sở ĐH Công nghệ Đông Á (EAUT)
+            </el-button>
+            <el-button
+              v-if="latestScanCoords"
+              type="primary"
+              size="small"
+              plain
+              @click="syncFromLatestScan"
+            >
+              📱 Lấy từ điện thoại vừa quét (±{{ Math.round(latestScanCoords.accuracyM || 0) }}m)
+            </el-button>
+          </div>
+        </div>
+
         <div class="geo-action-btn">
           <el-button type="primary" :loading="geoDetecting" @click="detectCurrentLocation">
-            <el-icon><Location /></el-icon> Lấy vị trí hiện tại của tôi (GPS)
+            <el-icon><Location /></el-icon> Lấy vị trí từ thiết bị của tôi (GPS)
           </el-button>
-          <span v-if="geoAccuracy !== null" class="accuracy-tag">
+          <span v-if="geoAccuracy !== null" class="accuracy-tag" :class="{ 'accuracy-warn': geoAccuracy > 50 }">
             Sai số thiết bị: ~{{ Math.round(geoAccuracy) }}m
           </span>
+        </div>
+
+        <div v-if="geoAccuracy !== null && geoAccuracy > 50" class="laptop-gps-alert">
+          ⚠️ <strong>Bạn đang dùng Máy tính / Laptop (không có chip GPS vệ tinh):</strong>
+          Vị trí ước tính qua Wi-Fi bị lệch ~{{ Math.round(geoAccuracy) }}m.
+          Bạn nên bấm nút <strong>"🏫 Cơ sở ĐH Công nghệ Đông Á (EAUT)"</strong> hoặc <strong>"📱 Lấy từ điện thoại vừa quét"</strong> để toạ độ chuẩn xác nhất!
         </div>
 
         <el-form label-position="top" style="margin-top: 16px">
@@ -563,7 +588,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import StatCard from '@/components/ui/StatCard.vue';
@@ -787,6 +812,37 @@ const geoAccuracy = ref<number | null>(null);
 const pendingOpenAfterLocation = ref(false);
 const locationForm = ref({ geoLat: undefined as number | undefined, geoLng: undefined as number | undefined, geoRadiusM: 20 });
 
+// Tìm toạ độ của sinh viên / điện thoại vừa quét gần nhất để cho phép giảng viên đồng bộ nhanh
+const latestScanCoords = computed(() => {
+  const found = records.value.find((r: any) => r.lat != null && r.lng != null);
+  if (found) {
+    return {
+      lat: Number(found.lat),
+      lng: Number(found.lng),
+      accuracyM: found.accuracyM ? Number(found.accuracyM) : null,
+      studentName: found.fullName || found.studentCode,
+    };
+  }
+  return null;
+});
+
+function setEautLocation() {
+  locationForm.value.geoLat = 21.052725;
+  locationForm.value.geoLng = 105.738105;
+  locationForm.value.geoRadiusM = 50;
+  geoAccuracy.value = 15;
+  ElMessage.success('Đã áp dụng toạ độ chuẩn Cơ sở Trịnh Văn Bô - ĐH Công nghệ Đông Á (EAUT)');
+}
+
+function syncFromLatestScan() {
+  if (!latestScanCoords.value) return;
+  locationForm.value.geoLat = latestScanCoords.value.lat;
+  locationForm.value.geoLng = latestScanCoords.value.lng;
+  locationForm.value.geoRadiusM = 50;
+  geoAccuracy.value = latestScanCoords.value.accuracyM || 16;
+  ElMessage.success(`Đã lấy toạ độ chuẩn từ điện thoại của ${latestScanCoords.value.studentName} (Sai số ±${Math.round(latestScanCoords.value.accuracyM || 16)}m)`);
+}
+
 function openLocationDialog() {
   if (!session.value) return;
   locationForm.value = {
@@ -810,7 +866,12 @@ function detectCurrentLocation() {
       locationForm.value.geoLng = Number(pos.coords.longitude.toFixed(6));
       geoAccuracy.value = pos.coords.accuracy;
       geoDetecting.value = false;
-      ElMessage.success(`Đã lấy vị trí thành công (sai số ~${Math.round(pos.coords.accuracy)}m)`);
+      if (pos.coords.accuracy > 50) {
+        locationForm.value.geoRadiusM = Math.max(locationForm.value.geoRadiusM, 100);
+        ElMessage.warning(`Vị trí ước tính từ máy tính có sai số ~${Math.round(pos.coords.accuracy)}m. Nên dùng nút Cơ sở EAUT hoặc Điện thoại.`);
+      } else {
+        ElMessage.success(`Đã lấy vị trí thành công (sai số ~${Math.round(pos.coords.accuracy)}m)`);
+      }
     },
     (err) => {
       geoDetecting.value = false;
@@ -839,7 +900,8 @@ async function saveLocation() {
     const res = await attendanceApi.updateLocation(sessionId, { geoLat, geoLng, geoRadiusM });
     session.value = res.data;
     locationDialogVisible.value = false;
-    ElMessage.success('Đã lưu vị trí cho buổi điểm danh');
+    ElMessage.success('Đã lưu toạ độ và tự động tính lại khoảng cách điểm danh cho cả lớp!');
+    await loadData();
     if (pendingOpenAfterLocation.value) {
       pendingOpenAfterLocation.value = false;
       await doOpenSession();
@@ -1084,9 +1146,26 @@ function formatTime(dt: string) {
   return dayjs(dt).format('HH:mm');
 }
 
+let attendancePollTimer: any = null;
+
+async function pollRecordsBackground() {
+  if (!session.value || session.value.status !== 'OPEN' || document.visibilityState === 'hidden') return;
+  try {
+    const recRes = await attendanceApi.getRecords(sessionId);
+    if (recRes?.data) {
+      records.value = recRes.data;
+    }
+  } catch {
+    // silent background poll
+  }
+}
+
 onMounted(async () => {
   await loadData();
   connect();
+  // P4: Tự động cập nhật danh sách điểm danh 3s một lần khi buổi đang mở
+  attendancePollTimer = setInterval(pollRecordsBackground, 3000);
+
   // Từ danh sách / tạo buổi mới: tự mở hộp thoại đặt vị trí nếu buổi cần GPS mà chưa có toạ độ
   if (route.query.setLocation && session.value && session.value.status !== 'FINALIZED') {
     if (session.value.geoRequired && !hasLocation.value) {
@@ -1094,6 +1173,10 @@ onMounted(async () => {
     }
     router.replace({ path: route.path });
   }
+});
+
+onUnmounted(() => {
+  if (attendancePollTimer) clearInterval(attendancePollTimer);
 });
 </script>
 
@@ -1190,10 +1273,11 @@ onMounted(async () => {
 
 .attendance-main-grid {
   display: grid;
-  grid-template-columns: 320px 1fr;
+  grid-template-columns: minmax(340px, 380px) 1fr;
   gap: 20px;
+  align-items: start;
 
-  @media (max-width: 900px) {
+  @media (max-width: 1024px) {
     grid-template-columns: 1fr;
   }
 }
@@ -1282,6 +1366,29 @@ onMounted(async () => {
     color: var(--c-text-2);
   }
 
+  .geo-presets-bar {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    .preset-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #334155;
+    }
+
+    .preset-buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+  }
+
   .geo-action-btn {
     display: flex;
     align-items: center;
@@ -1292,6 +1399,22 @@ onMounted(async () => {
   .accuracy-tag {
     font-size: 12px;
     color: var(--c-text-3);
+
+    &.accuracy-warn {
+      color: #b45309;
+      font-weight: 600;
+    }
+  }
+
+  .laptop-gps-alert {
+    margin-top: 10px;
+    padding: 10px 12px;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 8px;
+    font-size: 12.5px;
+    color: #92400e;
+    line-height: 1.5;
   }
 }
 

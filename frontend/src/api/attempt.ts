@@ -75,6 +75,8 @@ export interface AttemptInfoDto {
   requireFullscreen: boolean;
   rules?: string;
   serverNow: string;
+  lookupCode?: string;
+  totalScore?: number;
   questions?: StudentQuestionDto[];
 }
 

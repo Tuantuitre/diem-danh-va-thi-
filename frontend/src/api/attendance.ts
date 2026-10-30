@@ -95,6 +95,7 @@ export interface SessionQrResponse {
   roomLabel?: string;
   subjectName?: string;
   className?: string;
+  warning?: string;
   qrUrlWarning?: string;
 }
 

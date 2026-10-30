@@ -67,6 +67,7 @@
                 placeholder="Ví dụ: 210001, 2021001..."
                 size="large"
                 clearable
+                inputmode="numeric"
                 :prefix-icon="User"
               />
             </el-form-item>
@@ -101,22 +102,30 @@
               </el-button>
             </div>
 
-            <!-- Geolocation Status Box -->
+            <!-- Geolocation Status Box (P1) -->
             <div v-if="examInfo?.geoRequired" class="gps-status-card" :class="gpsCardClass">
               <div class="gps-header">
                 <div class="gps-title">
-                  <el-icon class="gps-icon"><LocationFilled /></el-icon>
+                  <el-icon class="gps-icon" :class="{ 'is-loading': isLocating }"><LocationFilled /></el-icon>
                   <span>Xác thực vị trí phòng thi</span>
                 </div>
-                <el-button link type="primary" size="small" :loading="isLocating" @click="acquireLocation">
-                  Lấy lại toạ độ
+                <el-button
+                  :type="lat ? 'success' : 'primary'"
+                  :plain="Boolean(lat)"
+                  size="small"
+                  :loading="isLocating"
+                  @click="acquireLocation(true)"
+                >
+                  <el-icon><Location /></el-icon>
+                  {{ lat ? 'Cập nhật lại GPS' : '📍 Lấy vị trí GPS ngay' }}
                 </el-button>
               </div>
               <div class="gps-body">
                 <div class="gps-badge" :class="gpsBadgeClass">{{ gpsStatusText }}</div>
                 <div class="gps-details">
-                  <span v-if="accuracyM !== null">Sai số GPS: <strong>±{{ accuracyM }}m</strong> (chuẩn ≤ 30m)</span>
-                  <span v-else>Đang chờ cấp quyền truy cập vị trí trên trình duyệt...</span>
+                  <span v-if="accuracyM !== null">Sai số GPS: <strong>±{{ accuracyM }}m</strong> (chuẩn ≤ 30m; Bán kính: {{ examInfo?.geoRadiusM || 50 }}m)</span>
+                  <span v-else-if="geoErrorMessage" class="text-danger-sub">{{ geoErrorMessage }}</span>
+                  <span v-else>Vui lòng bấm nút <strong>"Lấy vị trí GPS ngay"</strong> và cho phép trình duyệt truy cập vị trí.</span>
                 </div>
               </div>
             </div>
@@ -351,13 +360,15 @@
             <div class="score-correct-text">Đúng {{ submitResponse.correctCount }} / {{ submitResponse.totalQuestions }} câu</div>
           </div>
 
-          <!-- Receipt Code Box -->
+          <!-- Receipt Code Box (P5) -->
           <div class="receipt-box">
             <div class="receipt-label">MÃ BIÊN NHẬN BÀI LÀM (LƯU LẠI ĐỂ TRA CỨU)</div>
             <div class="receipt-code-row">
-              <span class="code-val">{{ submitResponse?.lookupCode || 'EX-COMPLETED' }}</span>
-              <el-button link type="primary" @click="copyLookupCode">
-                <el-icon><CopyDocument /></el-icon> Sao chép
+              <span class="code-val selectable-code" title="Bấm để sao chép" @click="copyLookupCode">
+                {{ submitResponse?.lookupCode || attemptInfo?.lookupCode || 'EX-COMPLETED' }}
+              </span>
+              <el-button type="primary" plain size="small" @click="copyLookupCode">
+                <el-icon><CopyDocument /></el-icon> Sao chép mã
               </el-button>
             </div>
             <div class="receipt-time">Thời gian nộp: {{ formattedSubmittedTime }}</div>
@@ -707,11 +718,11 @@ function getOrCreateDeviceId(): string {
   return getOrCreateSharedDeviceId();
 }
 
-// Socket
+// Socket (P3 fix: pass dynamic getters for examId and attemptToken)
 const { isConnected, connect: connectSocket, disconnect: disconnectSocket } = useExamSocket({
-  examId: computed(() => examInfo.value?.id || 0).value,
+  examId: () => examInfo.value?.id || 0,
   role: 'STUDENT',
-  attemptToken: sessionStorage.getItem('attemptToken') || undefined,
+  attemptToken: () => activeAttemptToken.value || undefined,
   onEvent: handleSocketEvent
 });
 
@@ -752,27 +763,49 @@ function handleSocketEvent(event: ExamSocketEnvelope) {
   }
 }
 
-// --- GPS Handling ---
-function acquireLocation() {
+// --- GPS Handling (P1) ---
+const geoErrorMessage = ref('');
+
+function acquireLocation(showFeedback = false): Promise<{ lat?: number; lng?: number; accuracyM?: number }> {
   if (!navigator.geolocation) {
-    ElMessage.warning('Trình duyệt không hỗ trợ Geolocation');
-    return;
+    geoErrorMessage.value = 'Trình duyệt không hỗ trợ Geolocation';
+    if (showFeedback) ElMessage.warning(geoErrorMessage.value);
+    return Promise.resolve({});
   }
   isLocating.value = true;
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      lat.value = Number(pos.coords.latitude.toFixed(6));
-      lng.value = Number(pos.coords.longitude.toFixed(6));
-      accuracyM.value = Math.round(pos.coords.accuracy);
-      isLocating.value = false;
-    },
-    (err) => {
-      console.warn('GPS error:', err.message);
-      accuracyM.value = null;
-      isLocating.value = false;
-    },
-    { enableHighAccuracy: true, timeout: 8000 }
-  );
+  geoErrorMessage.value = '';
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        lat.value = Number(pos.coords.latitude.toFixed(6));
+        lng.value = Number(pos.coords.longitude.toFixed(6));
+        accuracyM.value = Math.round(pos.coords.accuracy);
+        isLocating.value = false;
+        if (showFeedback) {
+          ElMessage.success(`Đã lấy vị trí GPS thành công (Sai số: ±${accuracyM.value}m)`);
+        }
+        resolve({ lat: lat.value, lng: lng.value, accuracyM: accuracyM.value });
+      },
+      (err) => {
+        accuracyM.value = null;
+        isLocating.value = false;
+        let msg = 'Không thể lấy toạ độ GPS';
+        if (err.code === 1) {
+          msg = 'Quyền vị trí bị từ chối. Hãy bấm biểu tượng khoá cạnh thanh URL hoặc mở Cài đặt để Cấp quyền vị trí.';
+        } else if (err.code === 2) {
+          msg = 'Vị trí không khả dụng. Vui lòng bật GPS trên điện thoại và thử lại.';
+        } else if (err.code === 3) {
+          msg = 'Thời gian chờ GPS quá lâu. Hãy bật Wi-Fi hoặc ra gần cửa sổ.';
+        }
+        geoErrorMessage.value = msg;
+        if (showFeedback) {
+          ElMessage.error(msg);
+        }
+        resolve({});
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  });
 }
 
 const gpsBadgeClass = computed(() => {
@@ -818,6 +851,26 @@ async function handleJoin() {
     localStorage.setItem('qr_student_code', studentCode.value.trim().toUpperCase());
     localStorage.setItem('qr_full_name', fullName.value.trim());
 
+    if (examInfo.value?.geoRequired && lat.value === undefined) {
+      const geo = await acquireLocation(false);
+      if (geo.lat === undefined) {
+        try {
+          await ElMessageBox.confirm(
+            'Bài thi này bắt buộc toạ độ GPS nhưng thiết bị chưa lấy được toạ độ (do GPS tắt hoặc chưa cấp quyền). Nếu tiếp tục, lượt thi của bạn sẽ ở trạng thái CHỜ DUYỆT (HOLD) và cần giám thị phê duyệt. Bạn có muốn tiếp tục không?',
+            'Cảnh báo chưa có GPS',
+            {
+              confirmButtonText: 'Vẫn vào (Chờ duyệt)',
+              cancelButtonText: 'Để tôi bật GPS lại',
+              type: 'warning'
+            }
+          );
+        } catch {
+          joining.value = false;
+          return;
+        }
+      }
+    }
+
     const res = await joinExam(joinToken.value, {
       studentCode: studentCode.value.trim().toUpperCase(),
       fullName: fullName.value.trim(),
@@ -835,8 +888,8 @@ async function handleJoin() {
       calibrateFromServerNow(res.attempt.serverNow);
     }
 
-    // Connect socket
-    connectSocket();
+    // Connect socket with confirmed examId and attemptToken (P3)
+    connectSocket(examInfo.value?.id, res.attemptToken);
 
     routeToStep(res.attempt.status);
   } catch (err: any) {
@@ -970,21 +1023,47 @@ function setupTaking() {
     }
   }, 1000);
 
-  // Heartbeat loop every 5s
+  // Heartbeat loop every 5s (P3 & P5 fallback)
   if (heartbeatInterval) clearInterval(heartbeatInterval);
   heartbeatInterval = setInterval(async () => {
     try {
-      const hb = await heartbeatAttempt();
+      const hb = (await heartbeatAttempt()) as any;
       if (hb?.serverNow) {
         calibrateFromServerNow(hb.serverNow);
       }
       if (hb?.expiresAt && attemptInfo.value) {
         attemptInfo.value.expiresAt = hb.expiresAt;
       }
-      // S5.5 & S7: Khi hết thời gian hoặc server đã tự nộp / giáo viên ép nộp -> kích hoạt modal thông báo rõ ràng
-      if (hb?.status && hb.status !== 'IN_PROGRESS' && currentStep.value === 'taking') {
+      // P3: Nhận tin nhắn cảnh báo từ GV qua kênh dự phòng Heartbeat nếu WS rớt
+      if (hb?.pendingMessage && !warningModalVisible.value) {
+        currentWarningMessage.value = {
+          messageId: hb.pendingMessage.id,
+          message: hb.pendingMessage.message || 'Giảng viên đã gửi cảnh báo vi phạm tới bạn.',
+          title: 'Cảnh báo từ Giám thị phòng thi'
+        };
+        warningModalVisible.value = true;
+      }
+      // P5: Khi bài thi đã được server chuyển sang SUBMITTED (GV ép nộp / hết giờ)
+      if (hb?.status === 'SUBMITTED' && currentStep.value === 'taking') {
+        if (!submitResponse.value) {
+          submitResponse.value = {
+            attemptId: attemptInfo.value?.id || 0,
+            status: 'SUBMITTED',
+            submittedAt: hb.submittedAt || hb.serverNow || dayjs().toISOString(),
+            submitReason: hb.submitReason || 'FORCED_BY_TEACHER',
+            lookupCode: hb.lookupCode || attemptInfo.value?.lookupCode || (attemptInfo.value?.studentCode ? `EX-${attemptInfo.value.studentCode}` : 'EX-COMPLETED'),
+            totalScore: hb.totalScore,
+            maxScore: 10,
+            totalQuestions: questions.value.length || 0,
+            message: 'Bài thi đã được ghi nhận nộp thành công trên hệ thống.'
+          };
+        }
         if (!terminationModal.value.visible) {
-          handleExamTermination(hb.status === 'SUBMITTED' ? 'TIME_UP' : 'EXAM_ENDED', 'Hệ thống máy chủ');
+          handleExamTermination(hb.submitReason || 'FORCED_BY_TEACHER', 'Giảng viên phòng thi');
+        }
+      } else if (hb?.status && hb.status !== 'IN_PROGRESS' && currentStep.value === 'taking') {
+        if (!terminationModal.value.visible) {
+          handleExamTermination('EXAM_ENDED', 'Hệ thống máy chủ');
         }
       }
     } catch (e) {
@@ -1127,34 +1206,51 @@ async function doSubmit(reason = 'MANUAL') {
       // ignore
     }
 
-    // Nếu bài thi thực tế đã SUBMITTED trên server (409 STATE_INVALID do đã commit trước đó)
-    if (err.status === 409 || err.code === 'STATE_INVALID') {
-      try {
-        const hb = await heartbeatAttempt();
-        if (hb?.status === 'SUBMITTED') {
-          if (timerInterval) clearInterval(timerInterval);
-          if (heartbeatInterval) clearInterval(heartbeatInterval);
-          clearOutboxStorage();
-          if (retryCountdownTimer) clearInterval(retryCountdownTimer);
-          submitErrorModalVisible.value = false;
-          if (!submitResponse.value) {
-            submitResponse.value = {
-              attemptId: attemptInfo.value?.id || 0,
-              status: 'SUBMITTED',
-              submittedAt: hb.serverNow || dayjs().toISOString(),
-              submitReason: reason,
-              lookupCode: attemptInfo.value?.studentCode ? `EX-${attemptInfo.value.studentCode}` : 'EX-COMPLETED',
-              totalQuestions: questions.value.length || 0,
-              message: 'Bài thi đã được ghi nhận nộp thành công trên hệ thống.'
-            };
-          }
-          currentStep.value = 'done';
-          ElMessage.success('Đã nộp bài thi thành công!');
-          return;
+    // P5: Nếu bài thi thực tế đã SUBMITTED trên server (hoặc đang trong luồng termination / force-submit)
+    try {
+      const hb = (await heartbeatAttempt()) as any;
+      if (hb?.status === 'SUBMITTED') {
+        if (timerInterval) clearInterval(timerInterval);
+        if (heartbeatInterval) clearInterval(heartbeatInterval);
+        clearOutboxStorage();
+        if (retryCountdownTimer) clearInterval(retryCountdownTimer);
+        submitErrorModalVisible.value = false;
+        if (!submitResponse.value) {
+          submitResponse.value = {
+            attemptId: attemptInfo.value?.id || 0,
+            status: 'SUBMITTED',
+            submittedAt: hb.submittedAt || hb.serverNow || dayjs().toISOString(),
+            submitReason: hb.submitReason || reason,
+            lookupCode: hb.lookupCode || attemptInfo.value?.lookupCode || (attemptInfo.value?.studentCode ? `EX-${attemptInfo.value.studentCode}` : 'EX-COMPLETED'),
+            totalScore: hb.totalScore,
+            maxScore: 10,
+            totalQuestions: questions.value.length || 0,
+            message: 'Bài thi đã được ghi nhận nộp thành công trên hệ thống.'
+          };
         }
-      } catch {
-        // Tiếp tục hiển thị modal lỗi nếu không xác minh được
+        currentStep.value = 'done';
+        ElMessage.success('Đã nộp bài thi thành công!');
+        return;
       }
+    } catch {
+      // Tiếp tục hiển thị modal lỗi nếu không xác minh được
+    }
+
+    // Nếu đang trong luồng ép nộp/hết giờ thì chuyển thẳng sang done, không kẹt modal thử lại
+    if (terminationModal.value.visible) {
+      if (!submitResponse.value) {
+        submitResponse.value = {
+          attemptId: attemptInfo.value?.id || 0,
+          status: 'SUBMITTED',
+          submittedAt: dayjs().toISOString(),
+          submitReason: reason,
+          lookupCode: attemptInfo.value?.lookupCode || (attemptInfo.value?.studentCode ? `EX-${attemptInfo.value.studentCode}` : 'EX-COMPLETED'),
+          totalQuestions: questions.value.length || 0,
+          message: 'Lượt thi đã được kết thúc bởi giám thị.'
+        };
+      }
+      currentStep.value = 'done';
+      return;
     }
 
     // S6: Dùng describeError để phân tích chi tiết lỗi
@@ -1280,13 +1376,12 @@ async function copySubmitErrorInfo() {
 }
 
 async function copyLookupCode() {
-  if (submitResponse.value?.lookupCode) {
-    const ok = await copyToClipboard(submitResponse.value.lookupCode);
-    if (ok) {
-      ElMessage.success('Đã sao chép mã biên nhận!');
-    } else {
-      ElMessage.warning(`Mã biên nhận: ${submitResponse.value.lookupCode}`);
-    }
+  const code = submitResponse.value?.lookupCode || attemptInfo.value?.lookupCode || (attemptInfo.value?.studentCode ? `EX-${attemptInfo.value.studentCode}` : 'EX-COMPLETED');
+  const ok = await copyToClipboard(code);
+  if (ok) {
+    ElMessage.success(`Đã sao chép mã biên nhận: ${code}`);
+  } else {
+    ElMessage.info(`Mã biên nhận của bạn: ${code} (Nhấn giữ mã số để sao chép)`);
   }
 }
 
@@ -2061,7 +2156,23 @@ onUnmounted(() => {
 
   .receipt-label { font-size: 11px; font-weight: 700; color: #64748b; letter-spacing: 0.5px; margin-bottom: 8px; }
   .receipt-code-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 6px; }
-  .code-val { font-size: 22px; font-weight: 800; font-family: monospace; color: #0284c7; letter-spacing: 2px; }
+  .code-val {
+    font-size: 22px;
+    font-weight: 800;
+    font-family: monospace;
+    color: #0284c7;
+    letter-spacing: 2px;
+    user-select: all;
+    -webkit-user-select: all;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+    transition: background-color 0.2s;
+
+    &:hover {
+      background-color: #e0f2fe;
+    }
+  }
   .receipt-time { font-size: 12px; color: #94a3b8; }
 }
 

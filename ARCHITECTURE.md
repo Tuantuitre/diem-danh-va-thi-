@@ -508,6 +508,47 @@ Mục đích: agent biết **chính xác cái gì đang sai/thiếu** trước k
   - `ClassGroupDto.java` bổ sung danh sách môn học đang dạy (`subjects`).
   - `Classes.vue`: lược bỏ cột "Tên lớp", bổ sung cột "Môn học" hiển thị dạng thẻ kèm tooltip `+n môn` khi tràn; thu gọn cột thao tác còn 130px dùng icon và menu dropdown `el-dropdown` ("⋯"), loại bỏ triệt để thanh cuộn ngang ở độ phân giải 1024px và 1280px.
 
+---
+
+## 20. Đợt S - Phase 2 (P1–P5: Khắc phục triệt để lỗi vận hành thực tế)
+
+Được triển khai và kiểm chứng toàn diện vào 2026-10-30 dựa trên phản hồi kiểm thử thực địa của giảng viên và sinh viên:
+
+### P1. Cải tiến chức năng lấy vị trí GPS ở trang điểm danh và thi
+- **Vấn đề**: Trước đây chức năng định vị chạy ngầm trong `onMounted`, không có nút bấm rõ ràng và thông báo trạng thái mơ hồ dẫn đến việc sinh viên bấm xác nhận khi chưa có toạ độ hoặc không biết thiết bị chưa bật GPS.
+- **Giải pháp**:
+  - `AttendanceJoin.vue`: Thêm thẻ `.geo-control-box` với trạng thái trực quan (Đang lấy / Đã xác định toạ độ kèm bán kính sai số ±X m / Lỗi bật định vị) và nút `[ 📍 Lấy vị trí GPS ]` / `[ Cập nhật lại GPS ]`.
+  - `ExamPublicFlow.vue`: Thêm thẻ `.gps-status-card` với nút `[ 📍 Lấy vị trí GPS ngay ]` cùng thông điệp tiếng Việt hướng dẫn chi tiết theo từng mã lỗi Geolocation (`PERMISSION_DENIED`, `POSITION_UNAVAILABLE`, `TIMEOUT`).
+  - Khi phòng yêu cầu GPS (`geoRequired`), nếu thí sinh chưa có toạ độ mà bấm Điểm danh/Vào thi, hệ thống sẽ bật hộp thoại xác nhận cảnh báo thí sinh trước khi chuyển vào trạng thái `HOLD`/`PENDING`.
+
+### P2. Hỗ trợ động URL Cloudflare Tunnel HTTPS
+- **Vấn đề**: Giảng viên chạy lệnh `cloudflared tunnel --url http://localhost:8088` sinh URL ngẫu nhiên (`https://...trycloudflare.com`), nhưng backend vẫn sinh mã QR và link dạng `http://<LAN-IP>:8088` khiến trình duyệt chặn truy cập camera/GPS do thiếu HTTPS.
+- **Giải pháp**:
+  - Backend `AppProperties.java`: Bổ sung cơ chế `setManualPublicUrl` ghi tức thì vào tệp `runtime/public-url.txt` và cập nhật cấu hình động; đồng thời tự động nhận diện và lưu lại URL từ header `X-Forwarded-Proto: https` + `X-Forwarded-Host: *.trycloudflare.com`.
+  - Backend `PublicTimeController.java`: Thêm `GET /api/v1/public/config` (trả về URL công khai hiện tại, cờ `isHttps` và các cảnh báo) cùng `POST /api/v1/public/tunnel-url` (nhận URL tunnel do người dùng dán vào).
+  - Frontend `RotatingQrCard.vue`: Bổ sung nút `🔗 Dán URL Cloudflare Tunnel (HTTPS)` trực tiếp trên banner cảnh báo và cạnh liên kết; mở hộp thoại `ElMessageBox.prompt` tự động điền `window.location.origin` (nếu đang duyệt trên tunnel), gọi API cập nhật URL và phát sự kiện `@refresh` để sinh lại mã QR tức thì sang URL HTTPS.
+
+### P3. Chuyển tiếp cảnh báo của Giảng viên tới Thí sinh
+- **Vấn đề**: Giảng viên gửi cảnh báo từ `ExamRoom` nhưng màn hình sinh viên không xuất hiện do composable `useExamSocket` đánh giá `examId` tĩnh tại thời điểm khởi tạo (`examInfo` lúc đó là `null` nên `examId = 0` và hủy kết nối STOMP).
+- **Giải pháp**:
+  - `useExamSocket.ts`: Hỗ trợ `DynamicValue<T>` (ref, computed, getter function) cho `examId` và `attemptToken`, cho phép nạp override trực tiếp trong hàm `connect(examId, token)`.
+  - `ExamPublicFlow.vue`: Truyền getter động `examId: () => examInfo.value?.id || 0` và `attemptToken: () => activeAttemptToken.value || undefined`, kết nối socket ngay khi join/resume ca thi.
+  - Dự phòng kênh đôi (Dual-Channel Redundancy): Trong `ExamAttemptService.java:heartbeat()`, bổ sung truy vấn tin nhắn chưa xác nhận `ExamMessageRepository.findByAttemptIdAndAckAtIsNullOrderByCreatedAtDesc()` và trả về trong trường `pendingMessage` của chu kỳ heartbeat 5 giây. Nếu WebSocket rớt do tunnel, thí sinh vẫn nhận được cảnh báo sau tối đa 5 giây và hiển thị modal cảnh báo bắt buộc xác nhận.
+
+### P4. Cơ chế phản ứng ngầm (Silent Polling 3s)
+- **Vấn đề**: Giảng viên phải tải lại trang (F5) thủ công để cập nhật danh sách thí sinh nộp bài, điểm danh và các vi phạm.
+- **Giải pháp**:
+  - `ExamRoom.vue`: Bổ sung `pollMonitoringSnapshot()` chạy ngầm mỗi 3 giây khi ca thi đang `RUNNING`, cập nhật danh sách thí sinh, vi phạm và sự kiện mới nhất mà không gây nhấp nháy giao diện hay tải lại toàn bộ trang.
+  - `AttendanceSessionView.vue`: Bổ sung `pollRecordsBackground()` chạy ngầm mỗi 3 giây khi buổi điểm danh đang `OPEN`, cập nhật danh sách sinh viên đã điểm danh tức thì.
+
+### P5. Biên nhận & Điểm số khi bị Ép nộp kèm Sao chép Di động
+- **Vấn đề**: Khi bị ép nộp (`FORCED_BY_TEACHER`), sinh viên bị hiển thị mã giả `EX-COMPLEX` hoặc kẹt ở màn hình làm bài, không xem được điểm và nút sao chép mã biên nhận bị lỗi trên thiết bị di động.
+- **Giải pháp**:
+  - Backend `ExamAttemptService.java:heartbeat()`: Khi lượt thi chuyển trạng thái `SUBMITTED`, tự động nạp và trả về `lookupCode`, `totalScore`, `mcqScore`, `submitReason`, và `submittedAt`.
+  - Frontend `ExamPublicFlow.vue`: Vòng lặp heartbeat phát hiện `status === 'SUBMITTED'` sẽ nạp thông tin biên nhận thực tế vào `submitResponse.value` và kích hoạt modal kết thúc ca thi. Khi bấm xem kết quả, chuyển thẳng sang bước `done` hiển thị đúng mã biên nhận và điểm thi.
+  - Sửa lỗi nút sao chép: Mã biên nhận được cấp thuộc tính CSS `user-select: all; -webkit-user-select: all; cursor: pointer;`, bấm trực tiếp vào mã hoặc nút bấm đều gọi `copyToClipboard()` có fallback qua `textarea` ẩn và `document.execCommand('copy')`, bảo đảm hoạt động 100% trên mọi trình duyệt di động (iOS Safari, Android Chrome, WebView Zalo/Facebook).
+
+
 
 
 

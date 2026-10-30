@@ -39,6 +39,7 @@ public class AttendanceSessionService {
     private final com.qrattend.join.RotatingQrService rotatingQrService;
     private final com.qrattend.activity.ActivityLogService activityLogService;
     private final com.qrattend.user.UserRepository userRepository;
+    private final GeoService geoService;
 
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -423,9 +424,74 @@ public class AttendanceSessionService {
         logTeacherAction(teacherId, "UPDATE_SESSION_LOCATION", "ATTENDANCE_SESSION", session.getId(),
                 "Đặt vị trí buổi điểm danh số " + session.getSessionNo() + " (R=" + session.getGeoRadiusM() + "m)");
 
+        // Tự động tính toán lại khoảng cách và đánh giá lại kết quả điểm danh cho các bản ghi đã có
+        recalculateSessionRecords(session);
+
         AttendanceSessionDto dto = populateCounters(session);
         realtimePublisher.publishSessionState(session.getId(), session);
         return dto;
+    }
+
+    private void recalculateSessionRecords(AttendanceSession session) {
+        if (session.getGeoLat() == null || session.getGeoLng() == null) return;
+        List<AttendanceRecord> records = attendanceRecordRepository.findBySessionIdOrderByStudentCodeAsc(session.getId());
+        int radius = session.getGeoRadiusM() != null ? session.getGeoRadiusM() : 20;
+        int maxAcc = session.getGeoMaxAccuracyM() != null ? session.getGeoMaxAccuracyM() : Math.max(30, radius * 2);
+
+        for (AttendanceRecord r : records) {
+            if ("MANUAL".equals(r.getSource())) continue;
+            if (r.getLat() == null || r.getLng() == null) continue;
+
+            GeoService.LocationEvaluation eval = geoService.evaluate(
+                    session.getGeoLat(),
+                    session.getGeoLng(),
+                    radius,
+                    maxAcc,
+                    r.getLat(),
+                    r.getLng(),
+                    r.getAccuracyM()
+            );
+
+            r.setDistanceM(eval.getDistanceM());
+            Set<String> flags = parseFlags(r.getFlags());
+            flags.remove("OUT_OF_RANGE");
+            flags.remove("OUT_OF_RANGE_NEAR");
+
+            if (eval.getStatus() == GeoService.LocationStatus.OK) {
+                if ("UNEXCUSED".equals(r.getStatus()) || "PENDING".equals(r.getStatus())) {
+                    if (session.getLateAfter() != null && r.getCheckedInAt() != null && r.getCheckedInAt().isAfter(session.getLateAfter())) {
+                        r.setStatus("LATE");
+                    } else {
+                        r.setStatus("PRESENT");
+                    }
+                }
+            } else if (eval.getStatus() == GeoService.LocationStatus.OUT_OF_RANGE_NEAR) {
+                flags.add("OUT_OF_RANGE_NEAR");
+                if ("UNEXCUSED".equals(r.getStatus()) || "PRESENT".equals(r.getStatus())) {
+                    r.setStatus("PENDING");
+                }
+            } else if (eval.getStatus() == GeoService.LocationStatus.OUT_OF_RANGE) {
+                flags.add("OUT_OF_RANGE");
+                r.setStatus("UNEXCUSED");
+            }
+
+            r.setFlags(joinFlags(flags));
+            attendanceRecordRepository.save(r);
+            realtimePublisher.publishRecordUpdated(session.getId(), r);
+        }
+    }
+
+    private Set<String> parseFlags(String raw) {
+        if (raw == null || raw.isBlank()) return new LinkedHashSet<>();
+        return Arrays.stream(raw.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private String joinFlags(Set<String> flags) {
+        if (flags == null || flags.isEmpty()) return null;
+        return String.join(",", flags);
     }
 
     @Transactional(readOnly = true)

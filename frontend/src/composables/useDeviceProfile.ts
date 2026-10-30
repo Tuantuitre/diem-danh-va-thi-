@@ -22,6 +22,18 @@ export function useDeviceProfile() {
   const isAndroid = computed<boolean>(() => /Android/i.test(ua));
 
   const deviceClass = computed<DeviceClass>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const forced = params.get('device') || params.get('target');
+        if (forced === 'mobile' || forced === 'phone') return 'phone';
+        if (forced === 'desktop') return 'desktop';
+        if (forced === 'tablet') return 'tablet';
+      } catch {
+        // ignore
+      }
+    }
+
     if (!ua) return 'unknown';
     if (/iPad|Tablet|PlayBook|Silk/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua))) {
       return 'tablet';
@@ -29,10 +41,21 @@ export function useDeviceProfile() {
     if (/Mobi|Android|iPhone|iPod/i.test(ua)) {
       return 'phone';
     }
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      return 'phone';
+    }
     if (/Windows NT|Macintosh|X11|CrOS|Linux x86_64/i.test(ua)) {
       return 'desktop';
     }
     return 'unknown';
+  });
+
+  const isMobile = computed<boolean>(() => {
+    return deviceClass.value === 'phone' || deviceClass.value === 'tablet';
+  });
+
+  const isDesktop = computed<boolean>(() => {
+    return deviceClass.value === 'desktop';
   });
 
   const isSecureContextOk = computed<boolean>(() => {
@@ -58,6 +81,8 @@ export function useDeviceProfile() {
   return {
     ua,
     deviceClass,
+    isMobile,
+    isDesktop,
     isInAppBrowser,
     inAppAppName,
     isIos,

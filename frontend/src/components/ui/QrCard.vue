@@ -15,11 +15,6 @@
       </div>
     </div>
 
-    <div v-if="joinCode" class="qr-card__join-code">
-      <span class="qr-card__code-number tabular-nums">{{ joinCode }}</span>
-      <span class="qr-card__code-hint">Chưa dùng nhập</span>
-    </div>
-
     <div class="qr-card__actions">
       <el-button plain size="small" @click="copyJoinUrl">
         <el-icon><CopyDocument /></el-icon>

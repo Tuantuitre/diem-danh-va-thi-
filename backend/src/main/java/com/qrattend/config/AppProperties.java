@@ -76,24 +76,128 @@ public class AppProperties {
         return null;
     }
 
+    public static String sanitizeBaseUrl(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String trimmed = raw.trim();
+        if ("reset".equalsIgnoreCase(trimmed) || "lan".equalsIgnoreCase(trimmed) || "clear".equalsIgnoreCase(trimmed)) {
+            return null;
+        }
+        try {
+            java.net.URI uri = java.net.URI.create(trimmed);
+            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : null;
+            String host = uri.getHost();
+            if (scheme == null || host == null) {
+                if (trimmed.startsWith("10.") || trimmed.startsWith("192.168.") || trimmed.startsWith("localhost")) {
+                    uri = java.net.URI.create("http://" + trimmed);
+                } else {
+                    uri = java.net.URI.create("https://" + trimmed);
+                }
+                scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "https";
+                host = uri.getHost();
+            }
+            if (host != null) {
+                int port = uri.getPort();
+                if (port > 0 && !(("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443))) {
+                    return scheme + "://" + host + ":" + port;
+                } else {
+                    return scheme + "://" + host;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        // Fallback: strip any path starting from first single slash after scheme
+        int schemeIdx = trimmed.indexOf("://");
+        if (schemeIdx > 0) {
+            int slashAfter = trimmed.indexOf('/', schemeIdx + 3);
+            if (slashAfter > 0) {
+                return trimmed.substring(0, slashAfter);
+            }
+        }
+        return stripTrailingSlash(trimmed);
+    }
+
+    public synchronized void setManualPublicUrl(String url) {
+        String cleanUrl = sanitizeBaseUrl(url);
+        if (cleanUrl == null) {
+            cachedFileUrl = null;
+            lastFileCheckTime = System.currentTimeMillis();
+            try {
+                java.nio.file.Files.deleteIfExists(java.nio.file.Path.of("runtime", "public-url.txt"));
+                log.info("[AppProperties] Cleared public base URL (reverted to LAN detection)");
+            } catch (Exception e) {
+                log.warn("[AppProperties] Could not delete runtime/public-url.txt: {}", e.getMessage());
+            }
+            return;
+        }
+        cachedFileUrl = cleanUrl;
+        lastFileCheckTime = System.currentTimeMillis();
+        try {
+            java.nio.file.Path dir = java.nio.file.Path.of("runtime");
+            if (!java.nio.file.Files.exists(dir)) {
+                java.nio.file.Files.createDirectories(dir);
+            }
+            java.nio.file.Files.writeString(
+                    dir.resolve("public-url.txt"),
+                    cleanUrl,
+                    java.nio.charset.StandardCharsets.UTF_8
+            );
+            log.info("[AppProperties] Updated public base URL in runtime/public-url.txt: {}", cleanUrl);
+        } catch (Exception e) {
+            log.warn("[AppProperties] Could not write runtime/public-url.txt: {}", e.getMessage());
+        }
+    }
+
+    private void persistDiscoveredTunnelUrl(String url) {
+        String clean = sanitizeBaseUrl(url);
+        if (clean == null || isLocalhostUrl(clean)) {
+            return;
+        }
+        if (cachedFileUrl != null && cachedFileUrl.equalsIgnoreCase(clean)) {
+            return;
+        }
+        setManualPublicUrl(clean);
+    }
+
     public ResolvedBaseUrl resolvePublicBaseUrl(HttpServletRequest request) {
         List<String> warnings = new ArrayList<>();
         String chosenUrl = null;
 
+        // 0. Auto-detect from live incoming Cloudflare Tunnel request
+        if (request != null) {
+            String proto = firstHeaderValue(request.getHeader("X-Forwarded-Proto"));
+            if (proto == null || proto.isBlank()) {
+                proto = request.getScheme();
+            }
+            String host = firstHeaderValue(request.getHeader("X-Forwarded-Host"));
+            if (host == null || host.isBlank()) {
+                host = firstHeaderValue(request.getHeader("Host"));
+            }
+            boolean viaCf = request.getHeader("CF-Connecting-IP") != null
+                    || request.getHeader("CF-Ray") != null
+                    || (host != null && host.toLowerCase().contains(".trycloudflare.com"));
+            if (viaCf && host != null && !host.isBlank() && !isLocalhostHost(host) && isAllowedHost(host)) {
+                String tunnelUrl = "https://" + host.split(":")[0].trim();
+                persistDiscoveredTunnelUrl(tunnelUrl);
+                chosenUrl = tunnelUrl;
+            }
+        }
+
         // 1. Env PUBLIC_BASE_URL
-        String envBase = System.getenv("PUBLIC_BASE_URL");
-        if (envBase != null && !envBase.isBlank()) {
-            chosenUrl = stripTrailingSlash(envBase.trim());
-        } else if (publicBaseUrl != null && !publicBaseUrl.isBlank()) {
-            chosenUrl = stripTrailingSlash(publicBaseUrl.trim());
+        if (chosenUrl == null) {
+            String envBase = System.getenv("PUBLIC_BASE_URL");
+            if (envBase != null && !envBase.isBlank()) {
+                chosenUrl = sanitizeBaseUrl(envBase.trim());
+            } else if (publicBaseUrl != null && !publicBaseUrl.isBlank()) {
+                chosenUrl = sanitizeBaseUrl(publicBaseUrl.trim());
+            }
         }
 
         // 2. runtime/public-url.txt (S1)
         if (chosenUrl == null) {
-            chosenUrl = readPublicUrlFromFile();
+            chosenUrl = sanitizeBaseUrl(readPublicUrlFromFile());
         }
 
-        // 3. X-Forwarded-*
+        // 3. X-Forwarded-* (generic proxy)
         if (chosenUrl == null && request != null) {
             String proto = firstHeaderValue(request.getHeader("X-Forwarded-Proto"));
             if (proto == null || proto.isBlank()) {
@@ -105,7 +209,10 @@ public class AppProperties {
             }
             if (host != null && !host.isBlank() && isAllowedHost(host) && !isLocalhostHost(host)) {
                 String scheme = (proto != null && proto.equalsIgnoreCase("https")) ? "https" : "http";
-                chosenUrl = scheme + "://" + host.trim();
+                chosenUrl = sanitizeBaseUrl(scheme + "://" + host.trim());
+                if ("https".equalsIgnoreCase(scheme)) {
+                    persistDiscoveredTunnelUrl(chosenUrl);
+                }
             }
         }
 

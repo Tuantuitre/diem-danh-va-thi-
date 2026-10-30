@@ -49,7 +49,9 @@ api.interceptors.response.use(
       // Clear token and redirect to login if not already on login/public page
       sessionStorage.removeItem('token');
       sessionStorage.removeItem('user');
-      if (!window.location.pathname.startsWith('/login') && !window.location.pathname.startsWith('/a/') && !window.location.pathname.startsWith('/e/')) {
+      const publicPrefixes = ['/login', '/a/', '/e/', '/join', '/j/', '/result', '/diag'];
+      const isPublic = publicPrefixes.some(p => window.location.pathname.startsWith(p));
+      if (!isPublic) {
         window.location.href = '/login';
       }
     }

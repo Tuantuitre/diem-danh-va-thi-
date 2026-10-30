@@ -183,3 +183,12 @@ Hai lượt thi cũ (id 1 và 2) không còn đáp án nên không cứu đượ
 3. S8: nút **Chốt** của đề MCQ bật ngay khi đề hết `RUNNING`, không bắt GV mở từng bài.
 4. S3: polling dự phòng 3 s trở thành **mặc định tự bật khi WS rớt** (khác A31 cũ là công tắc tắt).
 5. R9 vẫn khoá; Đợt S không thay đổi bất kỳ cấu hình bảo mật nào.
+
+## 6. Đợt S Phase 2 (P1–P5: Khắc phục triệt để các lỗi vận hành thực tế)
+- **P1 (GPS)**: Bổ sung nút lấy tọa độ rõ ràng, hiển thị trạng thái và độ chính xác sai số ±Xm; cảnh báo xác nhận khi vào phòng mà chưa có tọa độ.
+- **P2 (Tunnel HTTPS)**: Thêm nút dán URL Cloudflare Tunnel trên Card QR; tự động lưu vào `runtime/public-url.txt` và trả về link HTTPS đầy đủ thay vì địa chỉ LAN HTTP.
+- **P3 (Cảnh báo Giảng viên)**: Khắc phục lỗi `examId` tĩnh của socket thí sinh; bổ sung cơ chế nhận tin nhắn cảnh báo ngầm qua chu kỳ Heartbeat 5s (kênh đôi song song).
+- **P4 (Fetch phản ứng 3s)**: Tự động cập nhật ngầm danh sách thí sinh, vi phạm và điểm danh mỗi 3 giây mà không cần reload trang (F5).
+- **P5 (Ép nộp & Biên nhận)**: Heartbeat trả về mã biên nhận thực tế (`lookupCode`), điểm số trắc nghiệm, lý do ép nộp; giao diện thí sinh chuyển thẳng về biên nhận; khắc phục triệt để sao chép mã biên nhận trên di động.
+- **Dữ liệu mẫu**: Tài khoản giảng viên `gv01` / mật khẩu `123456`, sinh viên `Lê Anh Tuấn` (MSSV `20231243`, email `20231243@eaut.edu.vn`) đã được gán vào lớp và môn học kỳ hiện tại trong cơ sở dữ liệu `sample-data.sql`.
+

@@ -217,6 +217,17 @@ router.beforeEach((to, _from, next) => {
   }
 
   if (!token) {
+    if (to.path === '/') {
+      const isMobile = /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent);
+      const isTunnel = window.location.hostname.includes('trycloudflare.com');
+      if (isMobile || isTunnel) {
+        next('/join');
+        return;
+      }
+      next('/login');
+      return;
+    }
+
     next({ path: '/login', query: { redirect: to.fullPath } });
     return;
   }

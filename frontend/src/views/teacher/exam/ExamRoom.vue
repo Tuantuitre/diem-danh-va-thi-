@@ -1051,13 +1051,35 @@ async function renderQr() {
   }
 }
 
+let autoPollTimer: any = null;
+
+async function pollMonitoringSnapshot() {
+  if (!examId.value || document.visibilityState === 'hidden') return;
+  try {
+    const snapshot = await getMonitoringSnapshot(examId.value);
+    if (snapshot) {
+      if (snapshot.candidates) {
+        students.value = snapshot.candidates;
+      }
+      if (snapshot.recentEvents && snapshot.recentEvents.length > 0) {
+        recentEvents.value = snapshot.recentEvents;
+      }
+    }
+  } catch {
+    // silent background polling
+  }
+}
+
 onMounted(() => {
   loadData();
+  // P4: Tự động cập nhật 3s một lần (không cần reload trang)
+  autoPollTimer = setInterval(pollMonitoringSnapshot, 3000);
 });
 
 onUnmounted(() => {
   if (wsDisconnectTimer) clearTimeout(wsDisconnectTimer);
   if (fallbackPollingTimer) clearInterval(fallbackPollingTimer);
+  if (autoPollTimer) clearInterval(autoPollTimer);
 });
 </script>
 
