@@ -43,6 +43,32 @@ netstat -ano | findstr /R /C:":3306 .*LISTENING" >nul 2>&1
 if errorlevel 1 echo [CANH BAO] Khong thay MySQL dang chay o cong 3306. Hay bat MySQL / XAMPP truoc.
 if not errorlevel 1 echo [OK] MySQL dang chay o cong 3306.
 
+REM 4b. Kiem tra Face Service (Python - cong 8099)
+netstat -ano | findstr /R /C:":8099 .*LISTENING" >nul 2>&1
+if not errorlevel 1 (
+    echo [OK] Face service Python dang chay o cong 8099.
+    goto FACE_SERVICE_DONE
+)
+if /i "%MODE%"=="check" goto FACE_SERVICE_DONE
+if /i "%MODE%"=="seed" goto FACE_SERVICE_DONE
+if exist "%~dp0face-service\Scripts\python.exe" set "PYEXE=%~dp0face-service\Scripts\python.exe"
+if exist "%~dp0face-service\.venv\Scripts\python.exe" set "PYEXE=%~dp0face-service\.venv\Scripts\python.exe"
+if defined PYEXE (
+    echo [*] Dang khoi dong Face service tren cong 8099...
+    start "QR-Face-Service" /min "%PYEXE%" -m uvicorn main:app --app-dir "%~dp0face-service" --host 127.0.0.1 --port 8099
+    timeout /t 3 /nobreak >nul 2>&1
+    echo [OK] Face service da duoc khoi dong tren http://127.0.0.1:8099
+    goto FACE_SERVICE_DONE
+)
+where python >nul 2>&1
+if not errorlevel 1 (
+    echo [*] Dang khoi tao face-service lan dau...
+    call "%~dp0run-face-service.bat"
+) else (
+    echo [CANH BAO] Khong tim thay Python tren he thong.
+)
+:FACE_SERVICE_DONE
+
 REM 5. Co JAR / Maven khong
 if exist "%JARNAME%" set "HASJAR=1"
 where mvn >nul 2>&1
@@ -121,8 +147,17 @@ if defined HASJAR echo [OK] Co file JAR: %CD%\%JARNAME%
 if not defined HASJAR echo [!] Chua co file JAR. Se chay qua Maven, hoac dung: run-local.bat build
 if defined HASMVN echo [OK] Co Maven mvn
 if not defined HASMVN echo [i] Khong co Maven mvn. Khong sao neu da co file JAR.
-if defined PORTBUSY echo [!] Cong %PORT% dang bi chiem: app co the da chay roi, hoac chuong trinh khac dang dung cong nay.
+if defined PORTBUSY echo [!] Cong %PORT% dang bi chiem
 if not defined PORTBUSY echo [OK] Cong %PORT% dang trong.
+netstat -ano | findstr /R /C:":8099 .*LISTENING" >nul 2>&1
+if not errorlevel 1 echo [OK] Face service Python dang chay o cong 8099.
+if errorlevel 1 (
+    if exist "%~dp0face-service\.venv\Scripts\python.exe" (
+        echo [i] Face service chua bat, se tu dong khoi dong khi chay run-local.bat.
+    ) else (
+        echo [CANH BAO] Chua co moi truong Python face-service. Chay run-face-service.bat de cai dat.
+    )
+)
 echo.
 echo Kiem tra xong, server CHUA duoc bat. De chay that: dup chuot vao run-local.bat
 goto END

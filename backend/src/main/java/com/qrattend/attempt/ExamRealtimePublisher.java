@@ -12,6 +12,7 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -146,10 +147,17 @@ public class ExamRealtimePublisher {
     }
 
     public void sendForceSubmit(Long attemptId, String reason) {
-        sendToAttempt(attemptId, "FORCE_SUBMIT", Map.of(
-                "reason", reason,
-                "serverTs", TimeUtil.formatIso(TimeUtil.now())
-        ));
+        sendForceSubmit(attemptId, reason, null);
+    }
+
+    public void sendForceSubmit(Long attemptId, String reason, String lookupCode) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("reason", reason);
+        data.put("serverTs", TimeUtil.formatIso(TimeUtil.now()));
+        if (lookupCode != null) {
+            data.put("lookupCode", lookupCode);
+        }
+        sendToAttempt(attemptId, "FORCE_SUBMIT", data);
     }
 
     public void sendTimeExtended(Long attemptId, int minutes) {

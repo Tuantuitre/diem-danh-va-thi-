@@ -23,7 +23,7 @@ export const api = axios.create({
 // Request interceptor: attach JWT or Attempt-Token
 api.interceptors.request.use(
   (config) => {
-    const teacherToken = sessionStorage.getItem('token');
+    const teacherToken = localStorage.getItem('token') || sessionStorage.getItem('token');
     if (teacherToken) {
       config.headers.Authorization = `Bearer ${teacherToken}`;
     }
@@ -47,6 +47,8 @@ api.interceptors.response.use(
 
     if (status === 401) {
       // Clear token and redirect to login if not already on login/public page
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
       sessionStorage.removeItem('token');
       sessionStorage.removeItem('user');
       const publicPrefixes = ['/login', '/a/', '/e/', '/join', '/j/', '/result', '/diag'];

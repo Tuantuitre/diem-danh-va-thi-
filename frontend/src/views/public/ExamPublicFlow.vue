@@ -745,6 +745,21 @@ function handleSocketEvent(event: ExamSocketEnvelope) {
   } else if (event.type === 'FORCE_SUBMIT') {
     const reason = event.data?.reason || 'FORCED_BY_TEACHER';
     const actor = event.data?.teacherName || (reason === 'VIOLATION_LIMIT' ? 'Hệ thống giám sát tự động' : 'Giám thị phòng thi');
+    if (event.data?.lookupCode) {
+      if (!submitResponse.value) {
+        submitResponse.value = {
+          attemptId: attemptInfo.value?.id || 0,
+          status: 'SUBMITTED',
+          submittedAt: event.data?.serverTs || new Date().toISOString(),
+          submitReason: reason,
+          lookupCode: event.data.lookupCode,
+          totalQuestions: questions.value.length || 0,
+          message: 'Lượt thi đã được kết thúc bởi giám thị.'
+        };
+      } else {
+        submitResponse.value.lookupCode = event.data.lookupCode;
+      }
+    }
     handleExamTermination(reason, actor);
   } else if (event.type === 'WARNING') {
     currentWarningMessage.value = {

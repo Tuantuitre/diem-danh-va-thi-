@@ -96,7 +96,7 @@ const route = useRoute();
 const router = useRouter();
 const isCollapsed = ref(false);
 
-const userStr = sessionStorage.getItem('user');
+const userStr = localStorage.getItem('user') || sessionStorage.getItem('user');
 const user = userStr ? JSON.parse(userStr) : null;
 
 const currentTitle = computed(() => {
@@ -118,6 +118,8 @@ async function handleUserCommand(cmd: string) {
         cancelButtonText: 'Huỷ',
         type: 'warning',
       });
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
       sessionStorage.clear();
       ElMessage.success('Đã đăng xuất thành công');
       router.push('/login');

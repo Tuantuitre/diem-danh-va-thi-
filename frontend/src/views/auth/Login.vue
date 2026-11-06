@@ -144,6 +144,8 @@ async function handleLogin() {
     });
 
     const { token, user, mustChangePassword } = res.data;
+    localStorage.setItem('token', token);
+    localStorage.setItem('user', JSON.stringify({ ...user, mustChangePassword }));
     sessionStorage.setItem('token', token);
     sessionStorage.setItem('user', JSON.stringify({ ...user, mustChangePassword }));
 

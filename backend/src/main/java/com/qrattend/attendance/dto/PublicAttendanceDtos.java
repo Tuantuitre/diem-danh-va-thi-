@@ -1,5 +1,7 @@
 package com.qrattend.attendance.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotBlank;
 import lombok.*;
 
@@ -25,7 +27,11 @@ public class PublicAttendanceDtos {
         private BigDecimal lat;
         private BigDecimal lng;
         private Integer accuracyM;
+
+        @JsonProperty("checkInTicket")
+        @JsonAlias({"ticket", "checkInTicket", "checkinTicket"})
         private String checkInTicket;
+
         private String faceImage;
         private String captureNonce;
     }
@@ -45,6 +51,7 @@ public class PublicAttendanceDtos {
         private String warning;
         private String faceStatus; // NONE | ENROLLED | VERIFIED | MISMATCH | MISSING | EXEMPT
         private String flags;
+        private Boolean alreadyCheckedIn;
     }
 
     @Getter
@@ -81,7 +88,14 @@ public class PublicAttendanceDtos {
         private String roomLabel;
         private String desktopPolicy;
         private Boolean faceEnabled;
+        @JsonProperty("checkInTicket")
         private String checkInTicket;
+
+        @JsonProperty("checkinTicket")
+        public String getCheckinTicket() {
+            return this.checkInTicket;
+        }
+
         private String captureNonce;
         private LocalDateTime serverNow;
     }

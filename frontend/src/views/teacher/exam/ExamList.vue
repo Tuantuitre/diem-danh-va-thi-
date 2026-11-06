@@ -366,22 +366,37 @@
         </el-form-item>
 
         <div v-if="examForm.geoRequired" class="geo-config-box">
-          <div style="margin-bottom: 8px;">
+          <div style="margin-bottom: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+            <el-button size="small" type="success" plain @click="setEautLocation">
+              🏫 Cơ sở ĐH Công nghệ Đông Á (EAUT)
+            </el-button>
             <el-button size="small" type="primary" plain @click="fetchCurrentLocation">
               <el-icon><Location /></el-icon>
-              Lấy toạ độ GPS vị trí của tôi
+              Lấy toạ độ vị trí của tôi
             </el-button>
-            <span v-if="examForm.geoLat" class="geo-coord-display">
-              Toạ độ: {{ examForm.geoLat }}, {{ examForm.geoLng }}
-            </span>
+          </div>
+
+          <div class="form-row-2">
+            <el-form-item label="Vĩ độ (Latitude) *">
+              <el-input-number v-model="examForm.geoLat" :precision="6" :step="0.0001" :controls="false" style="width: 100%" placeholder="21.052725" />
+            </el-form-item>
+            <el-form-item label="Kinh độ (Longitude) *">
+              <el-input-number v-model="examForm.geoLng" :precision="6" :step="0.0001" :controls="false" style="width: 100%" placeholder="105.738105" />
+            </el-form-item>
           </div>
 
           <el-form-item :label="`Bán kính cho phép: ${examForm.geoRadiusM} mét`">
+            <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+              <el-button size="small" :type="examForm.geoRadiusM === 20 ? 'primary' : ''" @click="examForm.geoRadiusM = 20">20m</el-button>
+              <el-button size="small" :type="examForm.geoRadiusM === 30 ? 'primary' : ''" @click="examForm.geoRadiusM = 30">30m</el-button>
+              <el-button size="small" :type="examForm.geoRadiusM === 50 ? 'primary' : ''" @click="examForm.geoRadiusM = 50">50m</el-button>
+              <el-button size="small" :type="examForm.geoRadiusM === 100 ? 'primary' : ''" @click="examForm.geoRadiusM = 100">100m</el-button>
+            </div>
             <el-slider v-model="examForm.geoRadiusM" :min="5" :max="500" :step="5" show-stops />
           </el-form-item>
         </div>
 
-        <el-divider content-position="left">Phòng học, Thiết bị &amp; Xác thực Khuôn mặt (Đợt R)</el-divider>
+        <el-divider content-position="left">Phòng học, Thiết bị &amp; Xác thực Khuôn mặt</el-divider>
 
         <div class="form-row-2">
           <el-form-item label="Nhãn phòng học (Hiển thị chống vào nhầm phòng)">
@@ -704,6 +719,13 @@ function openEditModal(exam: ExamDto) {
   examModalVisible.value = true;
 }
 
+function setEautLocation() {
+  examForm.value.geoLat = 21.052725;
+  examForm.value.geoLng = 105.738105;
+  examForm.value.geoRadiusM = Math.max(examForm.value.geoRadiusM || 30, 30);
+  ElMessage.success('Đã áp dụng toạ độ chuẩn Cơ sở Trịnh Văn Bô - ĐH Công nghệ Đông Á (EAUT)');
+}
+
 function fetchCurrentLocation() {
   if (!navigator.geolocation) {
     ElMessage.warning('Trình duyệt không hỗ trợ định vị Geolocation');
@@ -713,7 +735,12 @@ function fetchCurrentLocation() {
     (pos) => {
       examForm.value.geoLat = Number(pos.coords.latitude.toFixed(6));
       examForm.value.geoLng = Number(pos.coords.longitude.toFixed(6));
-      ElMessage.success('Đã lấy toạ độ GPS thành công');
+      const acc = Math.round(pos.coords.accuracy);
+      if (acc > 40) {
+        ElMessage.warning(`Vị trí từ Wi-Fi máy tính có sai số ~${acc}m. Bạn nên dùng nút "Cơ sở ĐH Công nghệ Đông Á (EAUT)" để chuẩn xác.`);
+      } else {
+        ElMessage.success('Đã lấy toạ độ GPS thành công');
+      }
     },
     (err) => {
       ElMessage.error('Không thể lấy toạ độ GPS: ' + err.message);

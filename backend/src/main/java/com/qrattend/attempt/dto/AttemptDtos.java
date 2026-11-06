@@ -52,6 +52,7 @@ public class AttemptDtos {
         private String studentCode;
         private String fullName;
         private String status; // JOINED | HOLD | IN_PROGRESS | SUBMITTED | DENIED
+        private String lookupCode;
         private String geoFlag;
         private String deviceClass;
         private String faceStatus;
@@ -235,6 +236,7 @@ public class AttemptDtos {
         private String studentCode;
         private String fullName;
         private String status; // JOINED | HOLD | IN_PROGRESS | SUBMITTED | DENIED
+        private String lookupCode;
         private String geoFlag;
         private String deviceClass;
         private String faceStatus;

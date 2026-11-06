@@ -68,7 +68,7 @@
         <!-- Main Tabs -->
         <el-tabs v-model="activeTab" type="card" class="report-tabs">
           <!-- TAB 1: CHUYÊN CẦN & CẤM THI -->
-          <el-tab-pane label="Chuyên cần & Cấm thi (R5)" name="attendance">
+          <el-tab-pane label="Chuyên cần & Cấm thi" name="attendance">
             <div class="tab-toolbar">
               <div class="toolbar-left">
                 <el-input
@@ -160,7 +160,7 @@
           </el-tab-pane>
 
           <!-- TAB 2: ĐIỂM SỐ & PHỔ ĐIỂM -->
-          <el-tab-pane label="Điểm số & Phổ điểm (R6)" name="grades">
+          <el-tab-pane label="Điểm số & Phổ điểm" name="grades">
             <div class="tab-toolbar">
               <div class="toolbar-left">
                 <div class="exam-title-badge" v-if="examSummary?.examTitle">

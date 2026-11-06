@@ -32,17 +32,17 @@
           </el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="r3-xlsx">Kết quả bài thi (R3 - Excel .xlsx)</el-dropdown-item>
-              <el-dropdown-item command="r3-docx">Kết quả bài thi (R3 - Word .docx)</el-dropdown-item>
-              <el-dropdown-item command="r3-pdf">Kết quả bài thi (R3 - PDF .pdf)</el-dropdown-item>
+              <el-dropdown-item command="r3-xlsx">Bảng điểm bài thi (Excel .xlsx)</el-dropdown-item>
+              <el-dropdown-item command="r3-docx">Bảng điểm bài thi (Word .docx)</el-dropdown-item>
+              <el-dropdown-item command="r3-pdf">Bảng điểm bài thi (PDF .pdf)</el-dropdown-item>
               <el-dropdown-item divided :disabled="!selectedAttempt" command="r4-xlsx">
-                Phiếu bài làm SV đang chọn (R4 - Excel)
+                Phiếu bài làm sinh viên (Excel .xlsx)
               </el-dropdown-item>
               <el-dropdown-item :disabled="!selectedAttempt" command="r4-docx">
-                Phiếu bài làm SV đang chọn (R4 - Word)
+                Phiếu bài làm sinh viên (Word .docx)
               </el-dropdown-item>
               <el-dropdown-item :disabled="!selectedAttempt" command="r4-pdf">
-                Phiếu bài làm SV đang chọn (R4 - PDF)
+                Phiếu bài làm sinh viên (PDF .pdf)
               </el-dropdown-item>
             </el-dropdown-menu>
           </template>

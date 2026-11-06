@@ -50,7 +50,7 @@ export function useExamSocket(options: UseExamSocketOptions) {
         connectHeaders['X-Attempt-Token'] = String(token).trim();
       }
     } else if (options.role === 'TEACHER') {
-      const token = unwrapDynamic(options.teacherToken) ?? sessionStorage.getItem('token');
+      const token = unwrapDynamic(options.teacherToken) ?? localStorage.getItem('token') ?? sessionStorage.getItem('token');
       if (token) {
         connectHeaders['Authorization'] = `Bearer ${String(token).trim()}`;
       }

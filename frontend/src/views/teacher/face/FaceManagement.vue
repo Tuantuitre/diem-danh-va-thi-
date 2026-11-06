@@ -2,7 +2,7 @@
   <div class="face-mgmt-page">
     <div class="page-header">
       <div>
-        <h1 class="page-title">Khuôn mặt, Thiết bị &amp; Lịch sử Rà soát (R11 · R12)</h1>
+        <h1 class="page-title">Khuôn mặt, Thiết bị &amp; Lịch sử Rà soát</h1>
         <p class="page-sub">
           Hệ thống tự động so khớp — tuyệt đối không trả hoặc hiển thị ảnh/vector khuôn mặt. Khi sinh viên đổi máy so với lần đầu, hệ thống chỉ ghi nhận cảnh báo thông tin (trừ sinh viên đang miễn quét mặt thì cần giảng viên mở khoá).
         </p>
@@ -386,8 +386,8 @@ const detailDrawerVisible = ref(false);
 const studentDetail = ref<StudentDetailReviewDto | null>(null);
 
 async function loadSections() {
-  const res = await api.get<CourseSectionBrief[]>('/course-sections');
-  sections.value = res.data || [];
+  const res = await api.get<any>('/course-sections');
+  sections.value = res.data?.items || res.data || [];
   if (sections.value.length > 0 && !selectedSectionId.value) {
     selectedSectionId.value = sections.value[0].id;
     await loadAll();

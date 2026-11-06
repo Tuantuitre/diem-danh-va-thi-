@@ -207,8 +207,8 @@ const router = createRouter({
 });
 
 router.beforeEach((to, _from, next) => {
-  const token = sessionStorage.getItem('token');
-  const userStr = sessionStorage.getItem('user');
+  const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+  const userStr = localStorage.getItem('user') || sessionStorage.getItem('user');
   const user = userStr ? JSON.parse(userStr) : null;
 
   if (to.meta.public) {

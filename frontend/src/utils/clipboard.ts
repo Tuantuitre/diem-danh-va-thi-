@@ -5,38 +5,31 @@
 export async function copyText(text: string): Promise<{ ok: boolean; method: string }> {
   if (!text) return { ok: false, method: 'none' };
 
-  // 1. Try modern navigator.clipboard if available in secure context
-  try {
-    if (navigator?.clipboard?.writeText && window.isSecureContext) {
+  // 1. Try modern navigator.clipboard if available
+  if (navigator?.clipboard?.writeText) {
+    try {
       await navigator.clipboard.writeText(text);
       return { ok: true, method: 'clipboard-api' };
+    } catch (err) {
+      // Fall through to DOM fallback
     }
-  } catch (err) {
-    console.warn('navigator.clipboard.writeText failed, trying execCommand fallback:', err);
   }
 
-  // 2. Fallback using invisible textarea + document.execCommand('copy')
+  // 2. Fallback using textarea + document.execCommand('copy')
   try {
     const textArea = document.createElement('textarea');
     textArea.value = text;
-    textArea.setAttribute('readonly', '');
+    textArea.style.fontSize = '16px';
     textArea.style.position = 'fixed';
     textArea.style.left = '-9999px';
-    textArea.style.top = '-9999px';
+    textArea.style.top = '0';
     textArea.style.opacity = '0';
     document.body.appendChild(textArea);
 
-    if (navigator.userAgent.match(/ipad|ipod|iphone/i)) {
-      const range = document.createRange();
-      range.selectNodeContents(textArea);
-      const selection = window.getSelection();
-      if (selection) {
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
-      textArea.setSelectionRange(0, 999999);
-    } else {
-      textArea.select();
+    textArea.focus();
+    textArea.select();
+    if (textArea.setSelectionRange) {
+      textArea.setSelectionRange(0, text.length);
     }
 
     const successful = document.execCommand('copy');

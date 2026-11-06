@@ -94,7 +94,7 @@ const breadcrumbTitle = computed(() => {
   return 'Tài khoản & Phân quyền';
 });
 
-const userStr = sessionStorage.getItem('user');
+const userStr = localStorage.getItem('user') || sessionStorage.getItem('user');
 const user = userStr ? JSON.parse(userStr) : null;
 
 async function handleUserCommand(cmd: string) {
@@ -107,6 +107,8 @@ async function handleUserCommand(cmd: string) {
         cancelButtonText: 'Huỷ',
         type: 'warning',
       });
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
       sessionStorage.clear();
       ElMessage.success('Đã đăng xuất thành công');
       router.push('/login');

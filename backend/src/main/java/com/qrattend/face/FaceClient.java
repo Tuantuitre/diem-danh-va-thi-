@@ -74,11 +74,15 @@ public class FaceClient {
         }
         try {
             String baseUrl = appProperties.getFace().getServiceUrl();
-            HttpRequest req = HttpRequest.newBuilder()
+            String secret = appProperties.getFace().getServiceSecret();
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl.replaceAll("/+$", "") + "/health"))
                     .timeout(Duration.ofMillis(1200))
-                    .GET()
-                    .build();
+                    .GET();
+            if (secret != null && !secret.isBlank()) {
+                reqBuilder.header("X-Face-Secret", secret.trim());
+            }
+            HttpRequest req = reqBuilder.build();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
             return resp.statusCode() == 200;
         } catch (Exception e) {
@@ -119,13 +123,18 @@ public class FaceClient {
         try {
             String baseUrl = appProperties.getFace().getServiceUrl().replaceAll("/+$", "");
             int timeoutMs = Math.max(1000, appProperties.getFace().getTimeoutMs());
+            String secret = appProperties.getFace().getServiceSecret();
             String b64 = Base64.getEncoder().encodeToString(imageBytes);
             String jsonBody = "{\"imageBase64\":\"" + b64 + "\"}";
 
-            HttpRequest req = HttpRequest.newBuilder()
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + "/embed-base64"))
                     .timeout(Duration.ofMillis(timeoutMs))
-                    .header("Content-Type", "application/json")
+                    .header("Content-Type", "application/json");
+            if (secret != null && !secret.isBlank()) {
+                reqBuilder.header("X-Face-Secret", secret.trim());
+            }
+            HttpRequest req = reqBuilder
                     .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
                     .build();
 

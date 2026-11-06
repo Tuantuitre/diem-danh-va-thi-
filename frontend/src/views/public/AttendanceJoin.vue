@@ -13,8 +13,19 @@
         :desktop-policy="sessionInfo.desktopPolicy || 'PENDING'"
       />
 
+      <!-- QR Token Expired State -->
+      <div v-if="qrTokenExpired" class="public-result-card closed">
+        <div class="result-icon-circle orange-circle">
+          <el-icon><Refresh /></el-icon>
+        </div>
+        <h2 class="result-title text-orange">Mã QR đã chuyển lượt mới</h2>
+        <p class="result-subtitle">
+          Mã QR trên màn hình giảng viên tự động xoay vòng để chống gian lận. Vui lòng quét mã QR đang hiển thị trên máy chiếu / màn hình giảng viên.
+        </p>
+      </div>
+
       <!-- Session Closed State -->
-      <div v-if="sessionClosed" class="public-result-card closed">
+      <div v-else-if="sessionClosed" class="public-result-card closed">
         <div class="result-icon-circle red-circle">
           <el-icon><CircleClose /></el-icon>
         </div>
@@ -132,9 +143,9 @@
         <div class="result-icon-circle success-circle">
           <el-icon><Check /></el-icon>
         </div>
-        <h2 class="result-title">Điểm danh thành công!</h2>
+        <h2 class="result-title">{{ resultData.alreadyCheckedIn ? 'Bạn đã điểm danh rồi!' : 'Điểm danh thành công!' }}</h2>
         <p class="result-subtitle">
-          Trạng thái ghi nhận:
+          {{ resultData.alreadyCheckedIn ? 'Hệ thống đã ghi nhận lượt điểm danh của bạn:' : 'Trạng thái ghi nhận:' }}
           <strong :class="resultData.status === 'LATE' ? 'text-warn' : 'text-success'">
             {{ resultData.status === 'LATE' ? 'ĐI MUỘN' : 'CÓ MẶT ĐÚNG GIỜ' }}
           </strong>
@@ -153,6 +164,9 @@
             <strong>{{ resultData.distanceM }} m</strong>
           </div>
         </div>
+        <el-button size="small" type="info" plain @click="resetToForm" style="margin-top: 16px">
+          Điểm danh lại
+        </el-button>
       </div>
 
       <!-- 3. Out of Range Warning State -->
@@ -196,7 +210,7 @@
 import { ref, reactive, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Check, Warning, Clock, LocationInformation, CircleClose, Location, Loading } from '@element-plus/icons-vue';
+import { Check, Warning, Clock, LocationInformation, CircleClose, Location, Loading, Refresh } from '@element-plus/icons-vue';
 import { attendanceApi, type PublicSessionInfoResponse } from '@/api/attendance';
 import { getOrCreateSharedDeviceId } from '@/composables/useDeviceProfile';
 import DeviceGate from '@/components/ui/DeviceGate.vue';
@@ -211,6 +225,7 @@ const token = route.params.qrToken as string;
 const viewState = ref<'FORM' | 'SUCCESS' | 'OUT_OF_RANGE' | 'PENDING'>('FORM');
 const loading = ref(false);
 const sessionClosed = ref(false);
+const qrTokenExpired = ref(false);
 const formRef = ref();
 
 const geoAccuracyWarning = ref(false);
@@ -241,6 +256,7 @@ const resultData = ref({
   fullName: '',
   time: '',
   distanceM: null as number | null,
+  alreadyCheckedIn: false,
 });
 
 const isLocating = ref(false);
@@ -330,6 +346,7 @@ async function handleCheckIn() {
 
     const deviceId = getOrCreateSharedDeviceId();
     const queryTicket = typeof route.query.t === 'string' ? route.query.t : undefined;
+    const effectiveTicket = queryTicket || sessionInfo.value.checkInTicket || (sessionInfo.value as any).checkinTicket;
 
     const res = await attendanceApi.checkIn(token, {
       studentCode: form.studentCode.trim().toUpperCase(),
@@ -338,7 +355,8 @@ async function handleCheckIn() {
       lat: geo?.lat,
       lng: geo?.lng,
       accuracyM: geo?.accuracyM,
-      ticket: queryTicket || sessionInfo.value.checkinTicket,
+      checkInTicket: effectiveTicket,
+      ticket: effectiveTicket,
       faceImage: form.faceImage,
       captureNonce: sessionInfo.value.captureNonce,
     });
@@ -349,7 +367,27 @@ async function handleCheckIn() {
       fullName: data.fullName,
       time: dayjs(data.checkedInAt).format('HH:mm:ss DD/MM/YYYY'),
       distanceM: data.distanceM ?? null,
+      alreadyCheckedIn: Boolean(data.alreadyCheckedIn),
     };
+
+    const sid = sessionInfo.value?.id || sessionInfo.value?.sessionId || (token.includes('.') ? token.split('.')[0] : null);
+    if (sid) {
+      const stateToSave = (data.locationStatus === 'OUT_OF_RANGE') ? 'OUT_OF_RANGE' :
+        (data.status === 'PENDING' || data.locationStatus === 'MISSING' || data.locationStatus === 'INACCURATE') ? 'PENDING' : 'SUCCESS';
+      try {
+        localStorage.setItem(`qr_att_record_${sid}`, JSON.stringify({
+          sessionId: sid,
+          studentCode: form.studentCode.trim().toUpperCase(),
+          fullName: data.fullName,
+          status: data.status,
+          time: dayjs(data.checkedInAt).format('HH:mm:ss DD/MM/YYYY'),
+          distanceM: data.distanceM ?? null,
+          viewState: stateToSave,
+          alreadyCheckedIn: true,
+          savedAt: Date.now()
+        }));
+      } catch (e) {}
+    }
 
     if (data.locationStatus === 'OUT_OF_RANGE') {
       viewState.value = 'OUT_OF_RANGE';
@@ -370,6 +408,33 @@ function resetToForm() {
 }
 
 onMounted(async () => {
+  const sid = token.includes('.') ? token.split('.')[0] : null;
+  if (sid) {
+    try {
+      const cachedStr = localStorage.getItem(`qr_att_record_${sid}`);
+      if (cachedStr) {
+        const cached = JSON.parse(cachedStr);
+        if (Date.now() - (cached.savedAt || 0) < 8 * 3600 * 1000) {
+          resultData.value = {
+            status: cached.status,
+            fullName: cached.fullName,
+            time: cached.time,
+            distanceM: cached.distanceM,
+            alreadyCheckedIn: true,
+          };
+          if (cached.studentCode) {
+            form.studentCode = cached.studentCode;
+          }
+          if (cached.fullName) {
+            form.fullName = cached.fullName;
+          }
+          viewState.value = cached.viewState || 'SUCCESS';
+          return;
+        }
+      }
+    } catch (e) {}
+  }
+
   try {
     const res = await attendanceApi.getPublicInfo(token);
     sessionInfo.value = res.data;
@@ -379,7 +444,13 @@ onMounted(async () => {
       acquireGps(false);
     }
   } catch (err: any) {
-    sessionClosed.value = true;
+    const errMsg = err?.message || '';
+    const errCode = err?.code || '';
+    if (errCode === 'SESSION_CLOSED' && (errMsg.includes('hết hạn') || errMsg.includes('xoay vòng'))) {
+      qrTokenExpired.value = true;
+    } else {
+      sessionClosed.value = true;
+    }
   }
 });
 </script>

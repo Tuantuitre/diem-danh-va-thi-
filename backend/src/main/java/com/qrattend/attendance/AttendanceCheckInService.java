@@ -93,7 +93,28 @@ public class AttendanceCheckInService {
         rateLimitService.checkCheckInAllowed(ipAddress, qrToken);
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        return TxRetry.execute(() -> tx.execute(status -> doCheckInTransactional(qrToken, request, ipAddress, userAgent)));
+        return TxRetry.execute(() -> {
+            try {
+                return tx.execute(status -> doCheckInTransactional(qrToken, request, ipAddress, userAgent));
+            } catch (DataIntegrityViolationException dive) {
+                // If unique constraint conflict occurred on (session_id, student_code),
+                // fetch the concurrently inserted record cleanly in a read-only transaction.
+                TransactionTemplate readTx = new TransactionTemplate(transactionManager);
+                readTx.setReadOnly(true);
+                return readTx.execute(status -> {
+                    AttendanceSession session = resolveSessionByQrToken(qrToken, false);
+                    String code = request.getStudentCode() != null ? request.getStudentCode().trim().toUpperCase() : "";
+                    AttendanceRecord concurrent = attendanceRecordRepository
+                            .findBySessionIdAndStudentCodeIgnoreCase(session.getId(), code)
+                            .orElseThrow(() -> dive);
+                    LocationEvaluation eval = LocationEvaluation.builder()
+                            .status(GeoService.LocationStatus.OK)
+                            .distanceM(concurrent.getDistanceM() != null ? concurrent.getDistanceM() : 0)
+                            .build();
+                    return buildResponse(concurrent, eval, true);
+                });
+            }
+        });
     }
 
     protected CheckInResponse doCheckInTransactional(
@@ -245,12 +266,12 @@ public class AttendanceCheckInService {
 
             // Do not overwrite manual modifications by teacher
             if ("MANUAL".equals(record.getSource())) {
-                return buildResponse(record, eval);
+                return buildResponse(record, eval, true);
             }
 
             // Already checked in as PRESENT or LATE
             if ("PRESENT".equals(record.getStatus()) || "LATE".equals(record.getStatus())) {
-                return buildResponse(record, eval);
+                return buildResponse(record, eval, true);
             }
 
             // R1.4a: Cộng dồn flags thay vì ghi đè
@@ -298,7 +319,7 @@ public class AttendanceCheckInService {
 
             realtimePublisher.publishRecordUpdated(session.getId(), record);
             realtimePublisher.publishCounters(session.getId(), sessionService.populateCounters(session));
-            return buildResponse(record, eval);
+            return buildResponse(record, eval, false);
         }
 
         // 6. Create new record (with idempotency on unique constraint uq_att_rec_session_code)
@@ -322,14 +343,7 @@ public class AttendanceCheckInService {
                 .flags(joinFlags(flagSet))
                 .build();
 
-        try {
-            record = attendanceRecordRepository.saveAndFlush(record);
-        } catch (DataIntegrityViolationException dive) {
-            AttendanceRecord concurrent = attendanceRecordRepository
-                    .findBySessionIdAndStudentCodeIgnoreCase(session.getId(), studentCode)
-                    .orElseThrow(() -> dive);
-            return buildResponse(concurrent, eval);
-        }
+        record = attendanceRecordRepository.saveAndFlush(record);
 
         // 7. Face verification & Cross-session device evaluation (R11)
         FaceService.FaceVerificationOutcome faceOut = faceService.verifyAndRecordForAttendance(
@@ -442,16 +456,23 @@ public class AttendanceCheckInService {
     }
 
     private CheckInResponse buildResponse(AttendanceRecord record, LocationEvaluation eval) {
+        return buildResponse(record, eval, false);
+    }
+
+    private CheckInResponse buildResponse(AttendanceRecord record, LocationEvaluation eval, boolean alreadyCheckedIn) {
+        String locStatus = (eval != null && eval.getStatus() != null) ? eval.getStatus().name() : "OK";
+        String warning = (eval != null) ? eval.getWarning() : null;
         return CheckInResponse.builder()
                 .status(record.getStatus())
                 .checkedInAt(record.getCheckedInAt())
                 .studentCode(record.getStudentCode())
                 .fullName(record.getFullName())
-                .locationStatus(eval.getStatus().name())
+                .locationStatus(locStatus)
                 .distanceM(record.getDistanceM())
-                .warning(eval.getWarning())
+                .warning(warning)
                 .faceStatus(record.getFaceStatus())
                 .flags(record.getFlags())
+                .alreadyCheckedIn(alreadyCheckedIn)
                 .build();
     }
 }

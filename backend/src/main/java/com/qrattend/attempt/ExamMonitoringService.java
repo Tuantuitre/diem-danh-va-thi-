@@ -455,8 +455,8 @@ public class ExamMonitoringService {
             throw new AppException(ErrorCode.STATE_INVALID, "Chỉ có thể ép nộp khi lượt thi đang làm bài");
         }
 
-        examAttemptService.submitExam(attempt, "FORCED_BY_TEACHER");
-        realtimePublisher.sendForceSubmit(attemptId, "FORCED_BY_TEACHER");
+        SubmitExamResponse sub = examAttemptService.submitExam(attempt, "FORCED_BY_TEACHER");
+        realtimePublisher.sendForceSubmit(attemptId, "FORCED_BY_TEACHER", sub != null ? sub.getLookupCode() : null);
 
         auditLogRepository.save(AuditLog.builder()
                 .actorId(teacherId)
@@ -477,8 +477,8 @@ public class ExamMonitoringService {
         List<ExamAttempt> inProgress = examAttemptRepository.findByExamIdAndStatus(examId, "IN_PROGRESS");
         for (ExamAttempt a : inProgress) {
             try {
-                examAttemptService.submitExam(a, "FORCED_BY_TEACHER");
-                realtimePublisher.sendForceSubmit(a.getId(), "FORCED_BY_TEACHER");
+                SubmitExamResponse sub = examAttemptService.submitExam(a, "FORCED_BY_TEACHER");
+                realtimePublisher.sendForceSubmit(a.getId(), "FORCED_BY_TEACHER", sub != null ? sub.getLookupCode() : null);
             } catch (Exception e) {
                 log.error("Failed to force submit attempt {}: {}", a.getId(), e.getMessage());
             }

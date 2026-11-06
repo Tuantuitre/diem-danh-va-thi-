@@ -43,6 +43,8 @@ public class ExamService {
     private final AuditLogRepository auditLogRepository;
     private final AppProperties appProperties;
     private final com.qrattend.join.JoinCodeService joinCodeService;
+    private final com.qrattend.attempt.ExamAttemptRepository examAttemptRepository;
+    private final com.qrattend.attendance.GeoService geoService;
 
 
     private final SecureRandom secureRandom = new SecureRandom();
@@ -118,7 +120,50 @@ public class ExamService {
                 .build();
 
         exam = examRepository.save(exam);
+        recalculateExamAttempts(exam);
         return populateExamDto(exam);
+    }
+
+    private void recalculateExamAttempts(Exam exam) {
+        if (!Boolean.TRUE.equals(exam.getGeoRequired()) || exam.getGeoLat() == null || exam.getGeoLng() == null) {
+            return;
+        }
+        try {
+            List<com.qrattend.attempt.ExamAttempt> attempts = examAttemptRepository.findByExamId(exam.getId());
+            for (com.qrattend.attempt.ExamAttempt attempt : attempts) {
+                if ("SUBMITTED".equals(attempt.getStatus()) || "GRADED".equals(attempt.getStatus())) {
+                    continue;
+                }
+                if (attempt.getLat() == null || attempt.getLng() == null) {
+                    continue;
+                }
+                Integer maxAcc = exam.getGeoMaxAccuracyM();
+                if ("desktop".equals(attempt.getDeviceClass()) && "RELAXED".equals(exam.getDesktopPolicy())) {
+                    maxAcc = Math.max(maxAcc != null ? maxAcc : 30, 150);
+                }
+                com.qrattend.attendance.GeoService.LocationEvaluation eval = geoService.evaluate(
+                        exam.getGeoLat(),
+                        exam.getGeoLng(),
+                        exam.getGeoRadiusM(),
+                        maxAcc,
+                        attempt.getLat(),
+                        attempt.getLng(),
+                        attempt.getAccuracyM()
+                );
+                attempt.setDistanceM(eval.getDistanceM());
+                if (eval.getStatus() == com.qrattend.attendance.GeoService.LocationStatus.OK) {
+                    attempt.setGeoFlag("OK");
+                    if ("HOLD".equals(attempt.getStatus()) && !Boolean.TRUE.equals(attempt.getGeoOverride())) {
+                        attempt.setStatus("JOINED");
+                    }
+                } else {
+                    attempt.setGeoFlag(eval.getFlag() != null ? eval.getFlag() : "OUT_OF_RANGE");
+                }
+                examAttemptRepository.save(attempt);
+            }
+        } catch (Exception e) {
+            log.warn("Failed to recalculate exam attempts for exam {}: {}", exam.getId(), e.getMessage());
+        }
     }
 
     @Transactional
@@ -163,6 +208,7 @@ public class ExamService {
         if (request.getFaceRecheckCount() != null) exam.setFaceRecheckCount(request.getFaceRecheckCount());
 
         exam = examRepository.save(exam);
+        recalculateExamAttempts(exam);
         return populateExamDto(exam);
     }
 
@@ -210,6 +256,7 @@ public class ExamService {
         if (request.getFaceRecheckCount() != null) exam.setFaceRecheckCount(request.getFaceRecheckCount());
 
         exam = examRepository.save(exam);
+        recalculateExamAttempts(exam);
         return populateExamDto(exam);
     }
 
@@ -482,6 +529,7 @@ public class ExamService {
         exam.setJoinCode(null);
 
         exam = examRepository.save(exam);
+        recalculateExamAttempts(exam);
         return populateExamDto(exam);
     }
 

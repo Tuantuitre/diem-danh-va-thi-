@@ -118,6 +118,13 @@ public class FaceService {
         FaceClient.EmbeddingResult embedRes = faceClient.extractEmbedding(imageBytes);
         if (!embedRes.ok() || embedRes.vector() == null) {
             String reason = embedRes.errorReason() != null ? embedRes.errorReason() : "NO_FACE";
+            if (embedRes.serviceUnavailable() || "SERVICE_UNAVAILABLE".equals(reason) || "TIMEOUT".equals(reason)) {
+                log.warn("Face microservice unavailable/timeout ({}) for student {}", reason, cleanCode);
+                if (refId != null) {
+                    saveFaceCheck(kind, refId, cleanCode, "UNAVAILABLE", null, reason);
+                }
+                return new FaceVerificationOutcome("UNAVAILABLE", null, reason);
+            }
             if (refId != null) {
                 saveFaceCheck(kind, refId, cleanCode, "MISSING", null, reason);
             }

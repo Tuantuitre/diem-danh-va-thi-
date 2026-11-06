@@ -1172,6 +1172,7 @@ public class ExamAttemptService {
                 .studentCode(attempt.getStudentCode())
                 .fullName(attempt.getFullName())
                 .status(attempt.getStatus())
+                .lookupCode(attempt.getLookupCode())
                 .geoFlag(attempt.getGeoFlag())
                 .deviceClass(attempt.getDeviceClass())
                 .faceStatus(attempt.getFaceStatus())

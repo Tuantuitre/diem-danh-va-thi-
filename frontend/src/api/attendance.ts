@@ -125,6 +125,8 @@ export interface AttendanceSummaryResponse {
 }
 
 export interface PublicSessionInfoResponse {
+  id?: number;
+  sessionId?: number;
   courseName: string;
   subjectName?: string;
   className: string;
@@ -136,6 +138,7 @@ export interface PublicSessionInfoResponse {
   geoRadiusM: number;
   desktopPolicy?: string;
   faceEnabled?: boolean;
+  checkInTicket?: string;
   checkinTicket?: string;
   captureNonce?: string;
   serverNow: string;
@@ -148,6 +151,7 @@ export interface CheckInRequest {
   lat?: number;
   lng?: number;
   accuracyM?: number;
+  checkInTicket?: string;
   ticket?: string;
   faceImage?: string;
   captureNonce?: string;
@@ -162,6 +166,8 @@ export interface CheckInResponse {
   faceStatus?: string;
   distanceM?: number;
   warning?: string;
+  flags?: string;
+  alreadyCheckedIn?: boolean;
 }
 
 export const attendanceApi = {

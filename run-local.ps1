@@ -68,6 +68,31 @@ if (Test-Listening 3306) {
     Write-Host "[CANH BAO] Khong thay MySQL dang chay o cong 3306. Hay bat MySQL / XAMPP truoc." -ForegroundColor Yellow
 }
 
+# 3b. Face service (Python 8099)
+$facePortBusy = Test-Listening 8099
+if ($facePortBusy) {
+    Write-Host "[OK] Face service (Python) dang chay o cong 8099." -ForegroundColor Green
+} else {
+    $faceVenvPython = Join-Path $PSScriptRoot "face-service\.venv\Scripts\python.exe"
+    if (Test-Path $faceVenvPython) {
+        if (-not $Check) {
+            Write-Host "[*] Dang khoi dong Face service (Python) tren cong 8099..." -ForegroundColor Yellow
+            $faceDir = Join-Path $PSScriptRoot "face-service"
+            Start-Process -FilePath $faceVenvPython -ArgumentList "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", "8099" -WorkingDirectory $faceDir -WindowStyle Hidden
+            Start-Sleep -Seconds 2
+            if (Test-Listening 8099) {
+                Write-Host "[OK] Face service da san sang tren http://127.0.0.1:8099" -ForegroundColor Green
+            } else {
+                Write-Host "[i] Face service dang khoi dong..." -ForegroundColor Yellow
+            }
+        } else {
+            Write-Host "[i] Face service chua bat, se tu dong khoi dong khi chay." -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "[CANH BAO] Chua co moi truong Python face-service. Chay run-face-service.bat de cai dat." -ForegroundColor Yellow
+    }
+}
+
 $hasJar = Test-Path $jarPath
 $hasMvn = [bool](Get-Command mvn -ErrorAction SilentlyContinue)
 
