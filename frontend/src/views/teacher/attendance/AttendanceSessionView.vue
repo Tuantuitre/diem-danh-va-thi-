@@ -798,6 +798,7 @@ async function doOpenSession() {
   try {
     const res = await attendanceApi.openSession(sessionId);
     session.value = res.data;
+    await refreshQrDetails();
     ElMessage.success('Đã mở điểm danh và kích hoạt mã QR');
   } catch (err: any) {
     ElMessage.error(err.message || 'Lỗi khi mở buổi điểm danh');
@@ -963,6 +964,7 @@ async function handleReopenSession() {
   try {
     const res = await attendanceApi.reopenSession(sessionId);
     session.value = res.data;
+    await refreshQrDetails();
     ElMessage.success('Đã mở lại buổi điểm danh cho sinh viên quét');
   } catch (err: any) {
     ElMessage.error(err.message || 'Lỗi khi mở lại buổi điểm danh');

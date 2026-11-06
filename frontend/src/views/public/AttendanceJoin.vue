@@ -163,6 +163,15 @@
             <span>Khoảng cách tới lớp:</span>
             <strong>{{ resultData.distanceM }} m</strong>
           </div>
+          <div class="detail-row" v-if="resultData.faceStatus && resultData.faceStatus !== 'NONE'">
+            <span>Xác thực khuôn mặt:</span>
+            <el-tag
+              size="small"
+              :type="resultData.faceStatus === 'ENROLLED' || resultData.faceStatus === 'VERIFIED' ? 'success' : (resultData.faceStatus === 'EXEMPT' ? 'info' : 'warning')"
+            >
+              {{ resultData.faceStatus === 'ENROLLED' ? 'Đã đăng ký mẫu khuôn mặt lần đầu thành công' : (resultData.faceStatus === 'VERIFIED' ? 'Khớp khuôn mặt đã đăng ký' : (resultData.faceStatus === 'EXEMPT' ? 'Được miễn quét mặt' : 'Chưa nhận diện được mặt (Chờ GV duyệt)')) }}
+            </el-tag>
+          </div>
         </div>
         <el-button size="small" type="info" plain @click="resetToForm" style="margin-top: 16px">
           Điểm danh lại
@@ -257,6 +266,7 @@ const resultData = ref({
   time: '',
   distanceM: null as number | null,
   alreadyCheckedIn: false,
+  faceStatus: '' as string | undefined,
 });
 
 const isLocating = ref(false);
@@ -344,6 +354,12 @@ async function handleCheckIn() {
       }
     }
 
+    if (sessionInfo.value.faceEnabled && !form.faceImage) {
+      ElMessage.warning('Vui lòng chụp ảnh khuôn mặt trước khi gửi điểm danh');
+      loading.value = false;
+      return;
+    }
+
     const deviceId = getOrCreateSharedDeviceId();
     const queryTicket = typeof route.query.t === 'string' ? route.query.t : undefined;
     const effectiveTicket = queryTicket || sessionInfo.value.checkInTicket || (sessionInfo.value as any).checkinTicket;
@@ -368,6 +384,7 @@ async function handleCheckIn() {
       time: dayjs(data.checkedInAt).format('HH:mm:ss DD/MM/YYYY'),
       distanceM: data.distanceM ?? null,
       alreadyCheckedIn: Boolean(data.alreadyCheckedIn),
+      faceStatus: data.faceStatus,
     };
 
     const sid = sessionInfo.value?.id || sessionInfo.value?.sessionId || (token.includes('.') ? token.split('.')[0] : null);
@@ -384,6 +401,7 @@ async function handleCheckIn() {
           distanceM: data.distanceM ?? null,
           viewState: stateToSave,
           alreadyCheckedIn: true,
+          faceStatus: data.faceStatus,
           savedAt: Date.now()
         }));
       } catch (e) {}
@@ -404,6 +422,7 @@ async function handleCheckIn() {
 }
 
 function resetToForm() {
+  form.faceImage = undefined;
   viewState.value = 'FORM';
 }
 
@@ -421,6 +440,7 @@ onMounted(async () => {
             time: cached.time,
             distanceM: cached.distanceM,
             alreadyCheckedIn: true,
+            faceStatus: cached.faceStatus || undefined,
           };
           if (cached.studentCode) {
             form.studentCode = cached.studentCode;

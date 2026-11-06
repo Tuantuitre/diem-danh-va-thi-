@@ -6,6 +6,7 @@ import com.qrattend.join.RotatingQrService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -53,7 +54,7 @@ public class FaceService {
         return true;
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public FaceVerificationOutcome verifyAndRecordForAttendance(
             Long recordId,
             String studentCode,
@@ -64,7 +65,7 @@ public class FaceService {
         return evaluateAndRecord("ATTENDANCE", recordId, studentCode, courseSectionId, base64Image, captureNonce, "FIRST_ATTENDANCE");
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public FaceVerificationOutcome verifyAndRecordForExam(
             Long attemptId,
             String studentCode,

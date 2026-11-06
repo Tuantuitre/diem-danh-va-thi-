@@ -831,6 +831,7 @@ async function saveSection() {
 
 onMounted(async () => {
   await loadDropdowns();
+  await loadSubjects();
 });
 </script>
 

@@ -12,14 +12,16 @@ from pydantic import BaseModel
 
 FACE_SECRET = os.environ.get("FACE_SERVICE_SECRET", "local-dev-face-secret")
 MODEL_VERSION = os.environ.get("FACE_MODEL_VERSION", "insightface-buffalo_sc-v1")
-MIN_FACE_SIZE_PX = int(os.environ.get("FACE_MIN_SIZE_PX", "96"))
+MIN_FACE_SIZE_PX = int(os.environ.get("FACE_MIN_SIZE_PX", "60"))
 MIN_BRIGHTNESS = float(os.environ.get("FACE_MIN_BRIGHTNESS", "35.0"))
 MAX_BRIGHTNESS = float(os.environ.get("FACE_MAX_BRIGHTNESS", "235.0"))
-MIN_LAPLACIAN_VAR = float(os.environ.get("FACE_MIN_LAPLACIAN_VAR", "25.0"))
+MIN_LAPLACIAN_VAR = float(os.environ.get("FACE_MIN_LAPLACIAN_VAR", "20.0"))
 
 app = FastAPI(title="QR-Attend Face Service (Local CPU)", version="1.0.0")
 
-_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+_cascade_default = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+_cascade_alt2 = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_alt2.xml")
+_cascade = _cascade_alt2 if not _cascade_alt2.empty() else _cascade_default
 _onnx_session = None
 _onnx_model_path = os.path.join(os.path.dirname(__file__), "models", "w600k_mbf.onnx")
 
@@ -85,6 +87,36 @@ def _compute_deterministic_512d_embedding(face_bgr: np.ndarray) -> List[float]:
     return [float(x) for x in feat[:512]]
 
 
+def _detect_faces(gray: np.ndarray):
+    # Pass 1: alt2 with minNeighbors=4 (high precision, handles glasses and slight tilt)
+    if not _cascade_alt2.empty():
+        faces = _cascade_alt2.detectMultiScale(
+            gray, scaleFactor=1.1, minNeighbors=4, minSize=(MIN_FACE_SIZE_PX, MIN_FACE_SIZE_PX)
+        )
+        if faces is not None and len(faces) > 0:
+            return faces
+
+    # Pass 2: default frontalface cascade with minNeighbors=4
+    if not _cascade_default.empty():
+        faces = _cascade_default.detectMultiScale(
+            gray, scaleFactor=1.1, minNeighbors=4, minSize=(MIN_FACE_SIZE_PX, MIN_FACE_SIZE_PX)
+        )
+        if faces is not None and len(faces) > 0:
+            return faces
+
+    # Pass 3: sensitive fallback (minNeighbors=3, smaller minSize for further-away cameras)
+    fallback_min = max(40, int(MIN_FACE_SIZE_PX * 0.75))
+    for casc in (_cascade_alt2, _cascade_default):
+        if not casc.empty():
+            faces = casc.detectMultiScale(
+                gray, scaleFactor=1.08, minNeighbors=3, minSize=(fallback_min, fallback_min)
+            )
+            if faces is not None and len(faces) > 0:
+                return faces
+
+    return []
+
+
 def _process_image_bytes(raw_bytes: bytes) -> EmbedResponse:
     if not raw_bytes or len(raw_bytes) > 5 * 1024 * 1024:
         return EmbedResponse(ok=False, reason="LOW_QUALITY", faceCount=0)
@@ -109,12 +141,7 @@ def _process_image_bytes(raw_bytes: bytes) -> EmbedResponse:
             sharpness=round(sharpness, 2),
         )
 
-    faces = _cascade.detectMultiScale(
-        gray,
-        scaleFactor=1.1,
-        minNeighbors=5,
-        minSize=(MIN_FACE_SIZE_PX, MIN_FACE_SIZE_PX),
-    )
+    faces = _detect_faces(gray)
 
     if faces is None or len(faces) == 0:
         return EmbedResponse(

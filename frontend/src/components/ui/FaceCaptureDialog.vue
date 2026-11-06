@@ -70,7 +70,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { ref, watch, nextTick } from 'vue';
 import { useFaceCapture } from '@/composables/useFaceCapture';
 
 const props = defineProps<{
@@ -103,6 +103,7 @@ watch(
 );
 
 async function openFrontCamera() {
+  await nextTick();
   await startCamera(videoRef.value);
 }
 
@@ -130,10 +131,11 @@ function takeSnapshot() {
   }
 }
 
-function retakePhoto() {
+async function retakePhoto() {
   clearCapture();
   emit('update:modelValue', undefined);
-  openFrontCamera();
+  await nextTick();
+  await openFrontCamera();
 }
 </script>
 
