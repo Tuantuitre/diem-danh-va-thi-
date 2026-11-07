@@ -50,6 +50,7 @@ public class FaceClient {
         int maxConc = Math.max(1, appProperties.getFace().getMaxConcurrency());
         this.semaphore = new Semaphore(maxConc);
         this.httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofMillis(1500))
                 .build();
     }
@@ -141,6 +142,11 @@ public class FaceClient {
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
             lastKnownServiceState = "UP";
             lastHealthCheckMs = System.currentTimeMillis();
+
+            if (resp.statusCode() != 200) {
+                log.error("Face service /embed-base64 returned HTTP {}: {}", resp.statusCode(), resp.body());
+                return new EmbeddingResult(false, null, "SERVICE_ERROR", false);
+            }
 
             JsonNode root = objectMapper.readTree(resp.body());
             boolean ok = root.path("ok").asBoolean(false);

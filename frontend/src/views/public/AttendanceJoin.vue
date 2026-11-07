@@ -458,6 +458,36 @@ onMounted(async () => {
   try {
     const res = await attendanceApi.getPublicInfo(token);
     sessionInfo.value = res.data;
+
+    // Check cached check-in by session ID (covers static tokens without dot in URL)
+    const effectiveSid = res.data.id || sid;
+    if (effectiveSid) {
+      try {
+        const cachedStr = localStorage.getItem(`qr_att_record_${effectiveSid}`);
+        if (cachedStr) {
+          const cached = JSON.parse(cachedStr);
+          if (Date.now() - (cached.savedAt || 0) < 8 * 3600 * 1000) {
+            resultData.value = {
+              status: cached.status,
+              fullName: cached.fullName,
+              time: cached.time,
+              distanceM: cached.distanceM,
+              alreadyCheckedIn: true,
+              faceStatus: cached.faceStatus || undefined,
+            };
+            if (cached.studentCode) {
+              form.studentCode = cached.studentCode;
+            }
+            if (cached.fullName) {
+              form.fullName = cached.fullName;
+            }
+            viewState.value = cached.viewState || 'SUCCESS';
+            return;
+          }
+        }
+      } catch (e) {}
+    }
+
     if (res.data.status !== 'OPEN') {
       sessionClosed.value = true;
     } else if (res.data.geoRequired) {

@@ -269,17 +269,14 @@ public class AttendanceCheckInService {
                 return buildResponse(record, eval, true);
             }
 
-            // Already checked in as PRESENT or LATE
-            if ("PRESENT".equals(record.getStatus()) || "LATE".equals(record.getStatus())) {
-                return buildResponse(record, eval, true);
-            }
+            boolean hasNewFaceImage = request.getFaceImage() != null && !request.getFaceImage().isBlank();
 
             // R1.4a: Cộng dồn flags thay vì ghi đè
             Set<String> mergedFlags = parseFlags(record.getFlags());
             mergedFlags.addAll(flagSet);
 
             // Re-run face verification if face image supplied
-            if (request.getFaceImage() != null && !request.getFaceImage().isBlank()) {
+            if (hasNewFaceImage) {
                 FaceService.FaceVerificationOutcome faceOut = faceService.verifyAndRecordForAttendance(
                         record.getId(), studentCode, cs.getId(), request.getFaceImage(), request.getCaptureNonce()
                 );
@@ -295,6 +292,11 @@ public class AttendanceCheckInService {
                 }
             }
 
+            // Already checked in as PRESENT or LATE, and no new face image was supplied -> return early
+            if (("PRESENT".equals(record.getStatus()) || "LATE".equals(record.getStatus())) && !hasNewFaceImage) {
+                return buildResponse(record, eval, true);
+            }
+
             if (eval.getStatus() == GeoService.LocationStatus.OK
                     && !"MISMATCH".equals(record.getFaceStatus())
                     && !("desktop".equals(deviceClass) && "PENDING".equals(desktopPolicy))) {
@@ -307,9 +309,9 @@ public class AttendanceCheckInService {
             }
 
             record.setFlags(joinFlags(mergedFlags));
-            record.setLat(request.getLat());
-            record.setLng(request.getLng());
-            record.setAccuracyM(request.getAccuracyM());
+            if (request.getLat() != null) record.setLat(request.getLat());
+            if (request.getLng() != null) record.setLng(request.getLng());
+            if (request.getAccuracyM() != null) record.setAccuracyM(request.getAccuracyM());
             record.setDistanceM(eval.getDistanceM());
             if (cleanDeviceId != null) record.setDeviceId(cleanDeviceId);
             record.setDeviceClass(deviceClass);
@@ -319,7 +321,7 @@ public class AttendanceCheckInService {
 
             realtimePublisher.publishRecordUpdated(session.getId(), record);
             realtimePublisher.publishCounters(session.getId(), sessionService.populateCounters(session));
-            return buildResponse(record, eval, false);
+            return buildResponse(record, eval, true);
         }
 
         // 6. Create new record (with idempotency on unique constraint uq_att_rec_session_code)

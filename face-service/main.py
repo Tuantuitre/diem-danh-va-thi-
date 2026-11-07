@@ -2,11 +2,14 @@ import base64
 import io
 import math
 import os
+import logging
 from typing import List, Optional
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from PIL import Image
 from pydantic import BaseModel
 
@@ -18,6 +21,12 @@ MAX_BRIGHTNESS = float(os.environ.get("FACE_MAX_BRIGHTNESS", "235.0"))
 MIN_LAPLACIAN_VAR = float(os.environ.get("FACE_MIN_LAPLACIAN_VAR", "20.0"))
 
 app = FastAPI(title="QR-Attend Face Service (Local CPU)", version="1.0.0")
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    body = await request.body()
+    logging.error(f"[FASTAPI 422 ERROR] Validation failed: {exc.errors()}, Body head: {body[:200]}")
+    return JSONResponse(status_code=422, content={"detail": exc.errors(), "body_head": str(body[:200])})
 
 _cascade_default = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
 _cascade_alt2 = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_alt2.xml")
