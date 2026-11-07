@@ -172,28 +172,26 @@ public class ExamAttemptService {
                 throw new AppException(ErrorCode.ALREADY_SUBMITTED, "Sinh viên đã nộp bài thi này");
             }
             if ("DENIED".equals(existing.getStatus())) {
-                throw new AppException(ErrorCode.ENTRY_DENIED, "Lượt thi đã bị giám thị từ chối");
+                // Thí sinh xin vào lại sau khi bị từ chối: chuyển sang HOLD để đánh giá lại vị trí/khuôn mặt
+                existing.setStatus("HOLD");
             }
 
-            // R5.2: Verify device on re-entry; if different device, alert teacher on monitor
-            if (existing.getDeviceId() != null && !existing.getDeviceId().isBlank()
-                    && !existing.getDeviceId().equals(cleanDeviceId)) {
+            // Kiểm tra đổi thiết bị / trình duyệt khi vào lại: cho phép vào lại, ghi nhận cảnh báo nhẹ lên monitor
+            boolean isNewDevice = existing.getDeviceId() != null && !existing.getDeviceId().isBlank()
+                    && !existing.getDeviceId().equals(cleanDeviceId);
+
+            if (isNewDevice) {
+                existing.setDeviceChanged(true);
                 realtimePublisher.publishDeviceAlert(exam.getId(), Map.of(
                         "attemptId", existing.getId(),
                         "studentCode", studentCode,
                         "fullName", fullName,
-                        "alertType", "SECOND_DEVICE_JOIN_ATTEMPT",
-                        "message", "Thí sinh " + studentCode + " đang cố vào thi từ thiết bị khác",
+                        "alertType", "DEVICE_CHANGED_REENTRY",
+                        "message", "Thí sinh " + studentCode + " vào lại ca thi trên trình duyệt/thiết bị mới",
                         "serverTs", TimeUtil.formatIso(TimeUtil.now())
                 ));
-                throw new AppException(ErrorCode.DEVICE_MISMATCH,
-                        "Không thể vào thi trên thiết bị khác. Vui lòng liên hệ giảng viên hoặc gửi yêu cầu đổi máy.");
             }
 
-            // Resume attempt on same device (or after teacher unlocked deviceId -> mark deviceChanged = true)
-            if (existing.getDeviceId() == null || existing.getDeviceId().isBlank()) {
-                existing.setDeviceChanged(true);
-            }
             String rawToken = generateRawToken();
             existing.setTokenHash(HashUtil.sha256Hex(rawToken));
             existing.setDeviceId(cleanDeviceId);
@@ -202,11 +200,58 @@ public class ExamAttemptService {
             existing.setUserAgent(userAgent);
             existing.setOnline(true);
             existing.setLastHeartbeatAt(TimeUtil.now());
-            examAttemptRepository.save(existing);
+
+            if ("HOLD".equals(existing.getStatus()) || "JOINED".equals(existing.getStatus())) {
+                if (request.getLat() != null) existing.setLat(request.getLat());
+                if (request.getLng() != null) existing.setLng(request.getLng());
+                if (request.getAccuracyM() != null) existing.setAccuracyM(request.getAccuracyM());
+
+                if (Boolean.TRUE.equals(exam.getGeoRequired()) && request.getLat() != null && request.getLng() != null) {
+                    int radius = exam.getGeoRadiusM() != null ? exam.getGeoRadiusM() : 20;
+                    int maxAccuracy = exam.getGeoMaxAccuracyM() != null ? exam.getGeoMaxAccuracyM() : Math.max(30, radius * 2);
+                    GeoService.LocationEvaluation eval = geoService.evaluate(
+                            exam.getGeoLat(), exam.getGeoLng(), radius, maxAccuracy,
+                            request.getLat(), request.getLng(), request.getAccuracyM());
+                    existing.setDistanceM(eval.getDistanceM());
+                    if (eval.getStatus() == GeoService.LocationStatus.OK) {
+                        existing.setGeoFlag("OK");
+                        if (!"MISMATCH".equals(existing.getFaceStatus())) {
+                            existing.setStatus("JOINED");
+                            realtimePublisher.sendEntryApproved(existing.getId());
+                        }
+                    } else {
+                        existing.setGeoFlag(eval.getFlag() != null ? eval.getFlag() : "OUT_OF_RANGE");
+                        existing.setStatus("HOLD");
+                    }
+                }
+
+                if (request.getFaceImage() != null && !request.getFaceImage().isBlank()) {
+                    FaceService.FaceVerificationOutcome faceOut = faceService.verifyAndRecordForExam(
+                            existing.getId(), studentCode, cs.getId(), request.getFaceImage(), request.getCaptureNonce(), false
+                    );
+                    existing.setFaceStatus(faceOut.faceStatus());
+                    if ("MISMATCH".equals(faceOut.faceStatus())) {
+                        existing.setStatus("HOLD");
+                    } else if ("OK".equals(existing.getGeoFlag()) || Boolean.FALSE.equals(exam.getGeoRequired())) {
+                        existing.setStatus("JOINED");
+                        realtimePublisher.sendEntryApproved(existing.getId());
+                    }
+                }
+            }
+
+            existing = examAttemptRepository.save(existing);
+
+            LobbyStudentDto lobbyDto = toLobbyDto(existing);
+            if ("JOINED".equals(existing.getStatus())) {
+                realtimePublisher.publishStudentJoined(exam.getId(), lobbyDto);
+            } else {
+                realtimePublisher.publishStudentHold(exam.getId(), lobbyDto);
+            }
+            realtimePublisher.publishAttemptUpdated(exam.getId(), lobbyDto);
 
             return JoinExamResponse.builder()
                     .attemptToken(rawToken)
-                    .attempt(toInfoDto(existing, exam, false))
+                    .attempt(toInfoDto(existing, exam, "IN_PROGRESS".equals(existing.getStatus())))
                     .build();
         }
 
@@ -349,8 +394,8 @@ public class ExamAttemptService {
     public AttemptInfoDto retryLocation(ExamAttempt attempt, RetryLocationRequest req) {
         attempt = examAttemptRepository.findByIdForUpdate(attempt.getId()).orElse(attempt);
 
-        if (!"HOLD".equals(attempt.getStatus())) {
-            throw new AppException(ErrorCode.STATE_INVALID, "Lượt thi không ở trạng thái chờ vị trí (HOLD)");
+        if (!"HOLD".equals(attempt.getStatus()) && !"JOINED".equals(attempt.getStatus())) {
+            throw new AppException(ErrorCode.STATE_INVALID, "Lượt thi không ở trạng thái phòng chờ (HOLD/JOINED)");
         }
 
         Exam exam = examRepository.findByIdAndDeletedAtIsNull(attempt.getExamId())
@@ -376,10 +421,56 @@ public class ExamAttemptService {
             realtimePublisher.sendEntryApproved(attempt.getId());
         } else {
             attempt.setGeoFlag(eval.getFlag() != null ? eval.getFlag() : "OUT_OF_RANGE");
+            if (eval.getStatus() != GeoService.LocationStatus.OK) {
+                attempt.setStatus("HOLD");
+            }
             realtimePublisher.publishStudentHold(exam.getId(), toLobbyDto(attempt));
         }
 
         attempt = examAttemptRepository.save(attempt);
+        realtimePublisher.publishAttemptUpdated(exam.getId(), toLobbyDto(attempt));
+        return toInfoDto(attempt, exam, false);
+    }
+
+    @Transactional
+    public AttemptInfoDto recheckFaceInLobby(ExamAttempt attempt, String faceImage, String captureNonce) {
+        attempt = examAttemptRepository.findByIdForUpdate(attempt.getId()).orElse(attempt);
+        Exam exam = examRepository.findByIdAndDeletedAtIsNull(attempt.getExamId())
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
+
+        Long csId = exam.getCourseSectionId();
+        FaceService.FaceVerificationOutcome outcome = faceService.verifyAndRecordForExam(
+                attempt.getId(),
+                attempt.getStudentCode(),
+                csId,
+                faceImage,
+                captureNonce,
+                false
+        );
+
+        attempt.setFaceStatus(outcome.faceStatus());
+
+        if ("HOLD".equals(attempt.getStatus())) {
+            boolean faceOk = "ENROLLED".equals(outcome.faceStatus()) || "VERIFIED".equals(outcome.faceStatus()) || "EXEMPT".equals(outcome.faceStatus());
+            boolean geoOk = "OK".equals(attempt.getGeoFlag()) || Boolean.FALSE.equals(exam.getGeoRequired());
+            if (faceOk && geoOk) {
+                attempt.setStatus("JOINED");
+                realtimePublisher.sendEntryApproved(attempt.getId());
+            }
+        } else if ("JOINED".equals(attempt.getStatus()) && "MISMATCH".equals(outcome.faceStatus())) {
+            attempt.setStatus("HOLD");
+        }
+
+        attempt = examAttemptRepository.save(attempt);
+
+        LobbyStudentDto lobbyDto = toLobbyDto(attempt);
+        if ("JOINED".equals(attempt.getStatus())) {
+            realtimePublisher.publishStudentJoined(exam.getId(), lobbyDto);
+        } else {
+            realtimePublisher.publishStudentHold(exam.getId(), lobbyDto);
+        }
+        realtimePublisher.publishAttemptUpdated(exam.getId(), lobbyDto);
+
         return toInfoDto(attempt, exam, false);
     }
 
@@ -928,8 +1019,8 @@ public class ExamAttemptService {
             throw new AppException(ErrorCode.FORBIDDEN, "Lượt thi không thuộc bài thi này");
         }
 
-        if (!"HOLD".equals(attempt.getStatus())) {
-            throw new AppException(ErrorCode.STATE_INVALID, "Chỉ có thể duyệt khi lượt thi ở trạng thái HOLD");
+        if (!"HOLD".equals(attempt.getStatus()) && !"DENIED".equals(attempt.getStatus())) {
+            throw new AppException(ErrorCode.STATE_INVALID, "Chỉ có thể duyệt khi lượt thi ở trạng thái HOLD hoặc DENIED");
         }
 
         attempt.setGeoOverride(true);
@@ -999,6 +1090,10 @@ public class ExamAttemptService {
 
         if (!attempt.getExamId().equals(examId)) {
             throw new AppException(ErrorCode.FORBIDDEN, "Lượt thi không thuộc bài thi này");
+        }
+
+        if (!"HOLD".equals(attempt.getStatus()) && !"JOINED".equals(attempt.getStatus())) {
+            throw new AppException(ErrorCode.STATE_INVALID, "Chỉ có thể từ chối khi lượt thi ở trạng thái HOLD hoặc JOINED");
         }
 
         attempt.setStatus("DENIED");
@@ -1174,6 +1269,7 @@ public class ExamAttemptService {
                 .status(attempt.getStatus())
                 .lookupCode(attempt.getLookupCode())
                 .geoFlag(attempt.getGeoFlag())
+                .distanceM(attempt.getDistanceM())
                 .deviceClass(attempt.getDeviceClass())
                 .faceStatus(attempt.getFaceStatus())
                 .roomLabel(exam.getRoomLabel())

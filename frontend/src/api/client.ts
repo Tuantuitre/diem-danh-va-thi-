@@ -28,7 +28,24 @@ api.interceptors.request.use(
       config.headers.Authorization = `Bearer ${teacherToken}`;
     }
 
-    const attemptToken = sessionStorage.getItem('attemptToken');
+    let attemptToken = sessionStorage.getItem('attemptToken');
+    if (!attemptToken) {
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith('qr_exam_attempt_token_')) {
+            const val = localStorage.getItem(key);
+            if (val) {
+              attemptToken = val;
+              sessionStorage.setItem('attemptToken', val);
+              break;
+            }
+          }
+        }
+      } catch (e) {
+        // ignore localStorage access error
+      }
+    }
     if (attemptToken) {
       config.headers['X-Attempt-Token'] = attemptToken;
     }

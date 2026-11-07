@@ -28,6 +28,9 @@ public class ExamMonitoringService {
     private final ExamAttemptRepository examAttemptRepository;
     private final ExamEventRepository examEventRepository;
     private final ExamMessageRepository examMessageRepository;
+    private final AttemptAnswerRepository attemptAnswerRepository;
+    private final AttemptQuestionRepository attemptQuestionRepository;
+    private final com.qrattend.face.FaceCheckRepository faceCheckRepository;
     private final AuditLogRepository auditLogRepository;
     private final ExamAttemptService examAttemptService;
     private final ExamRealtimePublisher realtimePublisher;
@@ -543,22 +546,30 @@ public class ExamMonitoringService {
             throw new AppException(ErrorCode.FORBIDDEN, "Lượt thi không thuộc bài thi này");
         }
 
-        // Reset attempt to allow re-entry or continuation
-        attempt.setStatus("JOINED");
-        attempt.setSubmittedAt(null);
-        attempt.setSubmitReason(null);
-        attempt.setOnline(false);
-        examAttemptRepository.save(attempt);
+        String studentCode = attempt.getStudentCode();
 
+        // 1. Gửi thông báo WebSocket tới thí sinh để xóa token và quay về trang nhập thông tin ban đầu
         realtimePublisher.sendReset(attemptId);
-        realtimePublisher.publishAttemptUpdated(examId, examAttemptService.toLobbyDto(attempt));
+
+        // 2. Phát thông báo xóa thí sinh khỏi bảng giám sát / lobby của giảng viên realtime (giống điểm danh)
+        realtimePublisher.publishStudentRemoved(examId, attemptId, studentCode);
+
+        // 3. Xóa toàn bộ dữ liệu phụ thuộc của lượt thi
+        attemptAnswerRepository.deleteByAttemptId(attemptId);
+        attemptQuestionRepository.deleteByIdAttemptId(attemptId);
+        examEventRepository.deleteByAttemptId(attemptId);
+        examMessageRepository.deleteByAttemptId(attemptId);
+        faceCheckRepository.deleteByKindInAndRefId(List.of("EXAM", "EXAM_RECHECK"), attemptId);
+
+        // 4. Xóa bản ghi ExamAttempt để sinh viên có thể quét mã và gửi yêu cầu vào lại từ đầu
+        examAttemptRepository.delete(attempt);
 
         auditLogRepository.save(AuditLog.builder()
                 .actorId(teacherId)
                 .action("RESET_STUDENT_ATTEMPT")
                 .entity("EXAM_ATTEMPT")
                 .entityId(attemptId)
-                .detail("Giảng viên thiết lập lại lượt thi cho sinh viên " + attempt.getStudentCode())
+                .detail("Giảng viên thiết lập lại (xóa lượt thi) cho sinh viên " + studentCode)
                 .build());
     }
 

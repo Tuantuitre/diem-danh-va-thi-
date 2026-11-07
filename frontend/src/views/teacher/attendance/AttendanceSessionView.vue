@@ -5,6 +5,15 @@
       :description="sessionMetaDescription"
     >
       <template #actions>
+        <!-- Nút quay lại trang danh sách điểm danh -->
+        <el-button
+          plain
+          @click="router.push('/attendance')"
+        >
+          <el-icon><Back /></el-icon>
+          <span>Danh sách điểm danh</span>
+        </el-button>
+
         <!-- WebSocket Live Indicator -->
         <span class="live-pill" :class="{ 'live-pill--connected': isConnected }">
           <span class="live-pill__dot"></span>
@@ -588,7 +597,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import StatCard from '@/components/ui/StatCard.vue';
@@ -599,7 +608,7 @@ import DataTable from '@/components/ui/DataTable.vue';
 import {
   FullScreen, Check, Lock, Unlock, WarningFilled, Plus,
   VideoPlay, RefreshRight, Delete, Download, ArrowDown,
-  Document, DocumentCopy, Tickets, Location, DataAnalysis
+  Document, DocumentCopy, Tickets, Location, DataAnalysis, Back
 } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
@@ -697,7 +706,11 @@ const sessionMetaDescription = computed(() => {
 });
 
 const joinUrl = computed(() => {
-  return qrDetails.value?.joinUrl || '';
+  if (qrDetails.value?.joinUrl) return qrDetails.value.joinUrl;
+  if (session.value?.qrToken) {
+    return `${window.location.origin}/a/${session.value.qrToken}`;
+  }
+  return '';
 });
 
 const stats = computed(() => {
@@ -740,6 +753,9 @@ function handleSocketEvent(event: SocketEventEnvelope) {
   if (event.type === 'SESSION_STATE') {
     if (session.value) {
       session.value.status = event.data.status;
+      if (event.data.status === 'OPEN') {
+        refreshQrDetails();
+      }
     }
   } else if (event.type === 'RECORD_CREATED') {
     const rec: AttendanceRecordDto = event.data;
@@ -763,6 +779,15 @@ function handleSocketEvent(event: SocketEventEnvelope) {
     records.value = records.value.filter((r) => r.id !== event.data.recordId);
   }
 }
+
+watch(
+  () => session.value?.status,
+  (newStatus) => {
+    if (newStatus === 'OPEN') {
+      refreshQrDetails();
+    }
+  }
+);
 
 async function loadData() {
   loading.value = true;

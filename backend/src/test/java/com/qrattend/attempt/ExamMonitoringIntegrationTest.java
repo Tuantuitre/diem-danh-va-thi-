@@ -353,14 +353,12 @@ class ExamMonitoringIntegrationTest {
         assertThat(att.getStatus()).isEqualTo("SUBMITTED");
         assertThat(att.getSubmitReason()).isEqualTo("FORCED_BY_TEACHER");
 
-        // 5. Teacher resets attempt (AGENT-ADDED)
+        // 5. Teacher resets attempt -> Deletes attempt completely so student can re-join from scratch (like attendance)
         mockMvc.perform(post("/api/v1/exams/" + exam.getId() + "/attempts/" + att.getId() + "/reset")
                         .header("Authorization", "Bearer " + teacherToken))
                 .andExpect(status().isNoContent());
 
-        att = examAttemptRepository.findById(att.getId()).orElseThrow();
-        assertThat(att.getStatus()).isEqualTo("JOINED");
-        assertThat(att.getSubmitReason()).isNull();
+        assertThat(examAttemptRepository.findById(att.getId())).isEmpty();
     }
 
     @Test
@@ -412,5 +410,59 @@ class ExamMonitoringIntegrationTest {
         // Kiểm tra sau TAB_HIDDEN: violation_count tăng lên 1
         att = examAttemptRepository.findById(att.getId()).orElseThrow();
         assertThat(att.getViolationCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Round 7: Thí sinh vào lại khi đổi trình duyệt/thiết bị không bị chặn DEVICE_MISMATCH và tiếp tục được bài thi")
+    void testReentryAllowsDeviceChangeAndResumesAttempt() throws Exception {
+        String token1 = joinAndStartExam();
+        ExamAttempt att = examAttemptRepository.findAll().get(0);
+        assertThat(att.getStatus()).isEqualTo("IN_PROGRESS");
+
+        // Thí sinh mở lại link hoặc nhập lại MSSV trên thiết bị/trình duyệt mới (dev-new-browser-id)
+        JoinExamRequest joinReq = JoinExamRequest.builder()
+                .studentCode(student1.getStudentCode())
+                .fullName(student1.getFullName())
+                .deviceId("dev-new-browser-id")
+                .build();
+
+        mockMvc.perform(post("/api/v1/public/exams/" + exam.getJoinCode() + "/join")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(joinReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.attemptToken").isNotEmpty())
+                .andExpect(jsonPath("$.attempt.status").value("IN_PROGRESS"));
+
+        // Kiểm tra attempt trong DB đã được cập nhật deviceId mới và cờ deviceChanged = true
+        ExamAttempt updatedAtt = examAttemptRepository.findById(att.getId()).orElseThrow();
+        assertThat(updatedAtt.getDeviceId()).isEqualTo("dev-new-browser-id");
+        assertThat(updatedAtt.getDeviceChanged()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Round 7: Giảng viên có thể từ chối thí sinh JOINED và cho phép lại thí sinh DENIED")
+    void testAllowAndDenyTransitions() throws Exception {
+        joinAndStartExam();
+        ExamAttempt att = examAttemptRepository.findAll().get(0);
+        att.setStatus("JOINED");
+        examAttemptRepository.save(att);
+
+        // 1. Giảng viên từ chối thí sinh đang JOINED -> chuyển sang DENIED
+        mockMvc.perform(post("/api/v1/exams/" + exam.getId() + "/attempts/" + att.getId() + "/deny-entry")
+                        .header("Authorization", "Bearer " + teacherToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DENIED"));
+
+        att = examAttemptRepository.findById(att.getId()).orElseThrow();
+        assertThat(att.getStatus()).isEqualTo("DENIED");
+
+        // 2. Giảng viên cho phép lại thí sinh đang DENIED -> chuyển sang JOINED
+        mockMvc.perform(post("/api/v1/exams/" + exam.getId() + "/attempts/" + att.getId() + "/allow-entry")
+                        .header("Authorization", "Bearer " + teacherToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("JOINED"));
+
+        att = examAttemptRepository.findById(att.getId()).orElseThrow();
+        assertThat(att.getStatus()).isEqualTo("JOINED");
     }
 }

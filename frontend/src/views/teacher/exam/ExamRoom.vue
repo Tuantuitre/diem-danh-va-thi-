@@ -240,6 +240,19 @@
                     <template v-if="row.status === 'HOLD'">
                       <el-button type="success" size="small" @click="handleAllowEntry(row)">Cho phép</el-button>
                       <el-button type="danger" size="small" plain @click="handleDenyEntry(row)">Từ chối</el-button>
+                      <el-button size="small" plain @click="handleResetStudent(row)">Reset</el-button>
+                    </template>
+
+                    <!-- JOINED Actions (Waiting in Lobby) -->
+                    <template v-else-if="row.status === 'JOINED'">
+                      <el-button type="danger" size="small" plain @click="handleDenyEntry(row)">Từ chối</el-button>
+                      <el-button size="small" plain @click="handleResetStudent(row)">Reset lượt</el-button>
+                    </template>
+
+                    <!-- DENIED Actions -->
+                    <template v-else-if="row.status === 'DENIED'">
+                      <el-button type="success" size="small" @click="handleAllowEntry(row)">Cho phép lại</el-button>
+                      <el-button size="small" plain @click="handleResetStudent(row)">Reset lượt</el-button>
                     </template>
 
                     <!-- Active Taking Actions -->
@@ -264,13 +277,13 @@
                             <el-dropdown-item command="force_submit" divided style="color: #ef4444;">
                               Ép nộp bài
                             </el-dropdown-item>
-                            <el-dropdown-item command="reset">Cho vào lại (Reset)</el-dropdown-item>
+                            <el-dropdown-item command="reset">Reset lượt</el-dropdown-item>
                           </el-dropdown-menu>
                         </template>
                       </el-dropdown>
                     </template>
 
-                    <!-- Other Statuses Action -->
+                    <!-- Other Statuses (e.g. SUBMITTED) -->
                     <template v-else>
                       <el-button size="small" plain @click="handleResetStudent(row)">
                         Reset lượt
@@ -562,7 +575,13 @@ watch(isConnected, (connected, wasConnected) => {
 });
 
 function handleSocketEvent(event: ExamSocketEnvelope) {
-  if (event.type === 'STUDENT_JOINED' || event.type === 'STUDENT_HOLD' || event.type === 'STUDENT_DENIED') {
+  if (event.type === 'STUDENT_REMOVED') {
+    const data = event.data as { attemptId?: number; studentCode?: string };
+    if (data?.attemptId) {
+      students.value = students.value.filter(s => s.attemptId !== data.attemptId);
+      ElMessage.info(`Thí sinh ${data.studentCode || ''} đã được reset/xoá lượt thi và sẽ xin vào lại.`);
+    }
+  } else if (event.type === 'STUDENT_JOINED' || event.type === 'STUDENT_HOLD' || event.type === 'STUDENT_DENIED') {
     const student = event.data as LobbyStudentDto;
     const existingIndex = students.value.findIndex(s => s.attemptId === student.attemptId);
     if (existingIndex >= 0) {
@@ -888,13 +907,14 @@ async function confirmExtendStudent() {
 
 async function handleResetStudent(row: LobbyStudentDto) {
   ElMessageBox.confirm(
-    `Thiết lập lại lượt thi sẽ cho phép thí sinh ${row.fullName} (${row.studentCode}) tiếp tục bài làm hoặc vào lại phòng thi. Tiếp tục?`,
+    `Thiết lập lại sẽ xoá lượt thi hiện tại của thí sinh ${row.fullName} (${row.studentCode}) để thí sinh quét mã, lấy vị trí/khuôn mặt và xin duyệt vào lại từ đầu (như Điểm danh). Bạn có chắc chắn?`,
     'Xác nhận Reset lượt thi',
     { confirmButtonText: 'Đồng ý Reset', cancelButtonText: 'Huỷ', type: 'warning' }
   ).then(async () => {
     try {
       await resetAttempt(examId.value, row.attemptId);
-      ElMessage.success(`Đã thiết lập lại lượt thi cho ${row.studentCode}`);
+      ElMessage.success(`Đã xoá lượt thi của ${row.studentCode} để thí sinh xin vào lại.`);
+      students.value = students.value.filter(s => s.attemptId !== row.attemptId);
       loadData();
     } catch (e: any) {
       ElMessage.error(e.message || 'Lỗi khi reset lượt thi');

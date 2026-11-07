@@ -76,9 +76,16 @@ public class AttendanceRealtimePublisher {
     }
 
     public void publishRecordDeleted(Long sessionId, Long recordId) {
+        publishRecordDeleted(sessionId, recordId, null);
+    }
+
+    public void publishRecordDeleted(Long sessionId, Long recordId, String studentCode) {
         String dest = "/topic/attendance/" + sessionId;
         Map<String, Object> data = new HashMap<>();
         data.put("recordId", recordId);
+        if (studentCode != null && !studentCode.isBlank()) {
+            data.put("studentCode", studentCode.trim().toUpperCase());
+        }
         enqueue(dest, "RECORD_DELETED", data);
     }
 

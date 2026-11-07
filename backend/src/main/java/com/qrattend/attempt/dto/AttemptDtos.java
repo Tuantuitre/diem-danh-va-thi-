@@ -54,6 +54,7 @@ public class AttemptDtos {
         private String status; // JOINED | HOLD | IN_PROGRESS | SUBMITTED | DENIED
         private String lookupCode;
         private String geoFlag;
+        private Integer distanceM;
         private String deviceClass;
         private String faceStatus;
         private String roomLabel;

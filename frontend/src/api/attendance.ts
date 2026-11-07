@@ -241,6 +241,12 @@ export const attendanceApi = {
   getPublicInfo: (qrToken: string) =>
     api.get<PublicSessionInfoResponse>(`/public/attendance/${qrToken}`),
 
+  getStudentRecord: (qrToken: string, studentCode: string) =>
+    api.get<AttendanceRecordDto | null>(`/public/attendance/${qrToken}/record`, {
+      params: { studentCode },
+      validateStatus: (status) => status === 200 || status === 204,
+    }),
+
   checkIn: (qrToken: string, payload: CheckInRequest) =>
     api.post<CheckInResponse>(`/public/attendance/${qrToken}/check-in`, payload)
 };

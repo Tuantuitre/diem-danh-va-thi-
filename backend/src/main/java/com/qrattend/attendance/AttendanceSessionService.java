@@ -660,9 +660,10 @@ public class AttendanceSessionService {
             throw new AppException(ErrorCode.STATE_INVALID, "Không thể xoá bản ghi của buổi điểm danh đã chốt");
         }
 
+        String studentCode = record.getStudentCode();
         attendanceRecordRepository.delete(record);
 
-        realtimePublisher.publishRecordDeleted(session.getId(), recordId);
+        realtimePublisher.publishRecordDeleted(session.getId(), recordId, studentCode);
         realtimePublisher.publishCounters(session.getId(), populateCounters(session));
     }
 

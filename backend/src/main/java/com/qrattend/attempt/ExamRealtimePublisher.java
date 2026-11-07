@@ -87,6 +87,15 @@ public class ExamRealtimePublisher {
         sendTopic("/topic/exam/" + examId + "/lobby", "STUDENT_DENIED", studentData);
     }
 
+    public void publishStudentRemoved(Long examId, Long attemptId, String studentCode) {
+        Map<String, Object> data = Map.of(
+                "attemptId", attemptId,
+                "studentCode", studentCode != null ? studentCode : ""
+        );
+        sendTopic("/topic/exam/" + examId + "/lobby", "STUDENT_REMOVED", data);
+        sendTopic("/topic/exam/" + examId + "/monitor", "STUDENT_REMOVED", data);
+    }
+
     // --- State Events ---
 
     public void publishExamStarted(Long examId, LocalDateTime startedAt, LocalDateTime closeAt) {

@@ -25,4 +25,6 @@ public interface ExamEventRepository extends JpaRepository<ExamEvent, Long> {
     long countByExamIdAndCountedTrue(Long examId);
 
     List<ExamEvent> findByExamIdOrderByServerTsAsc(Long examId);
+
+    void deleteByAttemptId(Long attemptId);
 }

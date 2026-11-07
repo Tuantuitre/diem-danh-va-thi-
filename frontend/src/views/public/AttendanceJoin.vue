@@ -150,6 +150,20 @@
             {{ resultData.status === 'LATE' ? 'ĐI MUỘN' : 'CÓ MẶT ĐÚNG GIỜ' }}
           </strong>
         </p>
+
+        <el-alert
+          v-if="resultData.faceStatus === 'ENROLLED'"
+          type="success"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 16px; text-align: left;"
+        >
+          <template #title>
+            <strong>Đăng ký khuôn mặt lần đầu thành công!</strong>
+          </template>
+          <span>Mẫu khuôn mặt của bạn đã được ghi nhận vào hệ thống để tự động đối chiếu danh tính cho các buổi học và kỳ thi tiếp theo.</span>
+        </el-alert>
+
         <div class="result-details">
           <div class="detail-row">
             <span>Sinh viên:</span>
@@ -187,6 +201,36 @@
         <p class="result-subtitle">
           Bạn đang cách lớp <strong>{{ resultData.distanceM }} m</strong> (bán kính cho phép {{ sessionInfo.geoRadiusM || 20 }} m) nên bị ghi nhận <strong>VẮNG KHÔNG PHÉP</strong>.
         </p>
+
+        <el-alert
+          v-if="resultData.faceStatus === 'ENROLLED'"
+          type="success"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 16px; text-align: left;"
+        >
+          <template #title>
+            <strong>Đăng ký khuôn mặt lần đầu thành công!</strong>
+          </template>
+          <span>Mẫu khuôn mặt của bạn đã được ghi nhận vào hệ thống để tự động đối chiếu danh tính cho các buổi học và kỳ thi tiếp theo.</span>
+        </el-alert>
+
+        <div class="result-details" v-if="resultData.fullName || resultData.faceStatus">
+          <div class="detail-row" v-if="resultData.fullName">
+            <span>Sinh viên:</span>
+            <strong>{{ resultData.fullName }} ({{ form.studentCode }})</strong>
+          </div>
+          <div class="detail-row" v-if="resultData.faceStatus && resultData.faceStatus !== 'NONE'">
+            <span>Xác thực khuôn mặt:</span>
+            <el-tag
+              size="small"
+              :type="resultData.faceStatus === 'ENROLLED' || resultData.faceStatus === 'VERIFIED' ? 'success' : (resultData.faceStatus === 'EXEMPT' ? 'info' : 'warning')"
+            >
+              {{ resultData.faceStatus === 'ENROLLED' ? 'Đã đăng ký mẫu khuôn mặt lần đầu thành công' : (resultData.faceStatus === 'VERIFIED' ? 'Khớp khuôn mặt đã đăng ký' : (resultData.faceStatus === 'EXEMPT' ? 'Được miễn quét mặt' : 'Chưa nhận diện được mặt (Chờ GV duyệt)')) }}
+            </el-tag>
+          </div>
+        </div>
+
         <p class="result-guide">
           Nếu bạn đang có mặt trong phòng học, vui lòng bật GPS chính xác cao và bấm Thử lại.
         </p>
@@ -204,6 +248,36 @@
         <p class="result-subtitle">
           Chưa xác minh được toạ độ GPS chính xác (GPS tắt, từ chối quyền hoặc sai số lớn).
         </p>
+
+        <el-alert
+          v-if="resultData.faceStatus === 'ENROLLED'"
+          type="success"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 16px; text-align: left;"
+        >
+          <template #title>
+            <strong>Đăng ký khuôn mặt lần đầu thành công!</strong>
+          </template>
+          <span>Mẫu khuôn mặt của bạn đã được ghi nhận vào hệ thống để tự động đối chiếu danh tính cho các buổi học và kỳ thi tiếp theo.</span>
+        </el-alert>
+
+        <div class="result-details" v-if="resultData.fullName || resultData.faceStatus">
+          <div class="detail-row" v-if="resultData.fullName">
+            <span>Sinh viên:</span>
+            <strong>{{ resultData.fullName }} ({{ form.studentCode }})</strong>
+          </div>
+          <div class="detail-row" v-if="resultData.faceStatus && resultData.faceStatus !== 'NONE'">
+            <span>Xác thực khuôn mặt:</span>
+            <el-tag
+              size="small"
+              :type="resultData.faceStatus === 'ENROLLED' || resultData.faceStatus === 'VERIFIED' ? 'success' : (resultData.faceStatus === 'EXEMPT' ? 'info' : 'warning')"
+            >
+              {{ resultData.faceStatus === 'ENROLLED' ? 'Đã đăng ký mẫu khuôn mặt lần đầu thành công' : (resultData.faceStatus === 'VERIFIED' ? 'Khớp khuôn mặt đã đăng ký' : (resultData.faceStatus === 'EXEMPT' ? 'Được miễn quét mặt' : 'Chưa nhận diện được mặt (Chờ GV duyệt)')) }}
+            </el-tag>
+          </div>
+        </div>
+
         <p class="result-guide">
           Điểm danh của bạn đã được lưu ở trạng thái chờ giảng viên xác minh thủ công. Bạn có thể bật GPS và thử lại ngay để được ghi nhận tự động.
         </p>
@@ -222,6 +296,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { Check, Warning, Clock, LocationInformation, CircleClose, Location, Loading, Refresh } from '@element-plus/icons-vue';
 import { attendanceApi, type PublicSessionInfoResponse } from '@/api/attendance';
 import { getOrCreateSharedDeviceId } from '@/composables/useDeviceProfile';
+import { useAttendanceSocket, type SocketEventEnvelope } from '@/composables/useAttendanceSocket';
 import DeviceGate from '@/components/ui/DeviceGate.vue';
 import RoomBadge from '@/components/ui/RoomBadge.vue';
 import FaceCaptureDialog from '@/components/ui/FaceCaptureDialog.vue';
@@ -247,7 +322,34 @@ const sessionInfo = ref<Partial<PublicSessionInfoResponse>>({
   title: 'Buổi điểm danh',
   geoRequired: true,
   geoRadiusM: 20,
+  faceEnabled: true,
 });
+
+const { connect: connectSocket } = useAttendanceSocket(
+  () => (sessionInfo.value?.id || sessionInfo.value?.sessionId) as number | undefined,
+  (event: SocketEventEnvelope) => {
+    if (event.type === 'RECORD_DELETED') {
+      const curCode = form.studentCode?.trim().toUpperCase();
+      const delCode = event.data?.studentCode?.trim().toUpperCase();
+      if (delCode && curCode && delCode === curCode) {
+        const effectiveSid = sessionInfo.value?.id || sessionInfo.value?.sessionId || (token.includes('.') ? token.split('.')[0] : null);
+        if (effectiveSid) {
+          localStorage.removeItem(`qr_att_record_${effectiveSid}`);
+        }
+        form.faceImage = undefined;
+        resultData.value.alreadyCheckedIn = false;
+        viewState.value = 'FORM';
+        ElMessage.warning('Giảng viên đã xoá bản ghi điểm danh của bạn. Vui lòng điểm danh lại!');
+      }
+    } else if (event.type === 'SESSION_STATE') {
+      if (event.data?.status === 'OPEN') {
+        sessionClosed.value = false;
+      } else if (event.data?.status && event.data.status !== 'OPEN') {
+        sessionClosed.value = true;
+      }
+    }
+  }
+);
 
 const form = reactive({
   studentCode: localStorage.getItem('qr_student_code') || '',
@@ -387,6 +489,15 @@ async function handleCheckIn() {
       faceStatus: data.faceStatus,
     };
 
+    if (data.faceStatus === 'ENROLLED') {
+      ElMessage.success({
+        message: 'Đăng ký khuôn mặt lần đầu thành công! Dữ liệu khuôn mặt đã được lưu trữ vào hệ thống.',
+        duration: 5000,
+      });
+    } else if (data.faceStatus === 'VERIFIED') {
+      ElMessage.success('Xác thực khuôn mặt thành công!');
+    }
+
     const sid = sessionInfo.value?.id || sessionInfo.value?.sessionId || (token.includes('.') ? token.split('.')[0] : null);
     if (sid) {
       const stateToSave = (data.locationStatus === 'OUT_OF_RANGE') ? 'OUT_OF_RANGE' :
@@ -422,76 +533,96 @@ async function handleCheckIn() {
 }
 
 function resetToForm() {
+  const effectiveSid = sessionInfo.value?.id || sessionInfo.value?.sessionId || (token.includes('.') ? token.split('.')[0] : null);
+  if (effectiveSid) {
+    localStorage.removeItem(`qr_att_record_${effectiveSid}`);
+  }
   form.faceImage = undefined;
+  resultData.value.alreadyCheckedIn = false;
   viewState.value = 'FORM';
 }
 
 onMounted(async () => {
   const sid = token.includes('.') ? token.split('.')[0] : null;
-  if (sid) {
-    try {
-      const cachedStr = localStorage.getItem(`qr_att_record_${sid}`);
-      if (cachedStr) {
-        const cached = JSON.parse(cachedStr);
-        if (Date.now() - (cached.savedAt || 0) < 8 * 3600 * 1000) {
-          resultData.value = {
-            status: cached.status,
-            fullName: cached.fullName,
-            time: cached.time,
-            distanceM: cached.distanceM,
-            alreadyCheckedIn: true,
-            faceStatus: cached.faceStatus || undefined,
-          };
+
+  try {
+    // 1. Luôn tải thông tin buổi từ server trước để có cấu hình chính xác (môn, lớp, faceEnabled, GPS...)
+    const res = await attendanceApi.getPublicInfo(token);
+    sessionInfo.value = res.data;
+
+    const effectiveSid = res.data.id || sid;
+    if (effectiveSid) {
+      connectSocket(Number(effectiveSid));
+    }
+
+    if (res.data.status !== 'OPEN') {
+      sessionClosed.value = true;
+      return;
+    }
+
+    if (res.data.geoRequired) {
+      acquireGps(false);
+    }
+
+    // 2. Kiểm tra xem trên máy này đã có bản ghi điểm danh trước đó chưa
+    if (effectiveSid) {
+      try {
+        const cachedStr = localStorage.getItem(`qr_att_record_${effectiveSid}`);
+        if (cachedStr) {
+          const cached = JSON.parse(cachedStr);
           if (cached.studentCode) {
             form.studentCode = cached.studentCode;
           }
           if (cached.fullName) {
             form.fullName = cached.fullName;
           }
-          viewState.value = cached.viewState || 'SUCCESS';
-          return;
-        }
-      }
-    } catch (e) {}
-  }
 
-  try {
-    const res = await attendanceApi.getPublicInfo(token);
-    sessionInfo.value = res.data;
-
-    // Check cached check-in by session ID (covers static tokens without dot in URL)
-    const effectiveSid = res.data.id || sid;
-    if (effectiveSid) {
-      try {
-        const cachedStr = localStorage.getItem(`qr_att_record_${effectiveSid}`);
-        if (cachedStr) {
-          const cached = JSON.parse(cachedStr);
-          if (Date.now() - (cached.savedAt || 0) < 8 * 3600 * 1000) {
-            resultData.value = {
-              status: cached.status,
-              fullName: cached.fullName,
-              time: cached.time,
-              distanceM: cached.distanceM,
-              alreadyCheckedIn: true,
-              faceStatus: cached.faceStatus || undefined,
-            };
-            if (cached.studentCode) {
-              form.studentCode = cached.studentCode;
+          // 3. Đối soát với server thời gian thực: Giảng viên đã xoá bản ghi này chưa?
+          if (cached.studentCode) {
+            try {
+              const recRes = await attendanceApi.getStudentRecord(token, cached.studentCode);
+              if (recRes && recRes.data && recRes.data.id) {
+                // Bản ghi còn tồn tại trên server -> Hiển thị kết quả thực tế
+                const serverRec = recRes.data;
+                resultData.value = {
+                  status: serverRec.status,
+                  fullName: serverRec.fullName,
+                  time: dayjs(serverRec.checkedInAt).format('HH:mm:ss DD/MM/YYYY'),
+                  distanceM: serverRec.distanceM ?? cached.distanceM ?? null,
+                  alreadyCheckedIn: true,
+                  faceStatus: serverRec.faceStatus || cached.faceStatus || undefined,
+                };
+                const stateToSave = (serverRec.status === 'UNEXCUSED' && (serverRec.flags?.includes('OUT_OF_RANGE'))) ? 'OUT_OF_RANGE' :
+                  (serverRec.status === 'PENDING') ? 'PENDING' : 'SUCCESS';
+                viewState.value = stateToSave;
+                return;
+              } else {
+                // Giảng viên đã xoá bản ghi trên server -> Xoá cache và mở lại form điểm danh!
+                localStorage.removeItem(`qr_att_record_${effectiveSid}`);
+                resultData.value.alreadyCheckedIn = false;
+                form.faceImage = undefined;
+                viewState.value = 'FORM';
+                ElMessage.info('Lượt điểm danh đã được làm mới, vui lòng điểm danh lại.');
+                return;
+              }
+            } catch {
+              // Mạng lỗi tạm thời -> dùng tạm cache nếu trong vòng 8 tiếng
+              if (Date.now() - (cached.savedAt || 0) < 8 * 3600 * 1000) {
+                resultData.value = {
+                  status: cached.status,
+                  fullName: cached.fullName,
+                  time: cached.time,
+                  distanceM: cached.distanceM,
+                  alreadyCheckedIn: true,
+                  faceStatus: cached.faceStatus || undefined,
+                };
+                viewState.value = cached.viewState || 'SUCCESS';
+                return;
+              }
             }
-            if (cached.fullName) {
-              form.fullName = cached.fullName;
-            }
-            viewState.value = cached.viewState || 'SUCCESS';
-            return;
           }
         }
       } catch (e) {}
-    }
-
-    if (res.data.status !== 'OPEN') {
-      sessionClosed.value = true;
-    } else if (res.data.geoRequired) {
-      acquireGps(false);
     }
   } catch (err: any) {
     const errMsg = err?.message || '';

@@ -9,14 +9,15 @@ export interface SocketEventEnvelope {
 }
 
 export function useAttendanceSocket(
-  sessionId: number,
+  sessionId: number | (() => number | undefined),
   onEvent: (event: SocketEventEnvelope) => void
 ) {
   const isConnected = ref(false);
   let stompClient: Client | null = null;
 
-  function connect() {
-    if (!sessionId) return;
+  function connect(overrideId?: number) {
+    const sid = overrideId ?? (typeof sessionId === 'function' ? sessionId() : sessionId);
+    if (!sid) return;
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws`;
@@ -29,7 +30,7 @@ export function useAttendanceSocket(
       heartbeatOutgoing: 10000,
       onConnect: () => {
         isConnected.value = true;
-        stompClient?.subscribe(`/topic/attendance/${sessionId}`, (message) => {
+        stompClient?.subscribe(`/topic/attendance/${sid}`, (message) => {
           try {
             const body: SocketEventEnvelope = JSON.parse(message.body);
             onEvent(body);

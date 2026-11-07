@@ -56,6 +56,7 @@ export interface AttemptInfoDto {
   fullName: string;
   status: 'JOINED' | 'HOLD' | 'IN_PROGRESS' | 'SUBMITTED' | 'DENIED';
   geoFlag?: 'OK' | 'NO_GPS' | 'LOW_ACCURACY' | 'OUT_OF_RANGE' | 'DESKTOP_NO_GPS';
+  distanceM?: number;
   deviceClass?: string;
   faceStatus?: string;
   roomLabel?: string;
@@ -185,6 +186,19 @@ export async function getMyAttempt(customToken?: string): Promise<AttemptInfoDto
 export async function retryLocation(data: RetryLocationRequest, customToken?: string): Promise<AttemptInfoDto> {
   const headers = customToken ? { 'X-Attempt-Token': customToken } : undefined;
   const res = await api.post<AttemptInfoDto>('/public/attempts/me/location', data, { headers });
+  return res.data;
+}
+
+export async function faceRecheck(
+  data: { faceImage?: string; captureNonce?: string },
+  customToken?: string
+): Promise<{ faceStatus: string; status?: string; attempt?: AttemptInfoDto; nextCaptureNonce?: string }> {
+  const headers = customToken ? { 'X-Attempt-Token': customToken } : undefined;
+  const res = await api.post<{ faceStatus: string; status?: string; attempt?: AttemptInfoDto; nextCaptureNonce?: string }>(
+    '/public/attempts/me/face-recheck',
+    data,
+    { headers }
+  );
   return res.data;
 }
 

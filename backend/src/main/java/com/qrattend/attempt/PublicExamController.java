@@ -91,20 +91,15 @@ public class PublicExamController {
         if (attempt == null) {
             return ResponseEntity.status(401).build();
         }
-        var examOpt = examRepository.findById(attempt.getExamId());
-        Long csId = examOpt.map(com.qrattend.exam.Exam::getCourseSectionId).orElse(null);
-        var outcome = faceService.verifyAndRecordForExam(
-                attempt.getId(),
-                attempt.getStudentCode(),
-                csId,
+        AttemptInfoDto updated = examAttemptService.recheckFaceInLobby(
+                attempt,
                 recheckReq != null ? recheckReq.getFaceImage() : null,
-                recheckReq != null ? recheckReq.getCaptureNonce() : null,
-                true
+                recheckReq != null ? recheckReq.getCaptureNonce() : null
         );
-        attempt.setFaceStatus(outcome.faceStatus());
-        examAttemptRepository.save(attempt);
         return ResponseEntity.ok(Map.of(
-                "faceStatus", outcome.faceStatus(),
+                "faceStatus", updated.getFaceStatus() != null ? updated.getFaceStatus() : "NONE",
+                "status", updated.getStatus(),
+                "attempt", updated,
                 "nextCaptureNonce", rotatingQrService.issueCaptureNonce()
         ));
     }

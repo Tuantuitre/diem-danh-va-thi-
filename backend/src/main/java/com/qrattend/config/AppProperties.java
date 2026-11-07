@@ -433,7 +433,7 @@ public class AppProperties {
         private String dataKey = "";
         private String dataDir = "data/face";
         private int captureNonceTtlSeconds = 180;
-        private double matchThreshold = 0.45;
+        private double matchThreshold = 0.35;
         private int maxAttempts = 5;
         private int maxConcurrency = Math.max(2, Runtime.getRuntime().availableProcessors());
         private int pythonWorkers = 2;

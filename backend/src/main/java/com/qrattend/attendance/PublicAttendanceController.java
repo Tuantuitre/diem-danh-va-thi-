@@ -1,5 +1,6 @@
 package com.qrattend.attendance;
 
+import com.qrattend.attendance.dto.AttendanceRecordDto;
 import com.qrattend.attendance.dto.PublicAttendanceDtos.CheckInRequest;
 import com.qrattend.attendance.dto.PublicAttendanceDtos.CheckInResponse;
 import com.qrattend.attendance.dto.PublicAttendanceDtos.PublicSessionInfoResponse;
@@ -21,6 +22,16 @@ public class PublicAttendanceController {
     @GetMapping("/{qrToken}")
     public ResponseEntity<PublicSessionInfoResponse> getPublicSessionInfo(@PathVariable String qrToken) {
         return ResponseEntity.ok(checkInService.getPublicSessionInfo(qrToken));
+    }
+
+    @GetMapping("/{qrToken}/record")
+    public ResponseEntity<AttendanceRecordDto> getStudentRecord(
+            @PathVariable String qrToken,
+            @RequestParam String studentCode
+    ) {
+        return checkInService.checkStudentRecord(qrToken, studentCode)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @PostMapping("/{qrToken}/check-in")

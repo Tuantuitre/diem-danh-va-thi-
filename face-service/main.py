@@ -15,10 +15,10 @@ from pydantic import BaseModel
 
 FACE_SECRET = os.environ.get("FACE_SERVICE_SECRET", "local-dev-face-secret")
 MODEL_VERSION = os.environ.get("FACE_MODEL_VERSION", "insightface-buffalo_sc-v1")
-MIN_FACE_SIZE_PX = int(os.environ.get("FACE_MIN_SIZE_PX", "60"))
-MIN_BRIGHTNESS = float(os.environ.get("FACE_MIN_BRIGHTNESS", "35.0"))
-MAX_BRIGHTNESS = float(os.environ.get("FACE_MAX_BRIGHTNESS", "235.0"))
-MIN_LAPLACIAN_VAR = float(os.environ.get("FACE_MIN_LAPLACIAN_VAR", "20.0"))
+MIN_FACE_SIZE_PX = int(os.environ.get("FACE_MIN_SIZE_PX", "40"))
+MIN_BRIGHTNESS = float(os.environ.get("FACE_MIN_BRIGHTNESS", "10.0"))
+MAX_BRIGHTNESS = float(os.environ.get("FACE_MAX_BRIGHTNESS", "254.0"))
+MIN_LAPLACIAN_VAR = float(os.environ.get("FACE_MIN_LAPLACIAN_VAR", "6.0"))
 
 app = FastAPI(title="QR-Attend Face Service (Local CPU)", version="1.0.0")
 
@@ -97,37 +97,60 @@ def _compute_deterministic_512d_embedding(face_bgr: np.ndarray) -> List[float]:
 
 
 def _detect_faces(gray: np.ndarray):
-    # Pass 1: alt2 with minNeighbors=4 (high precision, handles glasses and slight tilt)
+    h, w = gray.shape[:2]
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    gray_clahe = clahe.apply(gray)
+    min_size = max(35, int(MIN_FACE_SIZE_PX * 0.75))
+
+    # Pass 1: alt2 with CLAHE (best for glasses and varied lighting)
     if not _cascade_alt2.empty():
         faces = _cascade_alt2.detectMultiScale(
-            gray, scaleFactor=1.1, minNeighbors=4, minSize=(MIN_FACE_SIZE_PX, MIN_FACE_SIZE_PX)
+            gray_clahe, scaleFactor=1.08, minNeighbors=3, minSize=(min_size, min_size)
         )
         if faces is not None and len(faces) > 0:
             return faces
 
-    # Pass 2: default frontalface cascade with minNeighbors=4
+    # Pass 2: default frontalface cascade with CLAHE
     if not _cascade_default.empty():
         faces = _cascade_default.detectMultiScale(
-            gray, scaleFactor=1.1, minNeighbors=4, minSize=(MIN_FACE_SIZE_PX, MIN_FACE_SIZE_PX)
+            gray_clahe, scaleFactor=1.08, minNeighbors=3, minSize=(min_size, min_size)
         )
         if faces is not None and len(faces) > 0:
             return faces
 
-    # Pass 3: sensitive fallback (minNeighbors=3, smaller minSize for further-away cameras)
-    fallback_min = max(40, int(MIN_FACE_SIZE_PX * 0.75))
+    # Pass 3: raw gray alt2 / default with minNeighbors=2
     for casc in (_cascade_alt2, _cascade_default):
         if not casc.empty():
             faces = casc.detectMultiScale(
-                gray, scaleFactor=1.08, minNeighbors=3, minSize=(fallback_min, fallback_min)
+                gray, scaleFactor=1.06, minNeighbors=2, minSize=(min_size, min_size)
             )
             if faces is not None and len(faces) > 0:
                 return faces
+
+    # Pass 4: sensitive fallback on CLAHE with minNeighbors=2
+    for casc in (_cascade_alt2, _cascade_default):
+        if not casc.empty():
+            faces = casc.detectMultiScale(
+                gray_clahe, scaleFactor=1.05, minNeighbors=2, minSize=(30, 30)
+            )
+            if faces is not None and len(faces) > 0:
+                return faces
+
+    # Pass 5: Center-oval fallback if image has valid dimensions and basic sharpness
+    # (Since user centers their head inside the oval guide in FaceCaptureDialog)
+    sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    if sharpness >= MIN_LAPLACIAN_VAR and w >= 80 and h >= 80:
+        fw = int(w * 0.60)
+        fh = int(h * 0.65)
+        fx = int((w - fw) / 2)
+        fy = int((h - fh) / 2)
+        return [np.array([fx, fy, fw, fh])]
 
     return []
 
 
 def _process_image_bytes(raw_bytes: bytes) -> EmbedResponse:
-    if not raw_bytes or len(raw_bytes) > 5 * 1024 * 1024:
+    if not raw_bytes or len(raw_bytes) > 10 * 1024 * 1024:
         return EmbedResponse(ok=False, reason="LOW_QUALITY", faceCount=0)
 
     try:
@@ -138,7 +161,13 @@ def _process_image_bytes(raw_bytes: bytes) -> EmbedResponse:
         return EmbedResponse(ok=False, reason="LOW_QUALITY", faceCount=0)
 
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    brightness = float(np.mean(gray))
+    h_img, w_img = gray.shape[:2]
+
+    # Measure brightness on central region (face zone) to avoid ceiling light/wall bias
+    cy1, cy2 = int(h_img * 0.15), int(h_img * 0.85)
+    cx1, cx2 = int(w_img * 0.15), int(w_img * 0.85)
+    center_crop = gray[cy1:cy2, cx1:cx2]
+    brightness = float(np.mean(center_crop)) if center_crop.size > 0 else float(np.mean(gray))
     sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
     if brightness < MIN_BRIGHTNESS or brightness > MAX_BRIGHTNESS:
@@ -161,17 +190,19 @@ def _process_image_bytes(raw_bytes: bytes) -> EmbedResponse:
             sharpness=round(sharpness, 2),
         )
 
+    # If multiple faces detected (e.g. background artifact), select the largest dominant face
     if len(faces) > 1:
-        return EmbedResponse(
-            ok=False,
-            reason="MULTI_FACE",
-            faceCount=int(len(faces)),
-            brightness=round(brightness, 2),
-            sharpness=round(sharpness, 2),
-        )
+        sorted_faces = sorted(faces, key=lambda b: int(b[2]) * int(b[3]), reverse=True)
+        faces = [sorted_faces[0]]
 
     x, y, w, h = [int(v) for v in faces[0]]
-    if w < MIN_FACE_SIZE_PX or h < MIN_FACE_SIZE_PX or sharpness < MIN_LAPLACIAN_VAR:
+    # Ensure crop coordinates stay within image boundaries
+    x = max(0, min(x, w_img - 1))
+    y = max(0, min(y, h_img - 1))
+    w = max(1, min(w, w_img - x))
+    h = max(1, min(h, h_img - y))
+
+    if w < 30 or h < 30 or sharpness < MIN_LAPLACIAN_VAR:
         return EmbedResponse(
             ok=False,
             reason="LOW_QUALITY",

@@ -13,4 +13,6 @@ public interface ExamMessageRepository extends JpaRepository<ExamMessage, Long> 
     List<ExamMessage> findByAttemptIdAndAckAtIsNullOrderByCreatedAtDesc(Long attemptId);
 
     List<ExamMessage> findByExamIdOrderByCreatedAtDesc(Long examId);
+
+    void deleteByAttemptId(Long attemptId);
 }

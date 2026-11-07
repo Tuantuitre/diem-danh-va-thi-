@@ -151,19 +151,52 @@
           <div class="hold-icon-wrapper">
             <el-icon class="hold-icon"><WarningFilled /></el-icon>
           </div>
-          <h2 class="hold-title">Đang chờ xác minh vị trí</h2>
+          <h2 class="hold-title">Đang chờ xác minh phòng thi</h2>
           <p class="hold-desc">
-            Vị trí hiện tại của thiết bị chưa đạt chuẩn phòng thi (<strong>{{ holdReasonText }}</strong>).
-            Lượt thi của bạn đang được đưa vào danh sách chờ giảng viên duyệt hoặc bạn có thể thử lại vị trí.
+            Vị trí hoặc khuôn mặt của thiết bị chưa đạt chuẩn (<strong>{{ holdReasonText }}</strong>).
+            Lượt thi của bạn đang được đưa vào danh sách chờ giảng viên duyệt hoặc bạn có thể cập nhật lại toạ độ GPS / chụp lại khuôn mặt.
           </p>
+
+          <!-- Status Overview Chips -->
+          <div class="lobby-status-grid">
+            <div class="status-chip">
+              <span class="chip-label">📍 Vị trí GPS:</span>
+              <el-tag :type="attemptInfo?.geoFlag === 'OK' ? 'success' : 'warning'" size="small">
+                {{ attemptInfo?.geoFlag === 'OK' ? 'Hợp lệ' : (attemptInfo?.distanceM != null ? `Cách phòng ${attemptInfo.distanceM}m` : 'Chưa đạt') }}
+              </el-tag>
+            </div>
+            <div class="status-chip" v-if="examInfo?.faceEnabled">
+              <span class="chip-label">📷 Khuôn mặt:</span>
+              <el-tag :type="attemptInfo?.faceStatus === 'ENROLLED' || attemptInfo?.faceStatus === 'VERIFIED' ? 'success' : 'warning'" size="small">
+                {{ attemptInfo?.faceStatus === 'ENROLLED' ? 'Đã đăng ký mẫu mặt' : (attemptInfo?.faceStatus === 'VERIFIED' ? 'Đã khớp khuôn mặt' : 'Chưa nhận diện được mặt') }}
+              </el-tag>
+            </div>
+          </div>
 
           <div class="hold-actions">
             <el-button type="primary" size="large" :loading="retryingGps" @click="handleRetryLocation">
-              <el-icon><RefreshRight /></el-icon> Thử lại toạ độ GPS
+              <el-icon><RefreshRight /></el-icon> 📍 Cập nhật & Gửi lại GPS
+            </el-button>
+            <el-button type="success" size="large" @click="showLobbyFaceDialog = !showLobbyFaceDialog">
+              📷 Quét & Gửi lại khuôn mặt
             </el-button>
             <el-button plain size="large" @click="fetchAttempt">
               Kiểm tra trạng thái duyệt
             </el-button>
+            <el-button link type="info" size="small" @click="handleRequestReEntry" style="margin-top: 6px;">
+              Quay lại form nhập thông tin sinh viên
+            </el-button>
+          </div>
+
+          <!-- Dialog / inline box to re-scan face in lobby -->
+          <div v-if="showLobbyFaceDialog" class="lobby-face-recheck-panel">
+            <FaceCaptureDialog v-model="lobbyFaceImage" />
+            <div class="lobby-face-actions">
+              <el-button @click="showLobbyFaceDialog = false">Đóng</el-button>
+              <el-button type="success" :loading="isRecheckingFace" :disabled="!lobbyFaceImage" @click="handleLobbyFaceRecheck">
+                Gửi cập nhật khuôn mặt
+              </el-button>
+            </div>
           </div>
 
           <div class="hold-tips">
@@ -190,6 +223,46 @@
             </div>
           </div>
 
+          <!-- Verification status chips in ready state -->
+          <div class="lobby-status-grid">
+            <div class="status-chip">
+              <span class="chip-label">📍 Vị trí GPS:</span>
+              <el-tag type="success" size="small">
+                {{ attemptInfo?.distanceM != null ? `Hợp lệ (${attemptInfo.distanceM}m)` : 'Hợp lệ' }}
+              </el-tag>
+            </div>
+            <div class="status-chip" v-if="examInfo?.faceEnabled">
+              <span class="chip-label">📷 Khuôn mặt:</span>
+              <el-tag :type="attemptInfo?.faceStatus === 'ENROLLED' || attemptInfo?.faceStatus === 'VERIFIED' ? 'success' : 'warning'" size="small">
+                {{ attemptInfo?.faceStatus === 'ENROLLED' ? 'Đã đăng ký mẫu mặt' : (attemptInfo?.faceStatus === 'VERIFIED' ? 'Đã khớp khuôn mặt' : 'Chưa nhận diện được mặt') }}
+              </el-tag>
+            </div>
+          </div>
+
+          <!-- Lobby re-verify actions while waiting for teacher to start exam -->
+          <div class="lobby-reverify-actions">
+            <el-button type="primary" size="default" :loading="retryingGps" @click="handleRetryLocation">
+              <el-icon><RefreshRight /></el-icon> 📍 Cập nhật & Gửi lại GPS
+            </el-button>
+            <el-button type="success" size="default" @click="showLobbyFaceDialog = !showLobbyFaceDialog">
+              📷 Quét & Gửi lại khuôn mặt
+            </el-button>
+            <el-button plain size="default" @click="fetchAttempt">
+              Làm mới trạng thái
+            </el-button>
+          </div>
+
+          <!-- Dialog / inline box to re-scan face in lobby -->
+          <div v-if="showLobbyFaceDialog" class="lobby-face-recheck-panel">
+            <FaceCaptureDialog v-model="lobbyFaceImage" />
+            <div class="lobby-face-actions">
+              <el-button @click="showLobbyFaceDialog = false">Đóng</el-button>
+              <el-button type="success" :loading="isRecheckingFace" :disabled="!lobbyFaceImage" @click="handleLobbyFaceRecheck">
+                Gửi cập nhật khuôn mặt
+              </el-button>
+            </div>
+          </div>
+
           <div class="countdown-pulse-box">
             <div class="radar-spinner"></div>
             <h3 class="waiting-headline">Đang chờ hiệu lệnh bắt đầu thi...</h3>
@@ -199,6 +272,12 @@
             </p>
           </div>
 
+          <div style="margin-top: 12px; margin-bottom: 20px;">
+            <el-button link type="info" size="small" @click="handleRequestReEntry">
+              Quay lại form nhập thông tin sinh viên
+            </el-button>
+          </div>
+
           <div class="rules-reminder-card">
             <h4><el-icon><Warning /></el-icon> Lưu ý trong khi làm bài:</h4>
             <ol>
@@ -206,6 +285,55 @@
               <li>Đáp án được tự động lưu liên tục sau mỗi thao tác chọn.</li>
               <li>Đồng hồ được đồng bộ chính xác với máy chủ. Khi hết giờ, hệ thống sẽ tự động nộp bài.</li>
             </ol>
+          </div>
+        </div>
+
+        <!-- DENIED STATE: Entry was rejected by teacher -->
+        <div v-else-if="attemptInfo?.status === 'DENIED'" class="lobby-hold-card lobby-denied-card">
+          <div class="hold-icon-wrapper denied-icon-wrapper">
+            <el-icon class="hold-icon"><CircleCloseFilled /></el-icon>
+          </div>
+          <h2 class="hold-title denied-title">Yêu cầu vào phòng thi bị từ chối</h2>
+          <p class="hold-desc">
+            Giám thị đã từ chối yêu cầu vào phòng thi của bạn. Bạn có thể định vị lại GPS, quét lại khuôn mặt hoặc xin vào lại từ đầu.
+          </p>
+
+          <div class="lobby-status-grid">
+            <div class="status-chip">
+              <span class="chip-label">📍 Vị trí GPS:</span>
+              <el-tag :type="attemptInfo?.geoFlag === 'OK' ? 'success' : 'danger'" size="small">
+                {{ attemptInfo?.geoFlag === 'OK' ? 'Hợp lệ' : (attemptInfo?.distanceM != null ? `Cách phòng ${attemptInfo.distanceM}m` : 'Chưa đạt') }}
+              </el-tag>
+            </div>
+            <div class="status-chip" v-if="examInfo?.faceEnabled">
+              <span class="chip-label">📷 Khuôn mặt:</span>
+              <el-tag :type="attemptInfo?.faceStatus === 'ENROLLED' || attemptInfo?.faceStatus === 'VERIFIED' ? 'success' : 'danger'" size="small">
+                {{ attemptInfo?.faceStatus === 'ENROLLED' ? 'Đã đăng ký mẫu mặt' : (attemptInfo?.faceStatus === 'VERIFIED' ? 'Đã khớp khuôn mặt' : 'Chưa khớp khuôn mặt') }}
+              </el-tag>
+            </div>
+          </div>
+
+          <div class="hold-actions">
+            <el-button type="primary" size="large" :loading="retryingGps" @click="handleRetryLocation">
+              <el-icon><RefreshRight /></el-icon> 📍 Cập nhật & Gửi lại GPS
+            </el-button>
+            <el-button type="success" size="large" @click="showLobbyFaceDialog = !showLobbyFaceDialog">
+              📷 Quét & Gửi lại khuôn mặt
+            </el-button>
+            <el-button type="warning" size="large" plain @click="handleRequestReEntry">
+              🔄 Xin vào lại từ đầu
+            </el-button>
+          </div>
+
+          <!-- Dialog / inline box to re-scan face in lobby -->
+          <div v-if="showLobbyFaceDialog" class="lobby-face-recheck-panel">
+            <FaceCaptureDialog v-model="lobbyFaceImage" />
+            <div class="lobby-face-actions">
+              <el-button @click="showLobbyFaceDialog = false">Đóng</el-button>
+              <el-button type="success" :loading="isRecheckingFace" :disabled="!lobbyFaceImage" @click="handleLobbyFaceRecheck">
+                Gửi cập nhật khuôn mặt
+              </el-button>
+            </div>
           </div>
         </div>
       </section>
@@ -575,7 +703,7 @@ import dayjs from 'dayjs';
 import { copyToClipboard } from '@/utils/clipboard';
 import { describeError } from '@/utils/error';
 import {
-  getPublicExamInfo, joinExam, getMyAttempt, retryLocation,
+  getPublicExamInfo, joinExam, getMyAttempt, retryLocation, faceRecheck,
   heartbeatAttempt, submitExam, ackMessage, requestDeviceUnlock,
   type PublicExamInfoDto, type AttemptInfoDto, type StudentQuestionDto, type SubmitExamResponse
 } from '@/api/attempt';
@@ -773,8 +901,12 @@ function handleSocketEvent(event: ExamSocketEnvelope) {
     ElMessage.info(`Giảng viên đã gia hạn thêm ${event.data?.minutes || 5} phút làm bài.`);
     fetchAttempt();
   } else if (event.type === 'RESET') {
-    ElMessage.warning('Giảng viên đã thiết lập lại lượt thi cho bạn.');
-    fetchAttempt();
+    ElMessage.info('Giảng viên đã thiết lập lại lượt thi của bạn. Vui lòng quét vị trí GPS, khuôn mặt và gửi yêu cầu vào phòng thi lại.');
+    stopLobbyPolling();
+    sessionStorage.removeItem('attemptToken');
+    localStorage.removeItem(`qr_exam_attempt_token_${joinToken.value}`);
+    attemptInfo.value = null;
+    currentStep.value = 'join';
   }
 }
 
@@ -843,9 +975,12 @@ const gpsStatusText = computed(() => {
 
 const holdReasonText = computed(() => {
   const flag = attemptInfo.value?.geoFlag;
+  const face = attemptInfo.value?.faceStatus;
   if (flag === 'OUT_OF_RANGE') return 'Vị trí nằm ngoài phạm vi bán kính phòng thi';
   if (flag === 'LOW_ACCURACY') return 'Sai số GPS thiết bị quá lớn (> 30m)';
   if (flag === 'NO_GPS') return 'Thiết bị chưa cấp quyền GPS';
+  if (face === 'MISMATCH') return 'Khuôn mặt chưa khớp với dữ liệu đã đăng ký';
+  if (face === 'MISSING') return 'Chưa nhận diện được khuôn mặt';
   return 'Đang chờ giảng viên duyệt vào thi';
 });
 
@@ -898,6 +1033,7 @@ async function handleJoin() {
     });
 
     sessionStorage.setItem('attemptToken', res.attemptToken);
+    localStorage.setItem(`qr_exam_attempt_token_${joinToken.value}`, res.attemptToken);
     attemptInfo.value = res.attempt;
     if (res.attempt?.serverNow) {
       calibrateFromServerNow(res.attempt.serverNow);
@@ -935,34 +1071,77 @@ async function handleRequestDeviceUnlock() {
   }
 }
 
+const showLobbyFaceDialog = ref(false);
+const lobbyFaceImage = ref<string | undefined>();
+const isRecheckingFace = ref(false);
+
+async function handleLobbyFaceRecheck() {
+  if (!lobbyFaceImage.value) {
+    ElMessage.warning('Vui lòng chụp ảnh khuôn mặt trước khi gửi cập nhật');
+    return;
+  }
+  isRecheckingFace.value = true;
+  try {
+    const res = await faceRecheck({
+      faceImage: lobbyFaceImage.value,
+      captureNonce: examInfo.value?.captureNonce,
+    });
+    if (res.attempt) {
+      attemptInfo.value = res.attempt;
+      routeToStep(res.attempt.status);
+    } else if (res.faceStatus && attemptInfo.value) {
+      attemptInfo.value.faceStatus = res.faceStatus;
+      if (res.status) {
+        attemptInfo.value.status = res.status as any;
+        routeToStep(res.status);
+      }
+    }
+    if (res.faceStatus === 'ENROLLED') {
+      ElMessage.success({
+        message: 'Đăng ký khuôn mặt lần đầu thành công! Dữ liệu khuôn mặt đã được cập nhật.',
+        duration: 5000,
+      });
+    } else if (res.faceStatus === 'VERIFIED') {
+      ElMessage.success('Xác thực khuôn mặt thành công! Dữ liệu đã khớp.');
+    } else if (res.faceStatus === 'MISSING') {
+      ElMessage.warning('Chưa nhận diện được khuôn mặt rõ ràng. Vui lòng chụp lại.');
+    } else if (res.faceStatus === 'MISMATCH') {
+      ElMessage.error('Khuôn mặt không khớp với mẫu đã đăng ký! Vui lòng thử lại hoặc liên hệ giám thị.');
+    }
+    lobbyFaceImage.value = undefined;
+    showLobbyFaceDialog.value = false;
+  } catch (err: any) {
+    ElMessage.error(describeError(err, 'Cập nhật khuôn mặt').formatted);
+  } finally {
+    isRecheckingFace.value = false;
+  }
+}
+
 async function handleRetryLocation() {
   retryingGps.value = true;
-  acquireLocation();
-  // Wait briefly for GPS sample
-  setTimeout(async () => {
-    try {
-      const res = await retryLocation({
-        lat: lat.value,
-        lng: lng.value,
-        accuracyM: accuracyM.value || undefined
-      });
-      attemptInfo.value = res;
-      if (res.status === 'JOINED') {
-        ElMessage.success('Xác minh vị trí thành công! Đã vào phòng thi.');
-      } else {
-        ElMessage.warning('Vị trí vẫn chưa đạt yêu cầu. Vui lòng thử lại hoặc chờ giảng viên phê duyệt.');
-      }
-      routeToStep(res.status);
-    } catch (err: any) {
-      ElMessage.error(describeError(err, 'Gửi toạ độ').formatted);
-    } finally {
-      retryingGps.value = false;
+  try {
+    const geo = await acquireLocation(true);
+    const res = await retryLocation({
+      lat: geo.lat ?? lat.value,
+      lng: geo.lng ?? lng.value,
+      accuracyM: geo.accuracyM ?? accuracyM.value ?? undefined,
+    });
+    attemptInfo.value = res;
+    if (res.status === 'JOINED') {
+      ElMessage.success('Xác minh vị trí thành công! Đã vào phòng thi.');
+    } else {
+      ElMessage.warning('Vị trí vẫn chưa đạt yêu cầu. Vui lòng thử lại hoặc chờ giảng viên phê duyệt.');
     }
-  }, 1000);
+    routeToStep(res.status);
+  } catch (err: any) {
+    ElMessage.error(describeError(err, 'Gửi toạ độ').formatted);
+  } finally {
+    retryingGps.value = false;
+  }
 }
 
 function routeToStep(status: string) {
-  if (status === 'HOLD' || status === 'JOINED') {
+  if (status === 'HOLD' || status === 'JOINED' || status === 'DENIED') {
     currentStep.value = 'lobby';
     startLobbyPolling();
   } else if (status === 'IN_PROGRESS') {
@@ -973,6 +1152,14 @@ function routeToStep(status: string) {
     stopLobbyPolling();
     currentStep.value = 'done';
   }
+}
+
+function handleRequestReEntry() {
+  stopLobbyPolling();
+  sessionStorage.removeItem('attemptToken');
+  localStorage.removeItem(`qr_exam_attempt_token_${joinToken.value}`);
+  attemptInfo.value = null;
+  currentStep.value = 'join';
 }
 
 // --- Lobby Polling Fallback ---
@@ -1005,8 +1192,16 @@ async function fetchAttempt() {
       stopLobbyPolling();
       currentStep.value = 'done';
     }
-  } catch (err) {
+  } catch (err: any) {
     console.warn('fetchAttempt failed:', err);
+    if (err?.status === 401 || err?.response?.status === 401 || err?.status === 404 || err?.response?.status === 404) {
+      stopLobbyPolling();
+      sessionStorage.removeItem('attemptToken');
+      localStorage.removeItem(`qr_exam_attempt_token_${joinToken.value}`);
+      attemptInfo.value = null;
+      currentStep.value = 'join';
+      ElMessage.info('Giảng viên đã thiết lập lại lượt thi của bạn. Vui lòng gửi yêu cầu vào phòng thi lại.');
+    }
   }
 }
 
@@ -1422,16 +1617,21 @@ onMounted(async () => {
       calibrateFromServerNow(info.serverNow);
     }
 
-    // Check if student already has a session token in sessionStorage
-    const existingToken = sessionStorage.getItem('attemptToken');
+    // Check if student already has a session token in sessionStorage or localStorage
+    const storageKey = `qr_exam_attempt_token_${joinToken.value}`;
+    const existingToken = sessionStorage.getItem('attemptToken') || localStorage.getItem(storageKey);
     if (existingToken) {
+      sessionStorage.setItem('attemptToken', existingToken);
       try {
         const attempt = await getMyAttempt();
         attemptInfo.value = attempt;
-        connectSocket();
+        connectSocket(examInfo.value?.id, existingToken);
         routeToStep(attempt.status);
       } catch (e) {
         sessionStorage.removeItem('attemptToken');
+        localStorage.removeItem(storageKey);
+        attemptInfo.value = null;
+        currentStep.value = 'join';
       }
     }
   } catch (err: any) {
@@ -1746,11 +1946,74 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   font-size: 32px;
+
+  &.denied-icon-wrapper {
+    background: #fee2e2 !important;
+    color: #dc2626 !important;
+  }
 }
 
-.hold-title { font-size: 20px; font-weight: 700; color: #92400e; margin: 0 0 10px; }
+.hold-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: #92400e;
+  margin: 0 0 10px;
+
+  &.denied-title {
+    color: #991b1b !important;
+  }
+}
 .hold-desc { font-size: 14px; color: #475569; line-height: 1.5; margin: 0 0 24px; }
 .hold-actions { display: flex; flex-direction: column; gap: 12px; max-width: 320px; margin: 0 auto 24px; }
+
+.lobby-status-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  margin: 0 auto 18px;
+  max-width: 400px;
+
+  .status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #f8fafc;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    padding: 6px 12px;
+    font-size: 13px;
+
+    .chip-label {
+      color: #64748b;
+      font-weight: 500;
+    }
+  }
+}
+
+.lobby-reverify-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin: 0 auto 24px;
+}
+
+.lobby-face-recheck-panel {
+  background: #f8fafc;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  padding: 16px;
+  margin: 0 auto 20px;
+  max-width: 480px;
+  text-align: left;
+
+  .lobby-face-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
+  }
+}
 
 .hold-tips {
   background: #f8fafc;

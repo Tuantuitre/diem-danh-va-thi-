@@ -1,6 +1,7 @@
 package com.qrattend.attendance;
 
 import com.qrattend.attendance.GeoService.LocationEvaluation;
+import com.qrattend.attendance.dto.AttendanceRecordDto;
 import com.qrattend.attendance.dto.PublicAttendanceDtos.CheckInRequest;
 import com.qrattend.attendance.dto.PublicAttendanceDtos.CheckInResponse;
 import com.qrattend.attendance.dto.PublicAttendanceDtos.PublicSessionInfoResponse;
@@ -82,6 +83,15 @@ public class AttendanceCheckInService {
                 .captureNonce(captureNonce)
                 .serverNow(TimeUtil.now())
                 .build();
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<AttendanceRecordDto> checkStudentRecord(String qrToken, String studentCode) {
+        if (studentCode == null || studentCode.isBlank()) return Optional.empty();
+        AttendanceSession session = resolveSessionByQrToken(qrToken, false);
+        return attendanceRecordRepository
+                .findBySessionIdAndStudentCodeIgnoreCase(session.getId(), studentCode.trim().toUpperCase())
+                .map(AttendanceRecordDto::from);
     }
 
     public CheckInResponse checkIn(
