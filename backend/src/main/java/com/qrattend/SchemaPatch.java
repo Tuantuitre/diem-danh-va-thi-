@@ -2,10 +2,17 @@ package com.qrattend;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.orm.jpa.EntityManagerFactoryDependsOnPostProcessor;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.EncodedResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
 
 /**
  * Bổ sung cột/bảng còn thiếu cho DB cũ TRƯỚC khi Hibernate chạy {@code ddl-auto=validate}.
@@ -18,6 +25,20 @@ public class SchemaPatch {
 
     public SchemaPatch(DataSource dataSource) {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+
+        // 0. Tự động khởi tạo database nếu database hoàn toàn mới (chưa có bảng users)
+        if (!tableExists(jdbc, "users")) {
+            log.info("[SchemaPatch] Database qr_attend_exam chưa có bảng users (DB mới). Bắt đầu tự động tạo schema từ schema.sql...");
+            initDatabaseSchema(dataSource);
+            log.info("[SchemaPatch] Khởi tạo schema thành công!");
+        }
+
+        // Tự động nạp dữ liệu mẫu ban đầu nếu bảng users chưa có tài khoản gv01 (để đảm bảo có tài khoản đăng nhập gv01 / admin)
+        if (tableExists(jdbc, "users") && !hasUser(jdbc, "gv01")) {
+            log.info("[SchemaPatch] Database chưa có tài khoản giảng viên mẫu gv01. Bắt đầu tự động nạp dữ liệu mẫu từ sample-data.sql...");
+            initSampleData(dataSource);
+            log.info("[SchemaPatch] Tự động nạp dữ liệu mẫu thành công!");
+        }
 
         // P11.5: class_group.status & completed_at
         runPatch("class_group.status", () -> {
@@ -319,6 +340,60 @@ public class SchemaPatch {
                 log.info("Đã thêm cột student.cohort");
             }
         });
+    }
+
+    public static boolean hasUser(JdbcTemplate jdbc, String username) {
+        try {
+            Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE username = ?", Integer.class, username);
+            return count != null && count > 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static int countUsers(JdbcTemplate jdbc) {
+        try {
+            Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM users", Integer.class);
+            return count != null ? count : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void initDatabaseSchema(DataSource dataSource) {
+        executeSqlResource(dataSource, "db/schema.sql", "database/schema.sql");
+    }
+
+    private void initSampleData(DataSource dataSource) {
+        executeSqlResource(dataSource, "db/sample-data.sql", "database/sample-data.sql");
+    }
+
+    private void executeSqlResource(DataSource dataSource, String classpathLocation, String fallbackFileLocation) {
+        Resource resource = new ClassPathResource(classpathLocation);
+        if (!resource.exists()) {
+            resource = new FileSystemResource(fallbackFileLocation);
+            if (!resource.exists()) {
+                resource = new FileSystemResource("../" + fallbackFileLocation);
+            }
+        }
+
+        if (!resource.exists()) {
+            log.warn("[SchemaPatch] Không tìm thấy file SQL tại {} hoặc {}", classpathLocation, fallbackFileLocation);
+            return;
+        }
+
+        try (Connection conn = dataSource.getConnection()) {
+            ScriptUtils.executeSqlScript(conn,
+                    new EncodedResource(resource, StandardCharsets.UTF_8),
+                    true,
+                    true,
+                    ScriptUtils.DEFAULT_COMMENT_PREFIX,
+                    ScriptUtils.DEFAULT_STATEMENT_SEPARATOR,
+                    ScriptUtils.DEFAULT_BLOCK_COMMENT_START_DELIMITER,
+                    ScriptUtils.DEFAULT_BLOCK_COMMENT_END_DELIMITER);
+        } catch (Exception e) {
+            log.error("[SchemaPatch] Lỗi khi thực thi SQL script {}: {}", resource.getDescription(), e.getMessage(), e);
+        }
     }
 
     private static void runPatch(String name, Runnable action) {

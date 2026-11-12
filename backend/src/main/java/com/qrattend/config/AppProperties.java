@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
+import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
@@ -54,18 +55,47 @@ public class AppProperties {
     private static volatile long lastFileCheckTime = 0;
     private static final long FILE_CACHE_TTL_MS = 3000;
 
+    private static java.nio.file.Path getPublicUrlFilePath() {
+        java.nio.file.Path rootCandidate = java.nio.file.Path.of("runtime", "public-url.txt");
+        if (java.nio.file.Files.exists(rootCandidate)) {
+            return rootCandidate;
+        }
+        java.nio.file.Path parentCandidate = java.nio.file.Path.of("..", "runtime", "public-url.txt");
+        if (java.nio.file.Files.exists(parentCandidate)) {
+            return parentCandidate;
+        }
+        if (java.nio.file.Files.exists(java.nio.file.Path.of("pom.xml"))) {
+            return parentCandidate;
+        }
+        return rootCandidate;
+    }
+
     private String readPublicUrlFromFile() {
         long now = System.currentTimeMillis();
         if (now - lastFileCheckTime < FILE_CACHE_TTL_MS && cachedFileUrl != null) {
-            return cachedFileUrl;
+            if (isStaleLanUrl(cachedFileUrl)) {
+                log.warn("[AppProperties] Cached URL {} chứa IP LAN không còn tồn tại trên máy. Hủy cache.", cachedFileUrl);
+                cachedFileUrl = null;
+            } else {
+                return cachedFileUrl;
+            }
         }
         lastFileCheckTime = now;
         try {
-            java.nio.file.Path p = java.nio.file.Path.of("runtime", "public-url.txt");
+            java.nio.file.Path p = getPublicUrlFilePath();
             if (java.nio.file.Files.exists(p)) {
                 String line = java.nio.file.Files.readString(p).trim();
                 if (!line.isBlank()) {
-                    cachedFileUrl = stripTrailingSlash(line);
+                    String clean = stripTrailingSlash(line);
+                    if (isStaleLanUrl(clean)) {
+                        log.warn("[AppProperties] IP LAN trong runtime/public-url.txt ({}) không còn tồn tại trên card mạng nào của máy. Tự động xóa file để nhận diện lại IP mạng mới.", clean);
+                        try {
+                            java.nio.file.Files.deleteIfExists(p);
+                        } catch (Exception ignored) {}
+                        cachedFileUrl = null;
+                        return null;
+                    }
+                    cachedFileUrl = clean;
                     return cachedFileUrl;
                 }
             }
@@ -118,30 +148,31 @@ public class AppProperties {
 
     public synchronized void setManualPublicUrl(String url) {
         String cleanUrl = sanitizeBaseUrl(url);
+        java.nio.file.Path targetFile = getPublicUrlFilePath();
         if (cleanUrl == null) {
             cachedFileUrl = null;
             lastFileCheckTime = System.currentTimeMillis();
             try {
-                java.nio.file.Files.deleteIfExists(java.nio.file.Path.of("runtime", "public-url.txt"));
+                java.nio.file.Files.deleteIfExists(targetFile);
                 log.info("[AppProperties] Cleared public base URL (reverted to LAN detection)");
             } catch (Exception e) {
-                log.warn("[AppProperties] Could not delete runtime/public-url.txt: {}", e.getMessage());
+                log.warn("[AppProperties] Could not delete {}: {}", targetFile, e.getMessage());
             }
             return;
         }
         cachedFileUrl = cleanUrl;
         lastFileCheckTime = System.currentTimeMillis();
         try {
-            java.nio.file.Path dir = java.nio.file.Path.of("runtime");
-            if (!java.nio.file.Files.exists(dir)) {
+            java.nio.file.Path dir = targetFile.getParent();
+            if (dir != null && !java.nio.file.Files.exists(dir)) {
                 java.nio.file.Files.createDirectories(dir);
             }
             java.nio.file.Files.writeString(
-                    dir.resolve("public-url.txt"),
+                    targetFile,
                     cleanUrl,
                     java.nio.charset.StandardCharsets.UTF_8
             );
-            log.info("[AppProperties] Updated public base URL in runtime/public-url.txt: {}", cleanUrl);
+            log.info("[AppProperties] Updated public base URL in {}: {}", targetFile, cleanUrl);
         } catch (Exception e) {
             log.warn("[AppProperties] Could not write runtime/public-url.txt: {}", e.getMessage());
         }
@@ -186,9 +217,19 @@ public class AppProperties {
         if (chosenUrl == null) {
             String envBase = System.getenv("PUBLIC_BASE_URL");
             if (envBase != null && !envBase.isBlank()) {
-                chosenUrl = sanitizeBaseUrl(envBase.trim());
+                String sanitized = sanitizeBaseUrl(envBase.trim());
+                if (isStaleLanUrl(sanitized)) {
+                    log.warn("[AppProperties] Biến môi trường PUBLIC_BASE_URL ({}) chứa IP LAN không còn trên máy. Bỏ qua để tự động nhận IP LAN hiện tại.", sanitized);
+                } else {
+                    chosenUrl = sanitized;
+                }
             } else if (publicBaseUrl != null && !publicBaseUrl.isBlank()) {
-                chosenUrl = sanitizeBaseUrl(publicBaseUrl.trim());
+                String sanitized = sanitizeBaseUrl(publicBaseUrl.trim());
+                if (isStaleLanUrl(sanitized)) {
+                    log.warn("[AppProperties] Cấu hình app.public-base-url ({}) chứa IP LAN không còn trên máy. Bỏ qua để tự động nhận IP LAN hiện tại.", sanitized);
+                } else {
+                    chosenUrl = sanitized;
+                }
             }
         }
 
@@ -216,11 +257,11 @@ public class AppProperties {
             }
         }
 
-        // 4. LAN IP
+        // 4. LAN IP auto-detection
         if (chosenUrl == null) {
             String lanIp = detectLanIpv4();
             String scheme = sslEnabled ? "https" : "http";
-            if (lanIp != null) {
+            if (lanIp != null && !isLocalhostHost(lanIp)) {
                 chosenUrl = scheme + "://" + lanIp + ":" + serverPort;
             }
         }
@@ -288,23 +329,227 @@ public class AppProperties {
         return s;
     }
 
-    private static String detectLanIpv4() {
+    private static final String[] IGNORED_INTERFACE_KEYWORDS = {
+        "virtual", "vbox", "vmware", "wsl", "vethernet", "hyper-v",
+        "radmin", "hamachi", "zerotier", "tailscale", "wireguard",
+        "openvpn", "tap", "tun", "docker", "npcap", "bluetooth",
+        "teredo", "wan miniport", "filter", "pseudo", "loopback",
+        "p2p", "awdl", "llw", "kernel debug", "ip-https", "6to4"
+    };
+
+    public static boolean isIgnoredInterface(NetworkInterface ni) {
+        if (ni == null) return true;
+        try {
+            if (ni.isLoopback() || !ni.isUp() || ni.isVirtual() || ni.isPointToPoint()) {
+                return true;
+            }
+        } catch (Exception e) {
+            return true;
+        }
+        String combined = ((ni.getName() != null ? ni.getName() : "") + " " +
+                           (ni.getDisplayName() != null ? ni.getDisplayName() : "")).toLowerCase();
+        for (String kw : IGNORED_INTERFACE_KEYWORDS) {
+            if (combined.contains(kw)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isValidLanIpv4(InetAddress addr) {
+        if (!(addr instanceof Inet4Address)) return false;
+        if (addr.isLoopbackAddress() || addr.isAnyLocalAddress() || addr.isLinkLocalAddress()) return false;
+        String ip = addr.getHostAddress();
+        if (ip.startsWith("169.254.") || ip.startsWith("127.") || ip.startsWith("192.168.56.") || "0.0.0.0".equals(ip)) {
+            return false;
+        }
+        return addr.isSiteLocalAddress();
+    }
+
+    public static boolean isIpv4Address(String host) {
+        if (host == null) return false;
+        String[] parts = host.split("\\.");
+        if (parts.length != 4) return false;
+        try {
+            for (String p : parts) {
+                int n = Integer.parseInt(p);
+                if (n < 0 || n > 255) return false;
+            }
+            return true;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    public static boolean isPrivateOrLocalIpv4(String ip) {
+        if (ip == null) return false;
+        if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("127.") || ip.startsWith("169.254.")) {
+            return true;
+        }
+        if (ip.startsWith("172.")) {
+            String[] parts = ip.split("\\.");
+            if (parts.length >= 2) {
+                try {
+                    int second = Integer.parseInt(parts[1]);
+                    return second >= 16 && second <= 31;
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        return false;
+    }
+
+    public static boolean isCurrentHostIp(String ip) {
+        if (ip == null || ip.isBlank()) return false;
+        if ("127.0.0.1".equals(ip) || "localhost".equalsIgnoreCase(ip)) {
+            return true;
+        }
         try {
             Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
             while (interfaces != null && interfaces.hasMoreElements()) {
                 NetworkInterface ni = interfaces.nextElement();
-                if (!ni.isUp() || ni.isLoopback() || ni.isVirtual()) continue;
+                if (!ni.isUp()) continue;
                 Enumeration<InetAddress> addrs = ni.getInetAddresses();
                 while (addrs.hasMoreElements()) {
                     InetAddress addr = addrs.nextElement();
-                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress() && addr.isSiteLocalAddress()) {
+                    if (addr instanceof Inet4Address && ip.equalsIgnoreCase(addr.getHostAddress())) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    public static boolean isStaleLanUrl(String url) {
+        if (url == null || url.isBlank()) return false;
+        try {
+            String raw = url.trim();
+            int schemeIdx = raw.indexOf("://");
+            String hostAndPort = schemeIdx >= 0 ? raw.substring(schemeIdx + 3) : raw;
+            int slashIdx = hostAndPort.indexOf('/');
+            if (slashIdx >= 0) hostAndPort = hostAndPort.substring(0, slashIdx);
+            int colonIdx = hostAndPort.indexOf(':');
+            String host = colonIdx >= 0 ? hostAndPort.substring(0, colonIdx) : hostAndPort;
+
+            if (host.isBlank()) return false;
+
+            // Tunnel domains and DNS names are never stale LAN IPs
+            if (!isIpv4Address(host)) {
+                return false;
+            }
+
+            // Only private RFC 1918 / local IPs can be stale LAN IPs
+            if (isPrivateOrLocalIpv4(host) && !host.startsWith("127.")) {
+                return !isCurrentHostIp(host);
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    public static String detectLanIpv4() {
+        // Tier 1: Kernel routing table lookup via UDP socket connect
+        String[] testTargets = {"8.8.8.8", "1.1.1.1"};
+        for (String target : testTargets) {
+            try (DatagramSocket socket = new DatagramSocket()) {
+                socket.connect(InetAddress.getByName(target), 10002);
+                InetAddress local = socket.getLocalAddress();
+                if (isValidLanIpv4(local)) {
+                    NetworkInterface ni = NetworkInterface.getByInetAddress(local);
+                    if (ni != null && !isIgnoredInterface(ni)) {
+                        log.info("[AppProperties] Dò được IP LAN qua bảng định tuyến kernel: {} ({})", local.getHostAddress(), ni.getDisplayName());
+                        return local.getHostAddress();
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        // Tier 2: Physical interface enumeration with intelligent scoring
+        String bestIp = null;
+        int bestScore = -1;
+        String bestAdapterName = null;
+        try {
+            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                NetworkInterface ni = interfaces.nextElement();
+                if (isIgnoredInterface(ni)) continue;
+
+                String name = ((ni.getName() != null ? ni.getName() : "") + " " +
+                               (ni.getDisplayName() != null ? ni.getDisplayName() : "")).toLowerCase();
+
+                int baseScore = 50;
+                if (name.contains("wi-fi") || name.contains("wifi") || name.contains("wireless") || name.contains("wlan")) {
+                    baseScore = 100;
+                } else if (name.contains("ethernet") || name.contains("eth") || name.contains("en")) {
+                    baseScore = 80;
+                }
+
+                try {
+                    if (ni.supportsMulticast()) baseScore += 10;
+                } catch (Exception ignored) {}
+
+                Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress addr = addrs.nextElement();
+                    if (!isValidLanIpv4(addr)) continue;
+
+                    int score = baseScore;
+                    String host = addr.getHostAddress();
+                    if (host.startsWith("192.168.")) score += 20;
+                    else if (host.startsWith("10.")) score += 20;
+                    else if (host.startsWith("172.")) score += 10;
+
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestIp = host;
+                        bestAdapterName = ni.getDisplayName();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (bestIp != null) {
+            log.info("[AppProperties] Dò được IP LAN vật lý: {} ({})", bestIp, bestAdapterName);
+            return bestIp;
+        }
+
+        // Tier 3: Any UP interface with a site-local IPv4 (relaxing interface name filter)
+        try {
+            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                NetworkInterface ni = interfaces.nextElement();
+                if (ni.isLoopback() || !ni.isUp()) continue;
+                String lower = (ni.getName() + " " + ni.getDisplayName()).toLowerCase();
+                if (lower.contains("loopback") || lower.contains("pseudo") || lower.contains("filter")) continue;
+
+                Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress addr = addrs.nextElement();
+                    if (isValidLanIpv4(addr)) {
+                        log.info("[AppProperties] Dò được IP LAN qua card dự phòng: {} ({})", addr.getHostAddress(), ni.getDisplayName());
                         return addr.getHostAddress();
                     }
                 }
             }
         } catch (Exception ignored) {
         }
-        return null;
+
+        // Tier 4: getLocalHost fallback
+        try {
+            InetAddress local = InetAddress.getLocalHost();
+            if (isValidLanIpv4(local)) {
+                log.info("[AppProperties] Dò được IP LAN qua getLocalHost: {}", local.getHostAddress());
+                return local.getHostAddress();
+            }
+        } catch (Exception ignored) {
+        }
+
+        // Tier 5: Localhost fallback
+        log.warn("[AppProperties] Không phát hiện thấy mạng LAN nào hoạt động. Fallback về 127.0.0.1 (Offline mode).");
+        return "127.0.0.1";
     }
 
     private Jwt jwt = new Jwt();
@@ -421,7 +666,7 @@ public class AppProperties {
     @Setter
     public static class PublicConfig {
         private String allowedHosts = "";
-        private boolean allowLocalhostQr = false;
+        private boolean allowLocalhostQr = true;
     }
 
     @Getter

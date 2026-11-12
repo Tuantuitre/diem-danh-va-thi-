@@ -1,6 +1,6 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 set -euo pipefail
-mkdir -p runtime
+mkdir -p runtime backend/runtime
 echo "============================================================================"
 echo "[S1] Khởi động Cloudflare Quick Tunnel HTTPS cho QR-Attend-Exam (cổng 8088)"
 echo "============================================================================"
@@ -19,6 +19,7 @@ for i in {1..25}; do
     URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' "$LOGFILE" | head -n 1 || true)
     if [ -n "$URL" ]; then
       echo "$URL" > runtime/public-url.txt
+      echo "$URL" > backend/runtime/public-url.txt
       echo "============================================================================"
       echo "  ĐÃ KHỞI TẠO THÀNH CÔNG TUNNEL HTTPS:"
       echo "  $URL"

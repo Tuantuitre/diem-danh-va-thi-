@@ -7,6 +7,9 @@
         <span v-if="isHttps" class="net-pill net-pill--https" title="Đang chạy qua Cloudflare Tunnel (Hỗ trợ 100% GPS & Camera)">
           <span class="dot"></span> 🔒 HTTPS Trực tuyến
         </span>
+        <span v-else-if="isLocalhost" class="net-pill net-pill--offline" title="Đang chạy máy cục bộ (Offline / Localhost)">
+          <span class="dot"></span> 💻 Localhost (Offline)
+        </span>
         <span v-else class="net-pill net-pill--lan" title="Đang dùng mạng nội bộ Wi-Fi (HTTP)">
           <span class="dot"></span> 📶 Wi-Fi LAN
         </span>
@@ -203,6 +206,12 @@ const isHttps = computed(() => {
   return Boolean(props.joinUrl && props.joinUrl.toLowerCase().startsWith('https://'));
 });
 
+const isLocalhost = computed(() => {
+  if (!props.joinUrl) return false;
+  const lower = props.joinUrl.toLowerCase();
+  return lower.includes('://localhost') || lower.includes('://127.0.0.1') || lower.includes('://[::1]');
+});
+
 // URL thực tế nhúng trong mã QR (tự động gắn query param nếu giảng viên chọn chế độ riêng)
 const activeQrUrl = computed(() => {
   if (!props.joinUrl) return '';
@@ -375,6 +384,15 @@ onUnmounted(() => {
     border: 1px solid #bfdbfe;
     .dot {
       background: #3b82f6;
+    }
+  }
+
+  &--offline {
+    background: #f8fafc;
+    color: #475569;
+    border: 1px solid #cbd5e1;
+    .dot {
+      background: #94a3b8;
     }
   }
 }
