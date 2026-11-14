@@ -16,10 +16,10 @@
               prefix-icon="Search"
               clearable
               style="width: 320px"
-              @clear="loadLoginHistory"
-              @keyup.enter="loadLoginHistory"
+              @clear="searchLogin"
+              @keyup.enter="searchLogin"
             />
-            <el-button type="primary" plain @click="loadLoginHistory">
+            <el-button type="primary" plain @click="searchLogin">
               <el-icon><Refresh /></el-icon>
               <span>Làm mới</span>
             </el-button>
@@ -29,6 +29,9 @@
             :total="loginTotal"
             :items-count="loginLogs.length"
             :loading="loginLoading"
+            :page="loginPage"
+            :size="LOG_PAGE_SIZE"
+            @page-change="onLoginPage"
           >
             <el-table
               v-loading="loginLoading"
@@ -109,15 +112,15 @@
               prefix-icon="Search"
               clearable
               style="width: 300px"
-              @clear="loadAdminLogs"
-              @keyup.enter="loadAdminLogs"
+              @clear="searchAdmin"
+              @keyup.enter="searchAdmin"
             />
             <el-select
               v-model="adminActionFilter"
               placeholder="Tất cả hành động"
               clearable
               style="width: 200px"
-              @change="loadAdminLogs"
+              @change="searchAdmin"
             >
               <el-option label="Tất cả hành động" value="" />
               <el-option label="Tạo tài khoản" value="CREATE_USER" />
@@ -139,9 +142,9 @@
               end-placeholder="Đến ngày"
               value-format="YYYY-MM-DD"
               style="width: 260px"
-              @change="loadAdminLogs"
+              @change="searchAdmin"
             />
-            <el-button type="primary" plain @click="loadAdminLogs">
+            <el-button type="primary" plain @click="searchAdmin">
               <el-icon><Refresh /></el-icon>
               <span>Làm mới</span>
             </el-button>
@@ -151,6 +154,9 @@
             :total="adminTotal"
             :items-count="adminLogs.length"
             :loading="adminLoading"
+            :page="adminPage"
+            :size="LOG_PAGE_SIZE"
+            @page-change="onAdminPage"
           >
             <el-table
               v-loading="adminLoading"
@@ -198,15 +204,15 @@
               prefix-icon="Search"
               clearable
               style="width: 300px"
-              @clear="loadTeacherLogs"
-              @keyup.enter="loadTeacherLogs"
+              @clear="searchTeacher"
+              @keyup.enter="searchTeacher"
             />
             <el-select
               v-model="teacherActionFilter"
               placeholder="Tất cả hành động"
               clearable
               style="width: 220px"
-              @change="loadTeacherLogs"
+              @change="searchTeacher"
             >
               <el-option label="Tất cả hành động" value="" />
               <el-option label="Tạo buổi điểm danh" value="CREATE_SESSION" />
@@ -224,9 +230,9 @@
               end-placeholder="Đến ngày"
               value-format="YYYY-MM-DD"
               style="width: 260px"
-              @change="loadTeacherLogs"
+              @change="searchTeacher"
             />
-            <el-button type="primary" plain @click="loadTeacherLogs">
+            <el-button type="primary" plain @click="searchTeacher">
               <el-icon><Refresh /></el-icon>
               <span>Làm mới</span>
             </el-button>
@@ -236,6 +242,9 @@
             :total="teacherTotal"
             :items-count="teacherLogs.length"
             :loading="teacherLoading"
+            :page="teacherPage"
+            :size="LOG_PAGE_SIZE"
+            @page-change="onTeacherPage"
           >
             <el-table
               v-loading="teacherLoading"
@@ -287,19 +296,22 @@ import DataTable from '@/components/ui/DataTable.vue';
 import { activityApi, type ActivityLogItem } from '@/api/activity';
 
 const activeTab = ref('login');
+const LOG_PAGE_SIZE = 50;
 
 // --- Tab 1: Login History ---
 const loginLogs = ref<ActivityLogItem[]>([]);
 const loginTotal = ref(0);
 const loginLoading = ref(false);
 const loginSearchQuery = ref('');
+const loginPage = ref(0);
 
 async function loadLoginHistory() {
   loginLoading.value = true;
   try {
     const res = await activityApi.getLoginHistory({
       q: loginSearchQuery.value || undefined,
-      size: 50,
+      page: loginPage.value,
+      size: LOG_PAGE_SIZE,
     });
     loginLogs.value = res.data.items;
     loginTotal.value = res.data.total;
@@ -317,6 +329,7 @@ const adminLoading = ref(false);
 const adminSearchQuery = ref('');
 const adminActionFilter = ref('');
 const adminDateRange = ref<[string, string] | null>(null);
+const adminPage = ref(0);
 
 async function loadAdminLogs() {
   adminLoading.value = true;
@@ -327,7 +340,8 @@ async function loadAdminLogs() {
       q: adminSearchQuery.value || undefined,
       fromDate: adminDateRange.value ? adminDateRange.value[0] : undefined,
       toDate: adminDateRange.value ? adminDateRange.value[1] : undefined,
-      size: 50,
+      page: adminPage.value,
+      size: LOG_PAGE_SIZE,
     });
     adminLogs.value = res.data.items;
     adminTotal.value = res.data.total;
@@ -345,6 +359,7 @@ const teacherLoading = ref(false);
 const teacherSearchQuery = ref('');
 const teacherActionFilter = ref('');
 const teacherDateRange = ref<[string, string] | null>(null);
+const teacherPage = ref(0);
 
 async function loadTeacherLogs() {
   teacherLoading.value = true;
@@ -355,7 +370,8 @@ async function loadTeacherLogs() {
       q: teacherSearchQuery.value || undefined,
       fromDate: teacherDateRange.value ? teacherDateRange.value[0] : undefined,
       toDate: teacherDateRange.value ? teacherDateRange.value[1] : undefined,
-      size: 50,
+      page: teacherPage.value,
+      size: LOG_PAGE_SIZE,
     });
     teacherLogs.value = res.data.items;
     teacherTotal.value = res.data.total;
@@ -365,6 +381,14 @@ async function loadTeacherLogs() {
     teacherLoading.value = false;
   }
 }
+
+function onLoginPage(p: number) { loginPage.value = p; loadLoginHistory(); }
+function onAdminPage(p: number) { adminPage.value = p; loadAdminLogs(); }
+function onTeacherPage(p: number) { teacherPage.value = p; loadTeacherLogs(); }
+
+function searchLogin() { loginPage.value = 0; loadLoginHistory(); }
+function searchAdmin() { adminPage.value = 0; loadAdminLogs(); }
+function searchTeacher() { teacherPage.value = 0; loadTeacherLogs(); }
 
 function handleTabChange(tabName: any) {
   if (tabName === 'login') loadLoginHistory();

@@ -33,3 +33,8 @@ qr-attend-exam/
 - `[ASSUMPTION]` — giả định thiết kế, chờ chủ dự án xác nhận.
 - `FR-xx` / `NFR-xx` — mã yêu cầu; `P#.#` — mã task trong kế hoạch.
 - `R#.#` / `T#` / `B#` / `D#` / `A#` — Đợt R: task / kịch bản kiểm thử / luật bất biến / quyết định chủ dự án / giả định (`ARCHITECTURE.md` §5, §7, §9).
+
+## Lưu ý khi chuyển sang máy mới (nhận diện khuôn mặt ONNX)
+- File model `face-service/models/w600k_mbf.onnx` nằm trong `.gitignore` nên không đi theo repo khi `git clone`.
+- Nếu thiếu file này, `face-service` vẫn chạy bằng thuật toán dự phòng (DCT) nhưng độ chính xác thấp hơn và **không so khớp được** với dữ liệu khuôn mặt đã đăng ký từ máy có ONNX (hoặc ngược lại).
+- Khi chuyển máy: copy file `face-service/models/w600k_mbf.onnx` từ máy cũ sang thư mục `face-service/models/` của máy mới, rồi khởi động lại (kiểm tra `http://127.0.0.1:8099/health` trả `"onnxLoaded": true`). Nếu không có file ONNX và dùng DB cũ, hãy reset/xoá mẫu khuôn mặt cũ trong trang Quản lý khuôn mặt để sinh viên đăng ký lại.

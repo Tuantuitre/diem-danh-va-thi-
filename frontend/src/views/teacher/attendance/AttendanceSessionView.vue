@@ -295,9 +295,9 @@
                       <el-tag
                         v-if="row.faceStatus"
                         size="small"
-                        :type="row.faceStatus === 'VERIFIED' || row.faceStatus === 'ENROLLED' ? 'success' : (row.faceStatus === 'EXEMPT' ? 'info' : 'warning')"
+                        :type="row.faceStatus === 'VERIFIED' || row.faceStatus === 'ENROLLED' ? 'success' : (row.faceStatus === 'EXEMPT' || row.faceStatus === 'UNAVAILABLE' ? 'info' : 'warning')"
                       >
-                        Mặt: {{ row.faceStatus }}
+                        Mặt: {{ row.faceStatus === 'UNAVAILABLE' ? 'Tạm ngưng' : row.faceStatus }}
                       </el-tag>
                     </div>
 
@@ -1226,6 +1226,8 @@ onUnmounted(() => {
   border-radius: var(--r-pill);
   background: var(--c-surface-2);
   color: var(--c-text-3);
+  white-space: nowrap;
+  flex-shrink: 0;
 
   &__dot {
     width: 8px;

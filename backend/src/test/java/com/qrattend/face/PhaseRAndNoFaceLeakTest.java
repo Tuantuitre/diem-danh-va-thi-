@@ -150,5 +150,39 @@ class PhaseRAndNoFaceLeakTest {
             assertThat(method.getName().toLowerCase()).doesNotContain("updatedevicestatus", "approvedevice");
         }
     }
+
+    @Test
+    @DisplayName("R11.3: FaceClient returns SERVICE_UNAVAILABLE and FaceService returns UNAVAILABLE when port is closed")
+    void testFaceClientAndServiceReturnUnavailableWhenServiceDown() {
+        appProperties.getFace().setEnabled(true);
+        appProperties.getFace().setServiceUrl("http://127.0.0.1:59998");
+        appProperties.getFace().setTimeoutMs(1000);
+
+        FaceClient client = new FaceClient(appProperties);
+        client.init();
+
+        byte[] dummyImage = new byte[]{1, 2, 3, 4};
+        FaceClient.EmbeddingResult embedRes = client.extractEmbedding(dummyImage);
+        assertThat(embedRes.ok()).isFalse();
+        assertThat(embedRes.serviceUnavailable()).isTrue();
+        assertThat(embedRes.errorReason()).isEqualTo("SERVICE_UNAVAILABLE");
+
+        FaceProfileRepository profileRepo = Mockito.mock(FaceProfileRepository.class);
+        FaceCheckRepository checkRepo = Mockito.mock(FaceCheckRepository.class);
+        FaceExemptionRepository exemptRepo = Mockito.mock(FaceExemptionRepository.class);
+        when(exemptRepo.findByStudentCodeIgnoreCaseAndCourseSectionId("20230001", 10L))
+                .thenReturn(Optional.empty());
+
+        FaceService faceService = new FaceService(
+                profileRepo, checkRepo, exemptRepo, faceCryptoService, client, rotatingQrService, appProperties
+        );
+        String fakeB64 = java.util.Base64.getEncoder().encodeToString(dummyImage);
+        FaceService.FaceVerificationOutcome outcome = faceService.verifyAndRecordForAttendance(
+                100L, "20230001", 10L, fakeB64, null
+        );
+        assertThat(outcome.faceStatus()).isEqualTo("UNAVAILABLE");
+        assertThat(outcome.flag()).isNull();
+        assertThat(outcome.reason()).isEqualTo("SERVICE_UNAVAILABLE");
+    }
 }
 

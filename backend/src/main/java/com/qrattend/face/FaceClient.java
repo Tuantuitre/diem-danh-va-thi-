@@ -165,8 +165,10 @@ public class FaceClient {
             }
             return new EmbeddingResult(true, normalizeL2(vec), null, false);
         } catch (java.net.http.HttpTimeoutException te) {
+            log.warn("Face-service bi timeout tai {}: {}", appProperties.getFace().getServiceUrl(), te.toString());
             return new EmbeddingResult(false, null, "TIMEOUT", true);
         } catch (Exception e) {
+            log.warn("Khong goi duoc face-service tai {}: {}", appProperties.getFace().getServiceUrl(), e.toString());
             lastKnownServiceState = "UNAVAILABLE";
             lastHealthCheckMs = System.currentTimeMillis();
             return new EmbeddingResult(false, null, "SERVICE_UNAVAILABLE", true);

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qrattend.attempt.dto.AttemptDtos.*;
 import com.qrattend.catalog.*;
 import com.qrattend.exam.*;
+import com.qrattend.ratelimit.RateLimitService;
 import com.qrattend.security.JwtService;
 import com.qrattend.user.User;
 import com.qrattend.user.UserRepository;
@@ -93,6 +94,9 @@ class ExamTakingIntegrationTest {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    @Autowired
+    private RateLimitService rateLimitService;
+
     private User teacher;
     private String teacherToken;
     private CourseSection courseSection;
@@ -109,6 +113,7 @@ class ExamTakingIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        rateLimitService.clearAll();
         jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 0");
         attemptAnswerRepository.deleteAll();
         attemptQuestionRepository.deleteAll();

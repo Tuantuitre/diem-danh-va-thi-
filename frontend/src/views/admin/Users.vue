@@ -61,10 +61,9 @@
         :total="total"
         :items-count="users.length"
         :loading="loading"
-        :current-page="currentPage"
-        :page-size="pageSize"
+        :page="currentPage - 1"
+        :size="pageSize"
         @page-change="handlePageChange"
-        @size-change="handleSizeChange"
       >
         <el-table
           v-loading="loading"
@@ -485,13 +484,7 @@ async function loadFaculties() {
 }
 
 function handlePageChange(page: number) {
-  currentPage.value = page;
-  loadUsers();
-}
-
-function handleSizeChange(size: number) {
-  pageSize.value = size;
-  currentPage.value = 1;
+  currentPage.value = page + 1;
   loadUsers();
 }
 

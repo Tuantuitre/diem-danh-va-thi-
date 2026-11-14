@@ -689,6 +689,8 @@ function formatFaceLabel(st?: string) {
     case 'MISSING':
     case 'FACE_MISSING':
       return 'Thiếu quét';
+    case 'UNAVAILABLE':
+      return 'Tạm ngưng';
     case 'EXEMPT':
     case 'FACE_EXEMPT':
       return 'Miễn quét';

@@ -380,5 +380,6 @@ async function handleUserCommand(cmd: string) {
 
 .layout-content {
   flex: 1;
+  min-width: 0;
 }
 </style>

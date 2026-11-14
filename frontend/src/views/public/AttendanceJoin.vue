@@ -179,11 +179,8 @@
           </div>
           <div class="detail-row" v-if="resultData.faceStatus && resultData.faceStatus !== 'NONE'">
             <span>Xác thực khuôn mặt:</span>
-            <el-tag
-              size="small"
-              :type="resultData.faceStatus === 'ENROLLED' || resultData.faceStatus === 'VERIFIED' ? 'success' : (resultData.faceStatus === 'EXEMPT' ? 'info' : 'warning')"
-            >
-              {{ resultData.faceStatus === 'ENROLLED' ? 'Đã đăng ký mẫu khuôn mặt lần đầu thành công' : (resultData.faceStatus === 'VERIFIED' ? 'Khớp khuôn mặt đã đăng ký' : (resultData.faceStatus === 'EXEMPT' ? 'Được miễn quét mặt' : 'Chưa nhận diện được mặt (Chờ GV duyệt)')) }}
+            <el-tag size="small" :type="faceTagType(resultData.faceStatus)">
+              {{ faceTagText(resultData.faceStatus) }}
             </el-tag>
           </div>
         </div>
@@ -222,11 +219,8 @@
           </div>
           <div class="detail-row" v-if="resultData.faceStatus && resultData.faceStatus !== 'NONE'">
             <span>Xác thực khuôn mặt:</span>
-            <el-tag
-              size="small"
-              :type="resultData.faceStatus === 'ENROLLED' || resultData.faceStatus === 'VERIFIED' ? 'success' : (resultData.faceStatus === 'EXEMPT' ? 'info' : 'warning')"
-            >
-              {{ resultData.faceStatus === 'ENROLLED' ? 'Đã đăng ký mẫu khuôn mặt lần đầu thành công' : (resultData.faceStatus === 'VERIFIED' ? 'Khớp khuôn mặt đã đăng ký' : (resultData.faceStatus === 'EXEMPT' ? 'Được miễn quét mặt' : 'Chưa nhận diện được mặt (Chờ GV duyệt)')) }}
+            <el-tag size="small" :type="faceTagType(resultData.faceStatus)">
+              {{ faceTagText(resultData.faceStatus) }}
             </el-tag>
           </div>
         </div>
@@ -269,11 +263,8 @@
           </div>
           <div class="detail-row" v-if="resultData.faceStatus && resultData.faceStatus !== 'NONE'">
             <span>Xác thực khuôn mặt:</span>
-            <el-tag
-              size="small"
-              :type="resultData.faceStatus === 'ENROLLED' || resultData.faceStatus === 'VERIFIED' ? 'success' : (resultData.faceStatus === 'EXEMPT' ? 'info' : 'warning')"
-            >
-              {{ resultData.faceStatus === 'ENROLLED' ? 'Đã đăng ký mẫu khuôn mặt lần đầu thành công' : (resultData.faceStatus === 'VERIFIED' ? 'Khớp khuôn mặt đã đăng ký' : (resultData.faceStatus === 'EXEMPT' ? 'Được miễn quét mặt' : 'Chưa nhận diện được mặt (Chờ GV duyệt)')) }}
+            <el-tag size="small" :type="faceTagType(resultData.faceStatus)">
+              {{ faceTagText(resultData.faceStatus) }}
             </el-tag>
           </div>
         </div>
@@ -291,7 +282,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Check, Warning, Clock, LocationInformation, CircleClose, Location, Loading, Refresh } from '@element-plus/icons-vue';
 import { attendanceApi, type PublicSessionInfoResponse } from '@/api/attendance';
@@ -304,6 +295,7 @@ import { describeError } from '@/utils/error';
 import dayjs from 'dayjs';
 
 const route = useRoute();
+const router = useRouter();
 const token = route.params.qrToken as string;
 
 const viewState = ref<'FORM' | 'SUCCESS' | 'OUT_OF_RANGE' | 'PENDING'>('FORM');
@@ -370,6 +362,22 @@ const resultData = ref({
   alreadyCheckedIn: false,
   faceStatus: '' as string | undefined,
 });
+
+function faceTagType(status?: string): 'success' | 'info' | 'warning' {
+  if (status === 'ENROLLED' || status === 'VERIFIED') return 'success';
+  if (status === 'EXEMPT' || status === 'UNAVAILABLE') return 'info';
+  return 'warning';
+}
+
+function faceTagText(status?: string): string {
+  switch (status) {
+    case 'ENROLLED': return 'Đã đăng ký mẫu khuôn mặt lần đầu thành công';
+    case 'VERIFIED': return 'Khớp khuôn mặt đã đăng ký';
+    case 'EXEMPT': return 'Được miễn quét mặt';
+    case 'UNAVAILABLE': return 'Nhận diện tạm ngưng (Chờ GV duyệt)';
+    default: return 'Chưa nhận diện được mặt (Chờ GV duyệt)';
+  }
+}
 
 const isLocating = ref(false);
 const userCoords = ref<{ lat?: number; lng?: number; accuracyM?: number } | null>(null);
@@ -496,6 +504,11 @@ async function handleCheckIn() {
       });
     } else if (data.faceStatus === 'VERIFIED') {
       ElMessage.success('Xác thực khuôn mặt thành công!');
+    } else if (data.faceStatus === 'UNAVAILABLE') {
+      ElMessage.warning({
+        message: 'Hệ thống nhận diện khuôn mặt đang tạm ngưng. Ảnh đã được lưu để giảng viên duyệt thủ công.',
+        duration: 5000,
+      });
     }
 
     const sid = sessionInfo.value?.id || sessionInfo.value?.sessionId || (token.includes('.') ? token.split('.')[0] : null);
@@ -547,8 +560,16 @@ onMounted(async () => {
 
   try {
     // 1. Luôn tải thông tin buổi từ server trước để có cấu hình chính xác (môn, lớp, faceEnabled, GPS...)
-    const res = await attendanceApi.getPublicInfo(token);
+    //    Gửi kèm vé check-in (nếu có trong URL) để tải lại trang sau khi QR đã xoay lượt vẫn vào được.
+    const urlTicket = typeof route.query.t === 'string' ? route.query.t : undefined;
+    const res = await attendanceApi.getPublicInfo(token, urlTicket);
     sessionInfo.value = res.data;
+
+    // Ghi vé mới vào URL (không tạo history entry) để F5 / tải lại vẫn hợp lệ trong thời hạn vé
+    const freshTicket = res.data.checkInTicket || (res.data as any).checkinTicket;
+    if (freshTicket && freshTicket !== urlTicket) {
+      router.replace({ query: { ...route.query, t: freshTicket } }).catch(() => {});
+    }
 
     const effectiveSid = res.data.id || sid;
     if (effectiveSid) {
@@ -628,6 +649,55 @@ onMounted(async () => {
     const errMsg = err?.message || '';
     const errCode = err?.code || '';
     if (errCode === 'SESSION_CLOSED' && (errMsg.includes('hết hạn') || errMsg.includes('xoay vòng'))) {
+      // Rotating QR token expired → check if student already checked in via localStorage
+      const sid = token.includes('.') ? token.split('.')[0] : null;
+      if (sid) {
+        try {
+          const cachedStr = localStorage.getItem(`qr_att_record_${sid}`);
+          if (cachedStr) {
+            const cached = JSON.parse(cachedStr);
+            if (cached.studentCode && cached.alreadyCheckedIn && Date.now() - (cached.savedAt || 0) < 8 * 3600 * 1000) {
+              // Restore student info
+              if (cached.studentCode) form.studentCode = cached.studentCode;
+              if (cached.fullName) form.fullName = cached.fullName;
+
+              // Try to verify with server using the session ID directly
+              try {
+                const recRes = await attendanceApi.getStudentRecord(token, cached.studentCode);
+                if (recRes && recRes.data && recRes.data.id) {
+                  const serverRec = recRes.data;
+                  resultData.value = {
+                    status: serverRec.status,
+                    fullName: serverRec.fullName,
+                    time: dayjs(serverRec.checkedInAt).format('HH:mm:ss DD/MM/YYYY'),
+                    distanceM: serverRec.distanceM ?? cached.distanceM ?? null,
+                    alreadyCheckedIn: true,
+                    faceStatus: serverRec.faceStatus || cached.faceStatus || undefined,
+                  };
+                  const stateToSave = (serverRec.status === 'UNEXCUSED' && (serverRec.flags?.includes('OUT_OF_RANGE'))) ? 'OUT_OF_RANGE' :
+                    (serverRec.status === 'PENDING') ? 'PENDING' : 'SUCCESS';
+                  viewState.value = stateToSave;
+                  return;
+                }
+              } catch {
+                // Server check failed → use cached data
+              }
+
+              // Fallback to cached data
+              resultData.value = {
+                status: cached.status,
+                fullName: cached.fullName,
+                time: cached.time,
+                distanceM: cached.distanceM,
+                alreadyCheckedIn: true,
+                faceStatus: cached.faceStatus || undefined,
+              };
+              viewState.value = cached.viewState || 'SUCCESS';
+              return;
+            }
+          }
+        } catch (e) {}
+      }
       qrTokenExpired.value = true;
     } else {
       sessionClosed.value = true;

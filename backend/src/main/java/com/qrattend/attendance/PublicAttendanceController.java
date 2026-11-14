@@ -20,8 +20,11 @@ public class PublicAttendanceController {
     private final ClientIpResolver clientIpResolver;
 
     @GetMapping("/{qrToken}")
-    public ResponseEntity<PublicSessionInfoResponse> getPublicSessionInfo(@PathVariable String qrToken) {
-        return ResponseEntity.ok(checkInService.getPublicSessionInfo(qrToken));
+    public ResponseEntity<PublicSessionInfoResponse> getPublicSessionInfo(
+            @PathVariable String qrToken,
+            @RequestParam(name = "t", required = false) String checkInTicket
+    ) {
+        return ResponseEntity.ok(checkInService.getPublicSessionInfo(qrToken, checkInTicket));
     }
 
     @GetMapping("/{qrToken}/record")

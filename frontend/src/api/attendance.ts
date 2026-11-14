@@ -238,8 +238,10 @@ export const attendanceApi = {
     downloadFile(`/course-sections/${courseSectionId}/export/attendance-summary`, { format }, `tong_hop_diem_danh_${courseSectionId}.${format}`),
 
   // Public
-  getPublicInfo: (qrToken: string) =>
-    api.get<PublicSessionInfoResponse>(`/public/attendance/${qrToken}`),
+  getPublicInfo: (qrToken: string, ticket?: string) =>
+    api.get<PublicSessionInfoResponse>(`/public/attendance/${qrToken}`, {
+      params: ticket ? { t: ticket } : undefined,
+    }),
 
   getStudentRecord: (qrToken: string, studentCode: string) =>
     api.get<AttendanceRecordDto | null>(`/public/attendance/${qrToken}/record`, {

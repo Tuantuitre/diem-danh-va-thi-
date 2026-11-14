@@ -143,19 +143,28 @@ set "PY_READY="
 where python >nul 2>&1 && set "PY_READY=1"
 if exist "%~dp0face-service\.venv\Scripts\python.exe" set "PY_READY=1"
 
-if defined PY_READY (
-    echo [*] Dang khoi dong Face service trong cua so nen [cong 8099]...
-    start "QR-Face-Service" /min cmd /c "call \"%~dp0run-face-service.bat\""
-    timeout /t 2 /nobreak >nul 2>&1
-    netstat -ano | findstr /R /C:":8099 .*LISTENING" >nul 2>&1
-    if not errorlevel 1 (
-        echo [OK] Face service da san sang tren http://127.0.0.1:8099
-    ) else (
-        echo [i] Face service dang khoi dong ngam [backend van hoat dong binh thuong].
-    )
-) else (
-    echo [CANH BAO] Khong tim thay Python. Face verification se tam tat [backend van chay binh thuong].
-)
+if not defined PY_READY goto FACE_NO_PY
+
+echo [*] Dang khoi dong Face service trong cua so nen [cong 8099]...
+start "QR-Face-Service" /min cmd /c call "%~dp0run-face-service.bat"
+set /a FACE_WAIT=0
+:FACE_WAIT_LOOP
+ping -n 2 127.0.0.1 >nul
+netstat -ano | findstr /R /C:":8099 .*LISTENING" >nul 2>&1
+if not errorlevel 1 goto FACE_UP
+set /a FACE_WAIT+=1
+if %FACE_WAIT% LSS 20 goto FACE_WAIT_LOOP
+echo [CANH BAO] Face service CHUA chay sau 20 giay. Mo cua so "QR-Face-Service" de xem loi,
+echo            hoac chay tay: run-face-service.bat. Nhan dien khuon mat se bao "tam ngung".
+goto FACE_SERVICE_DONE
+
+:FACE_UP
+echo [OK] Face service da san sang tren http://127.0.0.1:8099
+goto FACE_SERVICE_DONE
+
+:FACE_NO_PY
+echo [CANH BAO] Khong tim thay Python. Face verification se tam tat [backend van chay binh thuong].
+
 :FACE_SERVICE_DONE
 
 REM 8. Tu dong phat hien IP LAN thuc te va dong bo runtime\public-url.txt

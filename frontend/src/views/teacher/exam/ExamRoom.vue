@@ -224,9 +224,9 @@
                       <el-tag
                         v-if="row.faceStatus"
                         size="small"
-                        :type="row.faceStatus === 'VERIFIED' || row.faceStatus === 'ENROLLED' ? 'success' : (row.faceStatus === 'EXEMPT' ? 'info' : 'warning')"
+                        :type="row.faceStatus === 'VERIFIED' || row.faceStatus === 'ENROLLED' ? 'success' : (row.faceStatus === 'EXEMPT' || row.faceStatus === 'UNAVAILABLE' ? 'info' : 'warning')"
                       >
-                        Mặt: {{ row.faceStatus }}
+                        Mặt: {{ row.faceStatus === 'UNAVAILABLE' ? 'Tạm ngưng' : row.faceStatus }}
                       </el-tag>
                     </div>
                   </div>

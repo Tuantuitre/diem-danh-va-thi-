@@ -167,8 +167,8 @@
             </div>
             <div class="status-chip" v-if="examInfo?.faceEnabled">
               <span class="chip-label">📷 Khuôn mặt:</span>
-              <el-tag :type="attemptInfo?.faceStatus === 'ENROLLED' || attemptInfo?.faceStatus === 'VERIFIED' ? 'success' : 'warning'" size="small">
-                {{ attemptInfo?.faceStatus === 'ENROLLED' ? 'Đã đăng ký mẫu mặt' : (attemptInfo?.faceStatus === 'VERIFIED' ? 'Đã khớp khuôn mặt' : 'Chưa nhận diện được mặt') }}
+              <el-tag :type="examFaceTagType(attemptInfo?.faceStatus, 'warning')" size="small">
+                {{ examFaceTagText(attemptInfo?.faceStatus, 'Chưa nhận diện được mặt') }}
               </el-tag>
             </div>
           </div>
@@ -233,8 +233,8 @@
             </div>
             <div class="status-chip" v-if="examInfo?.faceEnabled">
               <span class="chip-label">📷 Khuôn mặt:</span>
-              <el-tag :type="attemptInfo?.faceStatus === 'ENROLLED' || attemptInfo?.faceStatus === 'VERIFIED' ? 'success' : 'warning'" size="small">
-                {{ attemptInfo?.faceStatus === 'ENROLLED' ? 'Đã đăng ký mẫu mặt' : (attemptInfo?.faceStatus === 'VERIFIED' ? 'Đã khớp khuôn mặt' : 'Chưa nhận diện được mặt') }}
+              <el-tag :type="examFaceTagType(attemptInfo?.faceStatus, 'warning')" size="small">
+                {{ examFaceTagText(attemptInfo?.faceStatus, 'Chưa nhận diện được mặt') }}
               </el-tag>
             </div>
           </div>
@@ -307,8 +307,8 @@
             </div>
             <div class="status-chip" v-if="examInfo?.faceEnabled">
               <span class="chip-label">📷 Khuôn mặt:</span>
-              <el-tag :type="attemptInfo?.faceStatus === 'ENROLLED' || attemptInfo?.faceStatus === 'VERIFIED' ? 'success' : 'danger'" size="small">
-                {{ attemptInfo?.faceStatus === 'ENROLLED' ? 'Đã đăng ký mẫu mặt' : (attemptInfo?.faceStatus === 'VERIFIED' ? 'Đã khớp khuôn mặt' : 'Chưa khớp khuôn mặt') }}
+              <el-tag :type="examFaceTagType(attemptInfo?.faceStatus, 'danger')" size="small">
+                {{ examFaceTagText(attemptInfo?.faceStatus, 'Chưa khớp khuôn mặt') }}
               </el-tag>
             </div>
           </div>
@@ -981,8 +981,25 @@ const holdReasonText = computed(() => {
   if (flag === 'NO_GPS') return 'Thiết bị chưa cấp quyền GPS';
   if (face === 'MISMATCH') return 'Khuôn mặt chưa khớp với dữ liệu đã đăng ký';
   if (face === 'MISSING') return 'Chưa nhận diện được khuôn mặt';
+  if (face === 'UNAVAILABLE') return 'Hệ thống nhận diện khuôn mặt đang tạm ngưng';
   return 'Đang chờ giảng viên duyệt vào thi';
 });
+
+function examFaceTagType(status?: string, fallback: 'warning' | 'danger' = 'warning'): 'success' | 'info' | 'warning' | 'danger' {
+  if (status === 'ENROLLED' || status === 'VERIFIED') return 'success';
+  if (status === 'UNAVAILABLE' || status === 'EXEMPT') return 'info';
+  return fallback;
+}
+
+function examFaceTagText(status?: string, fallbackText = 'Chưa nhận diện được mặt'): string {
+  switch (status) {
+    case 'ENROLLED': return 'Đã đăng ký mẫu mặt';
+    case 'VERIFIED': return 'Đã khớp khuôn mặt';
+    case 'UNAVAILABLE': return 'Nhận diện tạm ngưng';
+    case 'EXEMPT': return 'Được miễn quét mặt';
+    default: return fallbackText;
+  }
+}
 
 // --- Join Flow ---
 async function handleJoin() {
@@ -1041,6 +1058,13 @@ async function handleJoin() {
 
     // Connect socket with confirmed examId and attemptToken (P3)
     connectSocket(examInfo.value?.id, res.attemptToken);
+
+    if (res.attempt?.faceStatus === 'UNAVAILABLE') {
+      ElMessage.warning({
+        message: 'Hệ thống nhận diện khuôn mặt đang tạm ngưng. Ảnh đã được lưu để giảng viên duyệt thủ công.',
+        duration: 5000,
+      });
+    }
 
     routeToStep(res.attempt.status);
   } catch (err: any) {
@@ -1103,6 +1127,11 @@ async function handleLobbyFaceRecheck() {
       });
     } else if (res.faceStatus === 'VERIFIED') {
       ElMessage.success('Xác thực khuôn mặt thành công! Dữ liệu đã khớp.');
+    } else if (res.faceStatus === 'UNAVAILABLE') {
+      ElMessage.warning({
+        message: 'Hệ thống nhận diện khuôn mặt đang tạm ngưng. Ảnh đã được lưu để giảng viên duyệt thủ công.',
+        duration: 5000,
+      });
     } else if (res.faceStatus === 'MISSING') {
       ElMessage.warning('Chưa nhận diện được khuôn mặt rõ ràng. Vui lòng chụp lại.');
     } else if (res.faceStatus === 'MISMATCH') {
@@ -1994,6 +2023,7 @@ onUnmounted(() => {
 .lobby-reverify-actions {
   display: flex;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 10px;
   margin: 0 auto 24px;
 }
@@ -2468,6 +2498,23 @@ onUnmounted(() => {
   .navigator-sidebar { position: static; order: -1; }
   .taking-sticky-bar { top: 60px; padding: 10px 14px; }
   .bar-progress { display: none; }
+
+  .lobby-ready-card,
+  .lobby-hold-card {
+    padding: 20px 16px;
+  }
+
+  .lobby-reverify-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .hold-actions {
+    max-width: 100%;
+  }
+
+  .ready-badge { margin-bottom: 16px; }
+  .student-profile-chip { margin-bottom: 20px !important; }
 }
 
 /* Phase 7: Warning Dialog & Fullscreen Prompt */

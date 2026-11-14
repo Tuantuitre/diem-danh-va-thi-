@@ -55,7 +55,16 @@ public class AttendanceCheckInService {
 
     @Transactional(readOnly = true)
     public PublicSessionInfoResponse getPublicSessionInfo(String qrToken) {
-        AttendanceSession session = resolveSessionByQrToken(qrToken, true);
+        return getPublicSessionInfo(qrToken, null);
+    }
+
+    /**
+     * Cho phép tải lại trang sau khi mã QR xoay vòng đã đổi lượt: nếu token xoay vòng hết hạn nhưng
+     * client gửi kèm checkInTicket hợp lệ (do server ký, TTL ngắn, gắn với đúng buổi) thì vẫn trả thông tin buổi.
+     */
+    @Transactional(readOnly = true)
+    public PublicSessionInfoResponse getPublicSessionInfo(String qrToken, String checkInTicket) {
+        AttendanceSession session = resolveSessionForPublicInfo(qrToken, checkInTicket);
 
         CourseSection cs = courseSectionRepository.findById(session.getCourseSectionId())
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy thông tin môn học"));
@@ -395,6 +404,21 @@ public class AttendanceCheckInService {
         realtimePublisher.publishCounters(session.getId(), sessionService.populateCounters(session));
 
         return buildResponse(record, eval);
+    }
+
+    private AttendanceSession resolveSessionForPublicInfo(String qrToken, String checkInTicket) {
+        if (checkInTicket == null || checkInTicket.isBlank()
+                || qrToken == null || !rotatingQrService.isRotatingTokenFormat(qrToken.trim())) {
+            return resolveSessionByQrToken(qrToken, true);
+        }
+        AttendanceSession session = resolveSessionByQrToken(qrToken, false);
+        String secret = session.getQrSecret() != null ? session.getQrSecret() : session.getQrToken();
+        boolean rotOk = rotatingQrService.verifyRotatingToken(qrToken.trim(), session.getId(), secret);
+        boolean ticketOk = rotatingQrService.verifyCheckInTicket(checkInTicket, session.getId(), secret);
+        if (!rotOk && !ticketOk) {
+            throw new AppException(ErrorCode.SESSION_CLOSED, "Mã QR xoay vòng đã hết hạn. Vui lòng quét lại mã mới trên màn hình giảng viên.");
+        }
+        return session;
     }
 
     private AttendanceSession resolveSessionByQrToken(String qrToken, boolean enforceRotatingValidity) {
