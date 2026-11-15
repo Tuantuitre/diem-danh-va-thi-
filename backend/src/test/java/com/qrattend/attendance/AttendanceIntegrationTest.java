@@ -384,4 +384,203 @@ class AttendanceIntegrationTest {
                         .header("Authorization", "Bearer " + tokenTeacherB))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    @DisplayName("Faceted Filter: subjectId, term, cohort, classId, sessionNo and teacher isolation")
+    void testAttendanceSessionFacetedFiltering() throws Exception {
+        Faculty faculty = facultyRepository.findAll().get(0);
+
+        // Class 1 from setUp: CNTT-K18A (cohort 18 via code), assign cohort 18 to student1
+        student1.setCohort(18);
+        studentRepository.save(student1);
+
+        // Class 2: CNTT-K17A (cohort 17 via code and student)
+        ClassGroup classK17 = classGroupRepository.save(ClassGroup.builder()
+                .code("CNTT-K17A")
+                .name("Lop CNTT K17A")
+                .facultyId(faculty.getId())
+                .build());
+        Student svK17 = studentRepository.save(Student.builder()
+                .studentCode("SV_K17")
+                .fullName("Sinh Vien K17")
+                .cohort(17)
+                .build());
+        classStudentRepository.save(new ClassStudent(new ClassStudentId(classK17.getId(), svK17.getId())));
+
+        // Class 3: LOP-KHONG-KHOA (no Kxx in code, no student cohort -> cohort -1)
+        ClassGroup classNoCohort = classGroupRepository.save(ClassGroup.builder()
+                .code("LOP-KHONG-KHOA")
+                .name("Lop Khong Khoa")
+                .facultyId(faculty.getId())
+                .build());
+
+        // Subject 1 from setUp: IT3242 ("Cong nghe Java")
+        Subject sub1 = subjectRepository.findAll().get(0);
+        // Subject 2: IT3090 ("Co so du lieu")
+        Subject sub2 = subjectRepository.save(Subject.builder()
+                .code("IT3090")
+                .name("Co so du lieu")
+                .credits(3)
+                .totalSessions(15)
+                .facultyId(faculty.getId())
+                .build());
+        // Subject 3: only taught by Teacher B (must NOT leak to Teacher A)
+        Subject subTeacherB = subjectRepository.save(Subject.builder()
+                .code("IT9999")
+                .name("Mon Rieng GV B")
+                .credits(2)
+                .totalSessions(10)
+                .facultyId(faculty.getId())
+                .build());
+
+        // CourseSections for Teacher A:
+        // cs1 (from setUp): sub1 (IT3242), CNTT-K18A, term "2026-1"
+        // cs2: sub2 (IT3090), CNTT-K17A, term "2025-2"
+        CourseSection cs2 = courseSectionRepository.save(CourseSection.builder()
+                .subjectId(sub2.getId())
+                .classId(classK17.getId())
+                .teacherId(teacherA.getId())
+                .term("2025-2")
+                .totalSessions(15)
+                .maxAbsentPercent(BigDecimal.valueOf(20.00))
+                .countExcusedInBan(false)
+                .attendanceBaseScore(BigDecimal.valueOf(10.00))
+                .build());
+        // cs3: sub1 (IT3242), LOP-KHONG-KHOA, term "2025-2"
+        CourseSection cs3 = courseSectionRepository.save(CourseSection.builder()
+                .subjectId(sub1.getId())
+                .classId(classNoCohort.getId())
+                .teacherId(teacherA.getId())
+                .term("2025-2")
+                .totalSessions(15)
+                .maxAbsentPercent(BigDecimal.valueOf(20.00))
+                .countExcusedInBan(false)
+                .attendanceBaseScore(BigDecimal.valueOf(10.00))
+                .build());
+        // csB: Teacher B's section (must stay isolated)
+        CourseSection csB = courseSectionRepository.save(CourseSection.builder()
+                .subjectId(subTeacherB.getId())
+                .classId(classK17.getId())
+                .teacherId(teacherB.getId())
+                .term("2024-1")
+                .totalSessions(10)
+                .maxAbsentPercent(BigDecimal.valueOf(20.00))
+                .countExcusedInBan(false)
+                .attendanceBaseScore(BigDecimal.valueOf(10.00))
+                .build());
+
+        // Sessions for Teacher A:
+        // cs1: sessionNo 1, 2
+        attendanceSessionRepository.save(AttendanceSession.builder()
+                .courseSectionId(courseSection.getId()).sessionNo(1).title("Java B1").status("DRAFT")
+                .geoRequired(false).geoRadiusM(20).geoMaxAccuracyM(30).createdBy(teacherA.getId()).build());
+        attendanceSessionRepository.save(AttendanceSession.builder()
+                .courseSectionId(courseSection.getId()).sessionNo(2).title("Java B2").status("OPEN")
+                .geoRequired(false).geoRadiusM(20).geoMaxAccuracyM(30).createdBy(teacherA.getId()).build());
+        // cs2: sessionNo 1, 3
+        attendanceSessionRepository.save(AttendanceSession.builder()
+                .courseSectionId(cs2.getId()).sessionNo(1).title("CSDL B1").status("DRAFT")
+                .geoRequired(false).geoRadiusM(20).geoMaxAccuracyM(30).createdBy(teacherA.getId()).build());
+        attendanceSessionRepository.save(AttendanceSession.builder()
+                .courseSectionId(cs2.getId()).sessionNo(3).title("CSDL B3").status("FINALIZED")
+                .geoRequired(false).geoRadiusM(20).geoMaxAccuracyM(30).createdBy(teacherA.getId()).build());
+        // cs3: sessionNo 4
+        attendanceSessionRepository.save(AttendanceSession.builder()
+                .courseSectionId(cs3.getId()).sessionNo(4).title("Java NoCohort B4").status("DRAFT")
+                .geoRequired(false).geoRadiusM(20).geoMaxAccuracyM(30).createdBy(teacherA.getId()).build());
+
+        // Session for Teacher B: sessionNo 9 (must NEVER appear for Teacher A)
+        attendanceSessionRepository.save(AttendanceSession.builder()
+                .courseSectionId(csB.getId()).sessionNo(9).title("GV B S9").status("DRAFT")
+                .geoRequired(false).geoRadiusM(20).geoMaxAccuracyM(30).createdBy(teacherB.getId()).build());
+
+        // 1. No auth -> rejected
+        mockMvc.perform(get("/api/v1/attendance/sessions/filter-options"))
+                .andExpect(status().isForbidden());
+
+        // 2. Teacher A with no filters -> sees all 5 sessions and exact facets (no Teacher B data)
+        mockMvc.perform(get("/api/v1/attendance/sessions/filter-options")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subjects", hasSize(2)))
+                .andExpect(jsonPath("$.subjects[*].code", contains("IT3090", "IT3242")))
+                .andExpect(jsonPath("$.terms", contains("2026-1", "2025-2")))
+                .andExpect(jsonPath("$.cohorts", hasSize(3)))
+                .andExpect(jsonPath("$.cohorts[0].id").value(18))
+                .andExpect(jsonPath("$.cohorts[1].id").value(17))
+                .andExpect(jsonPath("$.cohorts[2].id").value(-1))
+                .andExpect(jsonPath("$.classes", hasSize(3)))
+                .andExpect(jsonPath("$.sessionNos", contains(1, 2, 3, 4)));
+
+        // 3. Facet self-exclusion: selecting subjectId = sub2 (IT3090) narrows terms/cohorts/classes/sessionNos
+        //    while subjects STILL contains both IT3090 and IT3242 so teacher can switch
+        mockMvc.perform(get("/api/v1/attendance/sessions/filter-options")
+                        .param("subjectId", String.valueOf(sub2.getId()))
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subjects", hasSize(2)))
+                .andExpect(jsonPath("$.terms", contains("2025-2")))
+                .andExpect(jsonPath("$.cohorts", hasSize(1)))
+                .andExpect(jsonPath("$.cohorts[0].id").value(17))
+                .andExpect(jsonPath("$.classes", hasSize(1)))
+                .andExpect(jsonPath("$.classes[0].code").value("CNTT-K17A"))
+                .andExpect(jsonPath("$.sessionNos", contains(1, 3)));
+
+        // 4. Filtering by sessionNo = 1 narrows subjects/terms/cohorts/classes while keeping all valid sessionNos [1,2,3,4]
+        mockMvc.perform(get("/api/v1/attendance/sessions/filter-options")
+                        .param("sessionNo", "1")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subjects", hasSize(2)))
+                .andExpect(jsonPath("$.cohorts", hasSize(2)))
+                .andExpect(jsonPath("$.classes", hasSize(2)))
+                .andExpect(jsonPath("$.sessionNos", contains(1, 2, 3, 4)));
+
+        // 5. Filtering /sessions by subjectId + term + cohort + classId + sessionNo
+        mockMvc.perform(get("/api/v1/attendance/sessions")
+                        .param("subjectId", String.valueOf(sub1.getId()))
+                        .param("term", "2026-1")
+                        .param("cohort", "18")
+                        .param("classId", String.valueOf(courseSection.getClassId()))
+                        .param("sessionNo", "2")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].title").value("Java B2"));
+
+        // 6. Filtering /sessions by cohort = -1 (no cohort) returns only LOP-KHONG-KHOA session
+        mockMvc.perform(get("/api/v1/attendance/sessions")
+                        .param("cohort", "-1")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].title").value("Java NoCohort B4"));
+
+        // 7. Filtering /sessions by blank term is treated as unfiltered
+        mockMvc.perform(get("/api/v1/attendance/sessions")
+                        .param("term", "   ")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(5)));
+
+        // 8. Teacher with no sections gets empty filter options (no 500 error)
+        User teacherEmpty = userRepository.save(User.builder()
+                .username("gv_empty")
+                .passwordHash(passwordEncoder.encode("123456"))
+                .fullName("Giang Vien Empty")
+                .role("TEACHER")
+                .status("ACTIVE")
+                .mustChangePassword(false)
+                .build());
+        String tokenEmpty = jwtService.generateToken(teacherEmpty.getUsername(), teacherEmpty.getRole(), false);
+
+        mockMvc.perform(get("/api/v1/attendance/sessions/filter-options")
+                        .header("Authorization", "Bearer " + tokenEmpty))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subjects", hasSize(0)))
+                .andExpect(jsonPath("$.terms", hasSize(0)))
+                .andExpect(jsonPath("$.cohorts", hasSize(0)))
+                .andExpect(jsonPath("$.classes", hasSize(0)))
+                .andExpect(jsonPath("$.sessionNos", hasSize(0)));
+    }
 }

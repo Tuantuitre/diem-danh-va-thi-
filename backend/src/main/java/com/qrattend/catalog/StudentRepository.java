@@ -51,6 +51,11 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
     @Query("SELECT DISTINCT cs.id.classId FROM ClassStudent cs, Student s WHERE cs.id.studentId = s.id AND ((:cohort = -1 AND s.cohort IS NULL) OR CAST(s.cohort AS integer) = :cohort)")
     List<Long> findClassIdsByCohort(@Param("cohort") Integer cohort);
 
+    @Query("SELECT DISTINCT cs.id.classId, CAST(s.cohort AS integer) " +
+           "FROM ClassStudent cs, Student s " +
+           "WHERE cs.id.studentId = s.id AND cs.id.classId IN :classIds")
+    List<Object[]> findDistinctClassIdAndCohortByClassIdIn(@Param("classIds") java.util.Collection<Long> classIds);
+
     @Query("SELECT s FROM Student s WHERE s.id IN " +
            "(SELECT cs.id.studentId FROM ClassStudent cs WHERE cs.id.classId = :classId) " +
            "ORDER BY s.studentCode ASC")

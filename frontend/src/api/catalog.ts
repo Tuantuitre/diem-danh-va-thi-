@@ -124,6 +124,7 @@ export interface FilterOptions {
   cohorts?: FilterOption[];
   faculties?: FilterOption[];
   credits?: number[];
+  sessionNos?: number[];
 }
 
 export const catalogApi = {

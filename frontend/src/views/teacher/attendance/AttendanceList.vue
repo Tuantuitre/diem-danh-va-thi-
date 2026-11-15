@@ -10,6 +10,89 @@
     </PageHeader>
 
     <div class="content-body">
+      <!-- Bộ lọc đa chiều: môn học - học kỳ - khóa - lớp - buổi -->
+      <div class="filter-bar">
+        <el-select
+          v-model="filters.subjectId"
+          placeholder="Môn học"
+          clearable
+          filterable
+          style="width: 240px"
+          no-data-text="Không có môn học phù hợp"
+          @change="schedule"
+        >
+          <el-option
+            v-for="sub in options.subjects || []"
+            :key="sub.id"
+            :label="`${sub.name} (${sub.code})`"
+            :value="sub.id"
+          />
+        </el-select>
+        <el-select
+          v-model="filters.term"
+          placeholder="Học kỳ"
+          clearable
+          style="width: 210px"
+          no-data-text="Không có học kỳ phù hợp"
+          @change="schedule"
+        >
+          <el-option
+            v-for="t in options.terms || []"
+            :key="t"
+            :label="formatTerm(t)"
+            :value="t"
+          />
+        </el-select>
+        <el-select
+          v-model="filters.cohort"
+          placeholder="Khóa"
+          clearable
+          style="width: 150px"
+          no-data-text="Không có khóa phù hợp"
+          @change="schedule"
+        >
+          <el-option
+            v-for="co in options.cohorts || []"
+            :key="co.id"
+            :label="co.name"
+            :value="co.id"
+          />
+        </el-select>
+        <el-select
+          v-model="filters.classId"
+          placeholder="Lớp"
+          clearable
+          filterable
+          style="width: 210px"
+          no-data-text="Không có lớp phù hợp"
+          @change="schedule"
+        >
+          <el-option
+            v-for="c in options.classes || []"
+            :key="c.id"
+            :label="`${c.name} (${c.code})`"
+            :value="c.id"
+          />
+        </el-select>
+        <el-select
+          v-model="filters.sessionNo"
+          placeholder="Buổi"
+          clearable
+          filterable
+          style="width: 140px"
+          no-data-text="Không có buổi phù hợp"
+          @change="schedule"
+        >
+          <el-option
+            v-for="no in options.sessionNos || []"
+            :key="no"
+            :label="`Buổi ${no}`"
+            :value="no"
+          />
+        </el-select>
+        <el-button :disabled="!hasActiveFilter" @click="clearFilters">Xóa bộ lọc</el-button>
+      </div>
+
       <DataTable
         :total="filteredSessions.length"
         :itemsCount="filteredSessions.length"
@@ -280,17 +363,47 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { catalogApi, type CourseSectionItem } from '@/api/catalog';
 import { attendanceApi, type AttendanceSessionDto } from '@/api/attendance';
+import { useFacetFilters } from '@/composables/useFacetFilters';
 import { formatTerm } from '@/utils/term';
 import dayjs from 'dayjs';
 
 const route = useRoute();
 const router = useRouter();
 
-const loading = ref(false);
 const courseSections = ref<CourseSectionItem[]>([]);
 const sessions = ref<AttendanceSessionDto[]>([]);
 const searchKeyword = ref('');
 const statusFilter = ref('ALL');
+
+// Lọc đa chiều: môn học ↔ học kỳ ↔ khóa ↔ lớp ↔ buổi
+const { filters, options, loading, hasActiveFilter, refresh, schedule, clearFilters } = useFacetFilters<{
+  subjectId: number | undefined;
+  term: string | undefined;
+  cohort: number | undefined;
+  classId: number | undefined;
+  sessionNo: number | undefined;
+}>({
+  initial: {
+    subjectId: undefined,
+    term: undefined,
+    cohort: undefined,
+    classId: undefined,
+    sessionNo: undefined,
+  },
+  allowed: {
+    subjectId: (o) => o.subjects?.map((s) => s.id),
+    term: (o) => o.terms,
+    cohort: (o) => o.cohorts?.map((c) => c.id),
+    classId: (o) => o.classes?.map((c) => c.id),
+    sessionNo: (o) => o.sessionNos,
+  },
+  fetchOptions: async (f, signal) => (await attendanceApi.getFilterOptions(f, signal)).data,
+  fetchList: async (f, signal) => {
+    const res = await attendanceApi.getSessions(f, signal);
+    sessions.value = res.data;
+  },
+  onError: (err: any) => ElMessage.error(err.message || 'Lỗi khi tải danh sách buổi điểm danh'),
+});
 
 async function handleExportRowSession(row: AttendanceSessionDto, format: 'xlsx' | 'docx' | 'pdf') {
   try {
@@ -349,17 +462,8 @@ async function loadCourseSections() {
   }
 }
 
-async function loadSessions() {
-  loading.value = true;
-  try {
-    // Không truyền courseSectionId -> lấy buổi của mọi lớp học phần
-    const res = await attendanceApi.getSessions();
-    sessions.value = res.data;
-  } catch (err: any) {
-    ElMessage.error(err.message || 'Lỗi khi tải danh sách buổi điểm danh');
-  } finally {
-    loading.value = false;
-  }
+function loadSessions() {
+  return refresh();
 }
 
 function nextSessionNo(courseSectionId: number) {
@@ -378,13 +482,23 @@ function openCreateModal(courseSectionId?: number) {
     geoRadiusM: 20,
   };
   if (courseSectionId) {
-    handleSectionChange(courseSectionId);
+    void handleSectionChange(courseSectionId);
   }
   createModalVisible.value = true;
 }
 
-function handleSectionChange(csId: number) {
-  const no = nextSessionNo(csId);
+async function handleSectionChange(csId: number) {
+  let no = nextSessionNo(csId);
+  if (hasActiveFilter.value) {
+    try {
+      const res = await attendanceApi.getSessions({ courseSectionId: csId });
+      const nos = res.data.map((s) => s.sessionNo);
+      no = (nos.length > 0 ? Math.max(...nos) : 0) + 1;
+    } catch {
+      // fallback to local sessions
+    }
+  }
+  if (createForm.value.courseSectionId !== csId) return;
   createForm.value.sessionNo = no;
   createForm.value.title = `Buổi ${no}`;
   titleTouched.value = false;
@@ -525,6 +639,13 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
 }
 
 .filter-card {

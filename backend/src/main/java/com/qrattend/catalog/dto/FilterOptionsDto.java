@@ -30,4 +30,6 @@ public class FilterOptionsDto {
     private List<FilterOptionDto> faculties;
     /** Tín chỉ (dùng cho trang Môn học - S10). */
     private List<Integer> credits;
+    /** Số buổi điểm danh (dùng cho trang Điểm danh QR). */
+    private List<Integer> sessionNos;
 }

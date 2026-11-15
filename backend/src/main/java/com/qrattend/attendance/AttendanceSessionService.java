@@ -40,6 +40,7 @@ public class AttendanceSessionService {
     private final com.qrattend.activity.ActivityLogService activityLogService;
     private final com.qrattend.user.UserRepository userRepository;
     private final GeoService geoService;
+    private final CatalogFilterService catalogFilterService;
 
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -55,7 +56,27 @@ public class AttendanceSessionService {
      */
     @Transactional(readOnly = true)
     public List<AttendanceSessionDto> getSessions(Long courseSectionId, String status, Long teacherId) {
-        List<AttendanceSession> list;
+        return getSessions(courseSectionId, status, null, null, null, null, null, teacherId);
+    }
+
+    /**
+     * Danh sách buổi điểm danh kèm bộ lọc đa chiều: môn học - học kỳ - khóa - lớp - buổi.
+     */
+    @Transactional(readOnly = true)
+    public List<AttendanceSessionDto> getSessions(
+            Long courseSectionId,
+            String status,
+            Long subjectId,
+            String term,
+            Integer cohort,
+            Long classId,
+            Integer sessionNo,
+            Long teacherId
+    ) {
+        String cleanTerm = CatalogFilterService.blankToNull(term);
+        String cleanStatus = CatalogFilterService.blankToNull(status);
+        List<CourseSection> candidateSections;
+
         if (courseSectionId != null) {
             CourseSection cs = courseSectionRepository.findById(courseSectionId)
                     .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học phần có ID: " + courseSectionId));
@@ -63,16 +84,48 @@ public class AttendanceSessionService {
             if (!cs.getTeacherId().equals(teacherId)) {
                 throw new AppException(ErrorCode.FORBIDDEN, "Bạn không có quyền xem các buổi điểm danh của lớp học phần này");
             }
-            list = attendanceSessionRepository.findByCourseSectionIdAndStatus(courseSectionId, status);
+            candidateSections = List.of(cs);
         } else {
-            List<Long> csIds = courseSectionRepository.findByTeacherIdOrderByCreatedAtDesc(teacherId).stream()
-                    .map(CourseSection::getId)
+            candidateSections = courseSectionRepository.findByTeacherIdOrderByCreatedAtDesc(teacherId);
+        }
+
+        List<CourseSection> filteredSections = candidateSections.stream()
+                .filter(cs -> subjectId == null || Objects.equals(cs.getSubjectId(), subjectId))
+                .filter(cs -> cleanTerm == null || Objects.equals(cs.getTerm(), cleanTerm))
+                .filter(cs -> classId == null || Objects.equals(cs.getClassId(), classId))
+                .toList();
+
+        if (filteredSections.isEmpty()) {
+            return List.of();
+        }
+
+        if (cohort != null) {
+            Set<Long> cIds = filteredSections.stream().map(CourseSection::getClassId).collect(java.util.stream.Collectors.toSet());
+            Map<Long, ClassGroup> cMap = classGroupRepository.findAllById(cIds).stream()
+                    .collect(java.util.stream.Collectors.toMap(ClassGroup::getId, java.util.function.Function.identity()));
+            Map<Long, Set<Integer>> classCohorts = catalogFilterService.resolveClassCohorts(cIds, cMap);
+            filteredSections = filteredSections.stream()
+                    .filter(cs -> classCohorts.getOrDefault(cs.getClassId(), Set.of()).contains(cohort))
                     .toList();
-            if (csIds.isEmpty()) {
+            if (filteredSections.isEmpty()) {
                 return List.of();
             }
-            list = attendanceSessionRepository.findByCourseSectionIdsAndStatus(csIds, status);
         }
+
+        List<AttendanceSession> list;
+        if (courseSectionId != null) {
+            list = attendanceSessionRepository.findByCourseSectionIdAndStatus(courseSectionId, cleanStatus);
+        } else {
+            List<Long> csIds = filteredSections.stream().map(CourseSection::getId).toList();
+            list = attendanceSessionRepository.findByCourseSectionIdsAndStatus(csIds, cleanStatus);
+        }
+
+        if (sessionNo != null) {
+            list = list.stream()
+                    .filter(s -> Objects.equals(s.getSessionNo(), sessionNo))
+                    .toList();
+        }
+
         return list.stream()
                 .map(this::populateCounters)
                 .toList();

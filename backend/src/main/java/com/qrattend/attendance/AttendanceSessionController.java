@@ -3,8 +3,10 @@ package com.qrattend.attendance;
 import com.qrattend.attendance.dto.*;
 import com.qrattend.attendance.dto.PublicAttendanceDtos.AttendanceSummaryResponse;
 import com.qrattend.attendance.dto.PublicAttendanceDtos.SessionQrResponse;
+import com.qrattend.catalog.CatalogFilterService;
 import com.qrattend.catalog.CourseSection;
 import com.qrattend.catalog.CourseSectionRepository;
+import com.qrattend.catalog.dto.FilterOptionsDto;
 import com.qrattend.common.AppException;
 import com.qrattend.common.ErrorCode;
 import com.qrattend.security.CurrentUser;
@@ -27,14 +29,35 @@ public class AttendanceSessionController {
     private final AttendanceScoreService attendanceScoreService;
     private final GeoStatsService geoStatsService;
     private final CourseSectionRepository courseSectionRepository;
+    private final CatalogFilterService catalogFilterService;
 
     @GetMapping("/api/v1/attendance/sessions")
     public ResponseEntity<List<AttendanceSessionDto>> getSessions(
             @RequestParam(required = false) Long courseSectionId,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long subjectId,
+            @RequestParam(required = false) String term,
+            @RequestParam(required = false) Integer cohort,
+            @RequestParam(required = false) Long classId,
+            @RequestParam(required = false) Integer sessionNo,
             @AuthenticationPrincipal CurrentUser currentUser
     ) {
-        return ResponseEntity.ok(attendanceSessionService.getSessions(courseSectionId, status, currentUser.getId()));
+        return ResponseEntity.ok(attendanceSessionService.getSessions(
+                courseSectionId, status, subjectId, term, cohort, classId, sessionNo, currentUser.getId()));
+    }
+
+    /** Lựa chọn còn hợp lệ của các ô lọc Môn học / Học kỳ / Khóa / Lớp / Buổi cho trang Điểm danh QR. */
+    @GetMapping("/api/v1/attendance/sessions/filter-options")
+    public ResponseEntity<FilterOptionsDto> getFilterOptions(
+            @RequestParam(required = false) Long subjectId,
+            @RequestParam(required = false) String term,
+            @RequestParam(required = false) Integer cohort,
+            @RequestParam(required = false) Long classId,
+            @RequestParam(required = false) Integer sessionNo,
+            @AuthenticationPrincipal CurrentUser currentUser
+    ) {
+        return ResponseEntity.ok(catalogFilterService.attendanceSessionOptions(
+                currentUser.getId(), subjectId, term, cohort, classId, sessionNo));
     }
 
     @PostMapping("/api/v1/attendance/sessions")

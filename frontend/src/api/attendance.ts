@@ -1,4 +1,15 @@
 import { api } from './client';
+import type { FilterOptions } from './catalog';
+
+export interface AttendanceSessionFilterParams {
+  courseSectionId?: number;
+  status?: string;
+  subjectId?: number;
+  term?: string;
+  cohort?: number;
+  classId?: number;
+  sessionNo?: number;
+}
 
 export interface AttendanceSessionDto {
   id: number;
@@ -172,10 +183,14 @@ export interface CheckInResponse {
 
 export const attendanceApi = {
   // courseSectionId bỏ trống = tất cả buổi của mọi lớp học phần của giảng viên
-  getSessions: (courseSectionId?: number, status?: string) =>
-    api.get<AttendanceSessionDto[]>('/attendance/sessions', {
-      params: { courseSectionId: courseSectionId || undefined, status: status || undefined }
-    }),
+  getSessions: (params?: AttendanceSessionFilterParams, signal?: AbortSignal) =>
+    api.get<AttendanceSessionDto[]>('/attendance/sessions', { params, signal }),
+
+  getFilterOptions: (
+    params: Omit<AttendanceSessionFilterParams, 'courseSectionId' | 'status'>,
+    signal?: AbortSignal,
+  ) =>
+    api.get<FilterOptions>('/attendance/sessions/filter-options', { params, signal }),
 
   getSession: (id: number) =>
     api.get<AttendanceSessionDto>(`/attendance/sessions/${id}`),
