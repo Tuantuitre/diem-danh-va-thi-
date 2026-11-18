@@ -102,12 +102,12 @@
               </el-button>
             </div>
 
-            <!-- Geolocation Status Box (P1) -->
-            <div v-if="examInfo?.geoRequired" class="gps-status-card" :class="gpsCardClass">
+            <!-- Geolocation Status Box (P1) - Luôn hiển thị ô toạ độ GPS theo yêu cầu -->
+            <div class="gps-status-card" :class="gpsCardClass">
               <div class="gps-header">
                 <div class="gps-title">
                   <el-icon class="gps-icon" :class="{ 'is-loading': isLocating }"><LocationFilled /></el-icon>
-                  <span>Xác thực vị trí phòng thi</span>
+                  <span>Xác thực vị trí phòng thi <span class="gps-req-badge">{{ examInfo?.geoRequired ? '(Bắt buộc)' : '(Tuỳ chọn)' }}</span></span>
                 </div>
                 <el-button
                   :type="lat ? 'success' : 'primary'"
@@ -123,9 +123,9 @@
               <div class="gps-body">
                 <div class="gps-badge" :class="gpsBadgeClass">{{ gpsStatusText }}</div>
                 <div class="gps-details">
-                  <span v-if="accuracyM !== null">Sai số GPS: <strong>±{{ accuracyM }}m</strong> (chuẩn ≤ 30m; Bán kính: {{ examInfo?.geoRadiusM || 50 }}m)</span>
+                  <span v-if="accuracyM !== null">Toạ độ: <strong>{{ lat?.toFixed(5) }}, {{ lng?.toFixed(5) }}</strong> (Sai số: ±{{ accuracyM }}m{{ examInfo?.geoRequired ? '; chuẩn ≤ 30m; Bán kính: ' + (examInfo?.geoRadiusM || 50) + 'm' : '' }})</span>
                   <span v-else-if="geoErrorMessage" class="text-danger-sub">{{ geoErrorMessage }}</span>
-                  <span v-else>Vui lòng bấm nút <strong>"Lấy vị trí GPS ngay"</strong> và cho phép trình duyệt truy cập vị trí.</span>
+                  <span v-else>Vui lòng bấm nút <strong>"📍 Lấy vị trí GPS ngay"</strong> và cho phép trình duyệt truy cập vị trí.</span>
                 </div>
               </div>
             </div>
@@ -801,8 +801,12 @@ const terminationModal = ref<TerminationInfo>({
 let terminationRedirectTimer: any = null;
 
 const isTaking = computed(() => currentStep.value === 'taking');
-const activeAttemptToken = computed(() => sessionStorage.getItem('attemptToken') || '');
+const attemptTokenState = ref(sessionStorage.getItem('attemptToken') || '');
+const activeAttemptToken = computed(() => attemptTokenState.value || sessionStorage.getItem('attemptToken') || '');
 const activeAttemptId = computed(() => attemptInfo.value?.id);
+
+// S5: Lưu các messageId đã xác nhận để tránh cảnh báo nảy đúp lần 2 khi nhận lại từ Heartbeat/WS
+const acknowledgedMessageIds = new Set<number>();
 
 const {
   pendingCount: pendingOutboxCount,
@@ -830,10 +834,12 @@ const { showFullscreenPrompt, requestFullscreen, logAction } = useExamGuard({
 });
 
 async function handleAcknowledgeWarning() {
+  const msgId = currentWarningMessage.value?.messageId;
   warningModalVisible.value = false;
-  if (currentWarningMessage.value?.messageId) {
+  if (msgId) {
+    acknowledgedMessageIds.add(msgId);
     try {
-      await ackMessage(currentWarningMessage.value.messageId);
+      await ackMessage(msgId, activeAttemptToken.value || undefined);
     } catch (e) {
       console.warn('ackMessage error:', e);
     }
@@ -858,11 +864,19 @@ function handleSocketEvent(event: ExamSocketEnvelope) {
   if (event.type === 'ENTRY_APPROVED') {
     ElMessage.success('Giảng viên đã cho phép bạn vào phòng thi!');
     if (attemptInfo.value) {
+      if (attemptInfo.value.status !== 'JOINED' && !isRecheckingFace.value) {
+        showLobbyFaceDialog.value = false;
+        lobbyFaceImage.value = undefined;
+      }
       attemptInfo.value.status = 'JOINED';
     }
   } else if (event.type === 'ENTRY_DENIED') {
     ElMessage.error('Giám thị đã từ chối yêu cầu vào thi.');
     if (attemptInfo.value) {
+      if (attemptInfo.value.status !== 'DENIED' && !isRecheckingFace.value) {
+        showLobbyFaceDialog.value = false;
+        lobbyFaceImage.value = undefined;
+      }
       attemptInfo.value.status = 'DENIED';
     }
   } else if (event.type === 'EXAM_STARTED') {
@@ -890,9 +904,20 @@ function handleSocketEvent(event: ExamSocketEnvelope) {
     }
     handleExamTermination(reason, actor);
   } else if (event.type === 'WARNING') {
+    const msgId = event.data?.messageId;
+    if (msgId && acknowledgedMessageIds.has(msgId)) {
+      return; // Đã xác nhận trước đó, tránh nảy đúp
+    }
+    const msgText = event.data?.message || 'Giảng viên hoặc hệ thống đã gửi cảnh báo vi phạm tới bạn.';
+    if (warningModalVisible.value && currentWarningMessage.value) {
+      if (msgId && !currentWarningMessage.value.messageId) {
+        currentWarningMessage.value.messageId = msgId;
+      }
+      return;
+    }
     currentWarningMessage.value = {
-      messageId: event.data?.messageId,
-      message: event.data?.message || 'Giảng viên hoặc hệ thống đã gửi cảnh báo vi phạm tới bạn.',
+      messageId: msgId,
+      message: msgText,
       violationCount: event.data?.violationCount,
       title: 'Cảnh báo từ Giám thị / Hệ thống'
     };
@@ -904,6 +929,7 @@ function handleSocketEvent(event: ExamSocketEnvelope) {
     ElMessage.info('Giảng viên đã thiết lập lại lượt thi của bạn. Vui lòng quét vị trí GPS, khuôn mặt và gửi yêu cầu vào phòng thi lại.');
     stopLobbyPolling();
     sessionStorage.removeItem('attemptToken');
+    attemptTokenState.value = '';
     localStorage.removeItem(`qr_exam_attempt_token_${joinToken.value}`);
     attemptInfo.value = null;
     currentStep.value = 'join';
@@ -987,6 +1013,7 @@ const holdReasonText = computed(() => {
 
 function examFaceTagType(status?: string, fallback: 'warning' | 'danger' = 'warning'): 'success' | 'info' | 'warning' | 'danger' {
   if (status === 'ENROLLED' || status === 'VERIFIED') return 'success';
+  if (status === 'MISMATCH') return 'danger';
   if (status === 'UNAVAILABLE' || status === 'EXEMPT') return 'info';
   return fallback;
 }
@@ -995,6 +1022,8 @@ function examFaceTagText(status?: string, fallbackText = 'Chưa nhận diện đ
   switch (status) {
     case 'ENROLLED': return 'Đã đăng ký mẫu mặt';
     case 'VERIFIED': return 'Đã khớp khuôn mặt';
+    case 'MISMATCH': return 'Khuôn mặt không khớp';
+    case 'MISSING': return 'Chưa nhận diện được mặt';
     case 'UNAVAILABLE': return 'Nhận diện tạm ngưng';
     case 'EXEMPT': return 'Được miễn quét mặt';
     default: return fallbackText;
@@ -1050,6 +1079,7 @@ async function handleJoin() {
     });
 
     sessionStorage.setItem('attemptToken', res.attemptToken);
+    attemptTokenState.value = res.attemptToken;
     localStorage.setItem(`qr_exam_attempt_token_${joinToken.value}`, res.attemptToken);
     attemptInfo.value = res.attempt;
     if (res.attempt?.serverNow) {
@@ -1104,12 +1134,31 @@ async function handleLobbyFaceRecheck() {
     ElMessage.warning('Vui lòng chụp ảnh khuôn mặt trước khi gửi cập nhật');
     return;
   }
+  const token = activeAttemptToken.value || undefined;
   isRecheckingFace.value = true;
   try {
-    const res = await faceRecheck({
+    const submitOnce = () => faceRecheck({
       faceImage: lobbyFaceImage.value,
       captureNonce: examInfo.value?.captureNonce,
-    });
+    }, token);
+
+    let res;
+    try {
+      res = await submitOnce();
+    } catch (firstErr: any) {
+      const s = firstErr?.status;
+      if (s === 530 || s === 502 || s === 504) {
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        res = await submitOnce();
+      } else {
+        throw firstErr;
+      }
+    }
+
+    if (res.nextCaptureNonce && examInfo.value) {
+      examInfo.value.captureNonce = res.nextCaptureNonce;
+    }
+
     if (res.attempt) {
       attemptInfo.value = res.attempt;
       routeToStep(res.attempt.status);
@@ -1120,27 +1169,48 @@ async function handleLobbyFaceRecheck() {
         routeToStep(res.status);
       }
     }
+
     if (res.faceStatus === 'ENROLLED') {
       ElMessage.success({
         message: 'Đăng ký khuôn mặt lần đầu thành công! Dữ liệu khuôn mặt đã được cập nhật.',
         duration: 5000,
       });
-    } else if (res.faceStatus === 'VERIFIED') {
+      lobbyFaceImage.value = undefined;
+      showLobbyFaceDialog.value = false;
+    } else if (res.faceStatus === 'VERIFIED' || res.faceStatus === 'EXEMPT') {
       ElMessage.success('Xác thực khuôn mặt thành công! Dữ liệu đã khớp.');
+      lobbyFaceImage.value = undefined;
+      showLobbyFaceDialog.value = false;
     } else if (res.faceStatus === 'UNAVAILABLE') {
       ElMessage.warning({
-        message: 'Hệ thống nhận diện khuôn mặt đang tạm ngưng. Ảnh đã được lưu để giảng viên duyệt thủ công.',
+        message: 'Hệ thống nhận diện khuôn mặt đang tạm ngưng. Ảnh đã được ghi nhận để giảng viên duyệt thủ công.',
         duration: 5000,
       });
+      lobbyFaceImage.value = undefined;
+      showLobbyFaceDialog.value = false;
     } else if (res.faceStatus === 'MISSING') {
-      ElMessage.warning('Chưa nhận diện được khuôn mặt rõ ràng. Vui lòng chụp lại.');
+      ElMessage.warning('Chưa nhận diện được khuôn mặt rõ ràng. Vui lòng chụp lại chính diện.');
+      lobbyFaceImage.value = undefined;
+      showLobbyFaceDialog.value = true;
     } else if (res.faceStatus === 'MISMATCH') {
-      ElMessage.error('Khuôn mặt không khớp với mẫu đã đăng ký! Vui lòng thử lại hoặc liên hệ giám thị.');
+      ElMessage.error('Khuôn mặt không khớp với mẫu đã đăng ký! Vui lòng chụp lại rõ mặt hoặc liên hệ giám thị.');
+      lobbyFaceImage.value = undefined;
+      showLobbyFaceDialog.value = true;
+    } else {
+      lobbyFaceImage.value = undefined;
+      showLobbyFaceDialog.value = false;
     }
-    lobbyFaceImage.value = undefined;
-    showLobbyFaceDialog.value = false;
   } catch (err: any) {
-    ElMessage.error(describeError(err, 'Cập nhật khuôn mặt').formatted);
+    const s = err?.status;
+    if (s === 530 || s === 502 || s === 504 || err?.code === 'NETWORK_ERROR' || err?.code === 'TIMEOUT') {
+      const detail = s ? `HTTP ${s}` : (err?.code || 'NETWORK_ERROR');
+      ElMessage.error({
+        message: `[Cập nhật khuôn mặt] Đường truyền tới máy chủ tạm thời gián đoạn (${detail}). Ảnh vừa chụp vẫn được giữ nguyên — bạn hãy bấm "Gửi cập nhật khuôn mặt" lại ngay.`,
+        duration: 6000,
+      });
+    } else {
+      ElMessage.error(describeError(err, 'Cập nhật khuôn mặt').formatted);
+    }
   } finally {
     isRecheckingFace.value = false;
   }
@@ -1154,7 +1224,7 @@ async function handleRetryLocation() {
       lat: geo.lat ?? lat.value,
       lng: geo.lng ?? lng.value,
       accuracyM: geo.accuracyM ?? accuracyM.value ?? undefined,
-    });
+    }, activeAttemptToken.value || undefined);
     attemptInfo.value = res;
     if (res.status === 'JOINED') {
       ElMessage.success('Xác minh vị trí thành công! Đã vào phòng thi.');
@@ -1186,6 +1256,7 @@ function routeToStep(status: string) {
 function handleRequestReEntry() {
   stopLobbyPolling();
   sessionStorage.removeItem('attemptToken');
+  attemptTokenState.value = '';
   localStorage.removeItem(`qr_exam_attempt_token_${joinToken.value}`);
   attemptInfo.value = null;
   currentStep.value = 'join';
@@ -1210,7 +1281,12 @@ function stopLobbyPolling() {
 
 async function fetchAttempt() {
   try {
-    const data = await getMyAttempt();
+    const prevStatus = attemptInfo.value?.status;
+    const data = await getMyAttempt(activeAttemptToken.value || undefined);
+    if (prevStatus && data.status !== prevStatus && !isRecheckingFace.value) {
+      showLobbyFaceDialog.value = false;
+      lobbyFaceImage.value = undefined;
+    }
     attemptInfo.value = data;
     if (data.status === 'IN_PROGRESS') {
       stopLobbyPolling();
@@ -1226,6 +1302,7 @@ async function fetchAttempt() {
     if (err?.status === 401 || err?.response?.status === 401 || err?.status === 404 || err?.response?.status === 404) {
       stopLobbyPolling();
       sessionStorage.removeItem('attemptToken');
+      attemptTokenState.value = '';
       localStorage.removeItem(`qr_exam_attempt_token_${joinToken.value}`);
       attemptInfo.value = null;
       currentStep.value = 'join';
@@ -1266,21 +1343,30 @@ function setupTaking() {
   if (heartbeatInterval) clearInterval(heartbeatInterval);
   heartbeatInterval = setInterval(async () => {
     try {
-      const hb = (await heartbeatAttempt()) as any;
+      const hb = (await heartbeatAttempt(activeAttemptToken.value || undefined)) as any;
       if (hb?.serverNow) {
         calibrateFromServerNow(hb.serverNow);
       }
       if (hb?.expiresAt && attemptInfo.value) {
         attemptInfo.value.expiresAt = hb.expiresAt;
       }
-      // P3: Nhận tin nhắn cảnh báo từ GV qua kênh dự phòng Heartbeat nếu WS rớt
-      if (hb?.pendingMessage && !warningModalVisible.value) {
-        currentWarningMessage.value = {
-          messageId: hb.pendingMessage.id,
-          message: hb.pendingMessage.message || 'Giảng viên đã gửi cảnh báo vi phạm tới bạn.',
-          title: 'Cảnh báo từ Giám thị phòng thi'
-        };
-        warningModalVisible.value = true;
+      // P3: Nhận tin nhắn cảnh báo từ GV qua kênh dự phòng Heartbeat nếu WS rớt (chống trùng lặp)
+      if (hb?.pendingMessage) {
+        const pId = hb.pendingMessage.id;
+        if (!acknowledgedMessageIds.has(pId)) {
+          if (warningModalVisible.value && currentWarningMessage.value) {
+            if (!currentWarningMessage.value.messageId) {
+              currentWarningMessage.value.messageId = pId;
+            }
+          } else {
+            currentWarningMessage.value = {
+              messageId: pId,
+              message: hb.pendingMessage.message || 'Giảng viên đã gửi cảnh báo vi phạm tới bạn.',
+              title: 'Cảnh báo từ Giám thị phòng thi'
+            };
+            warningModalVisible.value = true;
+          }
+        }
       }
       // P5: Khi bài thi đã được server chuyển sang SUBMITTED (GV ép nộp / hết giờ)
       if (hb?.status === 'SUBMITTED' && currentStep.value === 'taking') {
@@ -1417,7 +1503,7 @@ async function doSubmit(reason = 'MANUAL') {
   try {
     await flushAllPending();
     const allAnswers = buildAllAnswersPayload();
-    const res = await submitExam({ reason, answers: allAnswers });
+    const res = await submitExam({ reason, answers: allAnswers }, activeAttemptToken.value || undefined);
 
     // S5.1: CHỈ dừng timer / heartbeat / outbox SAU KHI nhận response thành công từ POST /submit
     if (timerInterval) clearInterval(timerInterval);
@@ -1447,7 +1533,7 @@ async function doSubmit(reason = 'MANUAL') {
 
     // P5: Nếu bài thi thực tế đã SUBMITTED trên server (hoặc đang trong luồng termination / force-submit)
     try {
-      const hb = (await heartbeatAttempt()) as any;
+      const hb = (await heartbeatAttempt(activeAttemptToken.value || undefined)) as any;
       if (hb?.status === 'SUBMITTED') {
         if (timerInterval) clearInterval(timerInterval);
         if (heartbeatInterval) clearInterval(heartbeatInterval);
@@ -1646,18 +1732,23 @@ onMounted(async () => {
       calibrateFromServerNow(info.serverNow);
     }
 
-    // Check if student already has a session token in sessionStorage or localStorage
+    // Check if student already has a session token in localStorage (per exam) or sessionStorage
     const storageKey = `qr_exam_attempt_token_${joinToken.value}`;
-    const existingToken = sessionStorage.getItem('attemptToken') || localStorage.getItem(storageKey);
+    const existingToken = localStorage.getItem(storageKey) || sessionStorage.getItem('attemptToken');
     if (existingToken) {
       sessionStorage.setItem('attemptToken', existingToken);
+      attemptTokenState.value = existingToken;
       try {
-        const attempt = await getMyAttempt();
+        const attempt = await getMyAttempt(existingToken);
+        if (attempt.examId && info.id && attempt.examId !== info.id) {
+          throw new Error('Attempt token belongs to another exam');
+        }
         attemptInfo.value = attempt;
         connectSocket(examInfo.value?.id, existingToken);
         routeToStep(attempt.status);
       } catch (e) {
         sessionStorage.removeItem('attemptToken');
+        attemptTokenState.value = '';
         localStorage.removeItem(storageKey);
         attemptInfo.value = null;
         currentStep.value = 'join';
@@ -1927,6 +2018,12 @@ onUnmounted(() => {
       display: flex;
       align-items: center;
       gap: 6px;
+
+      .gps-req-badge {
+        font-size: 11px;
+        font-weight: normal;
+        color: #64748b;
+      }
     }
   }
 

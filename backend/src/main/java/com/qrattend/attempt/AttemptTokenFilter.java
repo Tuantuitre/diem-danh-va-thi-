@@ -56,6 +56,18 @@ public class AttemptTokenFilter extends OncePerRequestFilter {
         String tokenHash = HashUtil.sha256Hex(rawToken.trim());
         Optional<ExamAttempt> attemptOpt = examAttemptRepository.findByTokenHash(tokenHash);
         if (attemptOpt.isEmpty()) {
+            for (int i = 0; i < 3; i++) {
+                try {
+                    Thread.sleep(30);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                attemptOpt = examAttemptRepository.findByTokenHash(tokenHash);
+                if (attemptOpt.isPresent()) break;
+            }
+        }
+        if (attemptOpt.isEmpty()) {
             writeErrorResponse(response, HttpServletResponse.SC_UNAUTHORIZED, ErrorCode.UNAUTHORIZED,
                     "Phiên làm bài không tồn tại hoặc token không hợp lệ");
             return;

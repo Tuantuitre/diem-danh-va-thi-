@@ -141,6 +141,11 @@ public class ExamRealtimePublisher {
         sendTopic("/topic/exam/" + examId + "/monitor", "DEVICE_ALERT", alertData);
     }
 
+    public void publishFaceAlert(Long examId, Object alertData) {
+        sendTopic("/topic/exam/" + examId + "/monitor", "FACE_ALERT", alertData);
+        sendTopic("/topic/exam/" + examId + "/lobby", "FACE_ALERT", alertData);
+    }
+
     // --- Private Student Messages ---
 
     public void sendEntryApproved(Long attemptId) {
@@ -152,7 +157,23 @@ public class ExamRealtimePublisher {
     }
 
     public void sendWarning(Long attemptId, String message) {
-        sendToAttempt(attemptId, "WARNING", Map.of("message", message));
+        sendWarning(attemptId, null, message, null);
+    }
+
+    public void sendWarning(Long attemptId, Long messageId, String message) {
+        sendWarning(attemptId, messageId, message, null);
+    }
+
+    public void sendWarning(Long attemptId, Long messageId, String message, Integer violationCount) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("message", message);
+        if (messageId != null) {
+            data.put("messageId", messageId);
+        }
+        if (violationCount != null) {
+            data.put("violationCount", violationCount);
+        }
+        sendToAttempt(attemptId, "WARNING", data);
     }
 
     public void sendForceSubmit(Long attemptId, String reason) {

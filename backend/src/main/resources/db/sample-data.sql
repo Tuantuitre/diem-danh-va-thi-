@@ -311,7 +311,7 @@ INSERT INTO exam (
   course_section_id, title, description, type, status, duration_minutes, max_score,
   join_token, join_code, allow_manual_code, room_label, shuffle_questions, shuffle_options,
   answers_hidden, show_score_immediately, require_fullscreen, max_violations, auto_submit_on_max,
-  geo_required, created_by
+  geo_required, geo_lat, geo_lng, geo_radius_m, geo_max_accuracy_m, created_by
 )
 SELECT cs.id,
   'Đề thi thử Lập trình hướng đối tượng (BẢN NHÁP - DRAFT)',
@@ -319,10 +319,10 @@ SELECT cs.id,
   'MCQ', 'DRAFT', 30, 10.00,
   'exam-draft-test-token-789', '112233', 1, 'Phòng Lab 301', 1, 1,
   1, 1, 1, 3, 0,
-  0, cs.teacher_id
+  1, 10.776900, 106.700900, 50, 40, cs.teacher_id
 FROM course_section cs
 WHERE cs.term = '2026-2027-K1-D1' AND cs.teacher_id = (SELECT id FROM users WHERE username = 'gv01')
-ON DUPLICATE KEY UPDATE status = 'DRAFT', join_token = VALUES(join_token);
+ON DUPLICATE KEY UPDATE status = 'DRAFT', join_token = VALUES(join_token), geo_required = 1, geo_lat = 10.776900, geo_lng = 106.700900, geo_radius_m = 50, geo_max_accuracy_m = 40;
 
 -- =====================================================================
 -- 9) Câu hỏi & Đáp án cho các đề thi

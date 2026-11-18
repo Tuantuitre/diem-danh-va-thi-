@@ -3,7 +3,7 @@ import { Client } from '@stomp/stompjs';
 import SockJS from 'sockjs-client';
 
 export interface SocketEventEnvelope {
-  type: 'SESSION_STATE' | 'RECORD_CREATED' | 'RECORD_UPDATED' | 'RECORD_DELETED' | 'COUNTERS';
+  type: 'SESSION_STATE' | 'RECORD_CREATED' | 'RECORD_UPDATED' | 'RECORD_DELETED' | 'COUNTERS' | 'FACE_ALERT' | 'DEVICE_ALERT' | 'ROSTER_CHANGED';
   ts: string;
   data: any;
 }

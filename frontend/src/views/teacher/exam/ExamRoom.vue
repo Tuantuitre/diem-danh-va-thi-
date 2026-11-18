@@ -51,7 +51,20 @@
           </el-button>
         </template>
 
-        <el-button plain @click="showQrModal = true">
+        <el-button
+          v-if="exam?.status === 'ENDED' || exam?.status === 'GRADING' || exam?.status === 'FINALIZED'"
+          type="primary"
+          @click="$router.push(`/exams/${examId}/grading`)"
+        >
+          <el-icon><EditPen /></el-icon>
+          {{ exam?.status === 'FINALIZED' ? 'Xem bảng điểm' : 'Chấm điểm bài thi' }}
+        </el-button>
+
+        <el-button
+          v-if="exam?.status === 'PUBLISHED' || exam?.status === 'RUNNING'"
+          plain
+          @click="showQrModal = true"
+        >
           <el-icon><FullScreen /></el-icon> Chiếu QR
         </el-button>
       </template>
@@ -484,7 +497,7 @@ import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus';
 import {
   VideoPlay, SwitchButton, Timer, ArrowDown, FullScreen, Refresh, CopyDocument,
-  WarningFilled, Warning, InfoFilled
+  WarningFilled, Warning, InfoFilled, EditPen
 } from '@element-plus/icons-vue';
 import QRCode from 'qrcode';
 import dayjs from 'dayjs';
@@ -535,8 +548,8 @@ const showExtendDialog = ref(false);
 const extendMinutesValue = ref(10);
 
 // Socket setup
-const { isConnected } = useExamSocket({
-  examId: examId.value,
+const { isConnected, connect: connectSocket, disconnect: disconnectSocket } = useExamSocket({
+  examId: () => examId.value,
   role: 'TEACHER',
   onEvent: handleSocketEvent
 });
@@ -601,22 +614,24 @@ function handleSocketEvent(event: ExamSocketEnvelope) {
       students.value[idx] = { ...students.value[idx], ...student };
     }
   } else if (event.type === 'EVENT') {
-    // S3: Nhận mọi sự kiện mềm/INFO/NETWORK/CLIENT_ERROR từ sinh viên
+    // S3: Nhận mọi sự kiện mềm/INFO/NETWORK/CLIENT_ERROR từ sinh viên (sự kiện counted=true sẽ được VIOLATION xử lý tránh trùng lặp)
     const ev = event.data as any;
     if (ev) {
-      recentEvents.value.unshift({
-        id: Date.now(),
-        examId: examId.value,
-        attemptId: ev.attemptId,
-        studentCode: ev.studentCode,
-        fullName: ev.fullName,
-        type: ev.type,
-        severity: ev.severity || 'INFO',
-        counted: Boolean(ev.counted),
-        meta: ev.meta,
-        serverTs: ev.serverTs || new Date().toISOString()
-      });
-      if (recentEvents.value.length > 50) recentEvents.value.pop();
+      if (!ev.counted) {
+        recentEvents.value.unshift({
+          id: Date.now(),
+          examId: examId.value,
+          attemptId: ev.attemptId,
+          studentCode: ev.studentCode,
+          fullName: ev.fullName,
+          type: ev.type,
+          severity: ev.severity || 'INFO',
+          counted: false,
+          meta: ev.meta,
+          serverTs: ev.serverTs || new Date().toISOString()
+        });
+        if (recentEvents.value.length > 50) recentEvents.value.pop();
+      }
 
       if (ev.severity === 'ERROR' || ev.type === 'SUBMIT_FAILED' || ev.type === 'CLIENT_ERROR') {
         ElNotification({
@@ -654,6 +669,26 @@ function handleSocketEvent(event: ExamSocketEnvelope) {
         message: `${v.fullName} vi phạm: ${getEventLabel(v.type)} (Lần ${v.violationCount}/${v.maxViolations})`,
         type: 'warning',
         duration: 4000
+      });
+    }
+  } else if (event.type === 'FACE_ALERT') {
+    const data = event.data as any;
+    if (data) {
+      ElNotification({
+        title: `Cảnh báo khuôn mặt: ${data.studentCode || ''}`,
+        message: data.message || `Thí sinh ${data.fullName || ''} xác thực khuôn mặt không khớp!`,
+        type: 'error',
+        duration: 6000
+      });
+    }
+  } else if (event.type === 'DEVICE_ALERT') {
+    const data = event.data as any;
+    if (data) {
+      ElNotification({
+        title: `Cảnh báo thiết bị: ${data.studentCode || ''}`,
+        message: data.message || `Thí sinh ${data.fullName || ''} có cảnh báo về thiết bị`,
+        type: 'warning',
+        duration: 5000
       });
     }
   } else if (event.type === 'EXAM_STARTED') {
@@ -1090,13 +1125,24 @@ async function pollMonitoringSnapshot() {
   }
 }
 
+watch(examId, (newId) => {
+  if (newId) {
+    loadData();
+    connectSocket(newId);
+  }
+});
+
 onMounted(() => {
   loadData();
+  if (examId.value) {
+    connectSocket(examId.value);
+  }
   // P4: Tự động cập nhật 3s một lần (không cần reload trang)
   autoPollTimer = setInterval(pollMonitoringSnapshot, 3000);
 });
 
 onUnmounted(() => {
+  disconnectSocket();
   if (wsDisconnectTimer) clearTimeout(wsDisconnectTimer);
   if (fallbackPollingTimer) clearInterval(fallbackPollingTimer);
   if (autoPollTimer) clearInterval(autoPollTimer);

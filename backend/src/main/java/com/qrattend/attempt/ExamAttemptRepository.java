@@ -21,7 +21,8 @@ public interface ExamAttemptRepository extends JpaRepository<ExamAttempt, Long> 
     @Query("SELECT a FROM ExamAttempt a WHERE a.id = :id")
     Optional<ExamAttempt> findByIdForUpdate(@Param("id") Long id);
 
-    Optional<ExamAttempt> findByTokenHash(String tokenHash);
+    @Query(value = "SELECT * FROM exam_attempt WHERE token_hash = :tokenHash LIMIT 1", nativeQuery = true)
+    Optional<ExamAttempt> findByTokenHash(@Param("tokenHash") String tokenHash);
 
     Optional<ExamAttempt> findByExamIdAndLookupCode(Long examId, String lookupCode);
 

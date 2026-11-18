@@ -197,7 +197,7 @@ export async function faceRecheck(
   const res = await api.post<{ faceStatus: string; status?: string; attempt?: AttemptInfoDto; nextCaptureNonce?: string }>(
     '/public/attempts/me/face-recheck',
     data,
-    { headers }
+    { headers, timeout: 25000 }
   );
   return res.data;
 }

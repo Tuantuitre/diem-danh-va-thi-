@@ -232,6 +232,14 @@ public class ExamAttemptService {
                     existing.setFaceStatus(faceOut.faceStatus());
                     if ("MISMATCH".equals(faceOut.faceStatus())) {
                         existing.setStatus("HOLD");
+                        realtimePublisher.publishFaceAlert(exam.getId(), Map.of(
+                                "attemptId", existing.getId(),
+                                "studentCode", studentCode,
+                                "fullName", existing.getFullName(),
+                                "alertType", "FACE_MISMATCH",
+                                "message", "Thí sinh " + studentCode + " (" + existing.getFullName() + ") xác thực khuôn mặt KHÔNG KHỚP với mẫu ban đầu",
+                                "serverTs", TimeUtil.formatIso(TimeUtil.now())
+                        ));
                     } else if ("OK".equals(existing.getGeoFlag()) || Boolean.FALSE.equals(exam.getGeoRequired())) {
                         existing.setStatus("JOINED");
                         realtimePublisher.sendEntryApproved(existing.getId());
@@ -355,6 +363,14 @@ public class ExamAttemptService {
         attempt.setFaceStatus(faceOut.faceStatus());
         if ("MISMATCH".equals(faceOut.faceStatus())) {
             attempt.setStatus("HOLD");
+            realtimePublisher.publishFaceAlert(exam.getId(), Map.of(
+                    "attemptId", attempt.getId(),
+                    "studentCode", studentCode,
+                    "fullName", fullName,
+                    "alertType", "FACE_MISMATCH",
+                    "message", "Thí sinh " + studentCode + " (" + fullName + ") xác thực khuôn mặt KHÔNG KHỚP với mẫu ban đầu",
+                    "serverTs", TimeUtil.formatIso(TimeUtil.now())
+            ));
         }
 
         StudentDeviceService.DeviceDecision devDecision = studentDeviceService.evaluateAndRecordDevice(
@@ -432,46 +448,99 @@ public class ExamAttemptService {
         return toInfoDto(attempt, exam, false);
     }
 
-    @Transactional
     public AttemptInfoDto recheckFaceInLobby(ExamAttempt attempt, String faceImage, String captureNonce) {
-        attempt = examAttemptRepository.findByIdForUpdate(attempt.getId()).orElse(attempt);
-        Exam exam = examRepository.findByIdAndDeletedAtIsNull(attempt.getExamId())
+        if (attempt == null) {
+            throw new AppException(ErrorCode.UNAUTHORIZED, "Phiên làm bài không hợp lệ hoặc đã hết hạn");
+        }
+        if (faceImage == null || faceImage.isBlank()) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Vui lòng chụp ảnh khuôn mặt trước khi gửi cập nhật");
+        }
+
+        Long attemptId = attempt.getId();
+        ExamAttempt current = examAttemptRepository.findById(attemptId)
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi"));
+        validateLobbyFaceRecheckAllowed(current.getStatus());
+
+        Exam exam = examRepository.findByIdAndDeletedAtIsNull(current.getExamId())
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
 
-        Long csId = exam.getCourseSectionId();
+        // Gọi face-service bên ngoài transaction/FOR UPDATE để tránh giữ lock DB khi chờ HTTP
         FaceService.FaceVerificationOutcome outcome = faceService.verifyAndRecordForExam(
-                attempt.getId(),
-                attempt.getStudentCode(),
-                csId,
+                current.getId(),
+                current.getStudentCode(),
+                exam.getCourseSectionId(),
                 faceImage,
                 captureNonce,
-                false
+                true
         );
 
-        attempt.setFaceStatus(outcome.faceStatus());
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        return TxRetry.execute(() -> tx.execute(txStatus -> {
+            ExamAttempt locked = examAttemptRepository.findByIdForUpdate(attemptId)
+                    .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi"));
+            validateLobbyFaceRecheckAllowed(locked.getStatus());
 
-        if ("HOLD".equals(attempt.getStatus())) {
-            boolean faceOk = "ENROLLED".equals(outcome.faceStatus()) || "VERIFIED".equals(outcome.faceStatus()) || "EXEMPT".equals(outcome.faceStatus());
-            boolean geoOk = "OK".equals(attempt.getGeoFlag()) || Boolean.FALSE.equals(exam.getGeoRequired());
-            if (faceOk && geoOk) {
-                attempt.setStatus("JOINED");
-                realtimePublisher.sendEntryApproved(attempt.getId());
+            Exam freshExam = examRepository.findByIdAndDeletedAtIsNull(locked.getExamId())
+                    .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
+
+            locked.setFaceStatus(outcome.faceStatus());
+
+            if ("HOLD".equals(locked.getStatus())) {
+                boolean faceOk = "ENROLLED".equals(outcome.faceStatus())
+                        || "VERIFIED".equals(outcome.faceStatus())
+                        || "EXEMPT".equals(outcome.faceStatus());
+                boolean geoOk = "OK".equals(locked.getGeoFlag())
+                        || Boolean.FALSE.equals(freshExam.getGeoRequired())
+                        || Boolean.TRUE.equals(locked.getGeoOverride());
+                if (faceOk && geoOk) {
+                    locked.setStatus("JOINED");
+                    realtimePublisher.sendEntryApproved(locked.getId());
+                }
+            } else if ("JOINED".equals(locked.getStatus()) && "MISMATCH".equals(outcome.faceStatus())) {
+                locked.setStatus("HOLD");
+                realtimePublisher.publishFaceAlert(freshExam.getId(), Map.of(
+                        "attemptId", locked.getId(),
+                        "studentCode", locked.getStudentCode(),
+                        "fullName", locked.getFullName(),
+                        "alertType", "FACE_MISMATCH",
+                        "message", "Thí sinh " + locked.getStudentCode() + " (" + locked.getFullName() + ") chụp lại khuôn mặt KHÔNG KHỚP",
+                        "serverTs", TimeUtil.formatIso(TimeUtil.now())
+                ));
             }
-        } else if ("JOINED".equals(attempt.getStatus()) && "MISMATCH".equals(outcome.faceStatus())) {
-            attempt.setStatus("HOLD");
+
+            locked = examAttemptRepository.save(locked);
+
+            LobbyStudentDto lobbyDto = toLobbyDto(locked);
+            if ("JOINED".equals(locked.getStatus())) {
+                realtimePublisher.publishStudentJoined(freshExam.getId(), lobbyDto);
+            } else {
+                realtimePublisher.publishStudentHold(freshExam.getId(), lobbyDto);
+            }
+            realtimePublisher.publishAttemptUpdated(freshExam.getId(), lobbyDto);
+
+            return toInfoDto(locked, freshExam, false);
+        }));
+    }
+
+    private void validateLobbyFaceRecheckAllowed(String status) {
+        if ("HOLD".equals(status) || "JOINED".equals(status)) {
+            return;
         }
-
-        attempt = examAttemptRepository.save(attempt);
-
-        LobbyStudentDto lobbyDto = toLobbyDto(attempt);
-        if ("JOINED".equals(attempt.getStatus())) {
-            realtimePublisher.publishStudentJoined(exam.getId(), lobbyDto);
-        } else {
-            realtimePublisher.publishStudentHold(exam.getId(), lobbyDto);
+        if ("IN_PROGRESS".equals(status)) {
+            throw new AppException(ErrorCode.STATE_INVALID,
+                    "Bài thi đang trong quá trình làm bài, không thể cập nhật khuôn mặt tại phòng chờ");
         }
-        realtimePublisher.publishAttemptUpdated(exam.getId(), lobbyDto);
-
-        return toInfoDto(attempt, exam, false);
+        if ("SUBMITTED".equals(status)) {
+            throw new AppException(ErrorCode.ALREADY_SUBMITTED,
+                    "Bài thi đã được nộp, không thể cập nhật khuôn mặt");
+        }
+        if ("DENIED".equals(status)) {
+            throw new AppException(ErrorCode.STATE_INVALID,
+                    "Yêu cầu vào phòng thi đã bị từ chối. Vui lòng bấm \"Xin vào lại từ đầu\" hoặc liên hệ giám thị");
+        }
+        throw new AppException(ErrorCode.STATE_INVALID,
+                "Lượt thi không ở trạng thái phòng chờ (HOLD/JOINED), không thể cập nhật khuôn mặt");
     }
 
     // --- Student Exam Taking Flow ---
@@ -551,8 +620,22 @@ public class ExamAttemptService {
 
     protected SaveAnswerResponse doSaveAnswerTransactional(Long attemptId, Long questionId, SaveAnswerRequest req) {
         // R4.1 & R4.2: Pessimistic lock on exam_attempt first
-        ExamAttempt attempt = examAttemptRepository.findByIdForUpdate(attemptId)
-                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi"));
+        ExamAttempt attempt = null;
+        for (int i = 0; i < 5; i++) {
+            attempt = examAttemptRepository.findByIdForUpdate(attemptId)
+                    .or(() -> examAttemptRepository.findById(attemptId))
+                    .orElse(null);
+            if (attempt != null) break;
+            try {
+                Thread.sleep(30);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        if (attempt == null) {
+            throw new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi");
+        }
 
         if (!"IN_PROGRESS".equals(attempt.getStatus())) {
             throw new AppException(ErrorCode.STATE_INVALID, "Bài thi không ở trạng thái đang làm");
@@ -664,8 +747,22 @@ public class ExamAttemptService {
     }
 
     protected SubmitExamResponse doSubmitExamTransactional(Long attemptId, String reason, List<AnswerPayload> fallbackAnswers) {
-        ExamAttempt attempt = examAttemptRepository.findByIdForUpdate(attemptId)
-                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi"));
+        ExamAttempt attempt = null;
+        for (int i = 0; i < 5; i++) {
+            attempt = examAttemptRepository.findByIdForUpdate(attemptId)
+                    .or(() -> examAttemptRepository.findById(attemptId))
+                    .orElse(null);
+            if (attempt != null) break;
+            try {
+                Thread.sleep(30);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        if (attempt == null) {
+            throw new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lượt thi");
+        }
         return submitExamInternal(attempt, reason, fallbackAnswers);
     }
 

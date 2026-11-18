@@ -5,6 +5,11 @@
       :description="overview ? `${overview.courseSectionName} • Loại: ${overview.type} • Điểm tối đa: ${overview.maxScore}` : 'Đang tải dữ liệu...'"
     >
       <template #actions>
+        <el-button plain @click="$router.push('/exams')">
+          <el-icon><ArrowLeft /></el-icon>
+          <span>Quay lại danh sách</span>
+        </el-button>
+
         <el-button plain @click="$router.push(`/exams/${examId}/room`)">
           <el-icon><Monitor /></el-icon>
           <span>Phòng giám sát</span>
@@ -108,7 +113,7 @@
         <StatCard
           variant="icon"
           label="Đã hoàn thành chấm"
-          :value="overview?.gradedCount || 0"
+          :value="(overview?.gradedCount || 0) + (overview?.finalCount || 0)"
           subLabel="Điểm đã tính toán đủ"
           iconBg="var(--c-info)"
           :icon="DocumentChecked"
@@ -116,8 +121,8 @@
         <StatCard
           variant="icon"
           label="Trạng thái bài thi"
-          :value="overview?.status === 'FINALIZED' ? 'ĐÃ CHỐT' : 'ĐANG CHẤM'"
-          :subLabel="overview?.finalizedAt ? 'Đã khoá điểm chính thức' : 'Chưa chốt điểm'"
+          :value="overview?.status === 'FINALIZED' ? (overview?.resultsReleased ? 'ĐÃ HOÀN THÀNH' : 'ĐÃ CHỐT') : 'ĐANG CHẤM'"
+          :subLabel="overview?.status === 'FINALIZED' ? (overview?.resultsReleased ? 'Đã khoá điểm & công bố kết quả' : 'Đã khoá điểm chính thức') : 'Chưa chốt điểm'"
           :iconBg="overview?.status === 'FINALIZED' ? 'var(--c-success)' : 'var(--c-cyan)'"
           :icon="overview?.status === 'FINALIZED' ? Lock : Clock"
         />
@@ -138,7 +143,7 @@
             <el-radio-group v-model="filterStatus" size="small" class="status-filter-group">
               <el-radio-button value="ALL">Tất cả ({{ overview?.candidates.length || 0 }})</el-radio-button>
               <el-radio-button value="PENDING">Chờ chấm ({{ overview?.pendingCount || 0 }})</el-radio-button>
-              <el-radio-button value="GRADED">Đã chấm ({{ overview?.gradedCount || 0 }})</el-radio-button>
+              <el-radio-button value="GRADED">Đã chấm ({{ (overview?.gradedCount || 0) + (overview?.finalCount || 0) }})</el-radio-button>
             </el-radio-group>
           </div>
 
@@ -154,9 +159,9 @@
                 <span class="cand-name">{{ c.fullName }}</span>
                 <el-tag
                   size="small"
-                  :type="c.gradingStatus === 'FINAL' ? 'success' : c.gradingStatus === 'GRADED' ? 'primary' : 'warning'"
+                  :type="getCandidateTagType(c)"
                 >
-                  {{ c.gradingStatus === 'FINAL' ? 'Đã chốt' : c.gradingStatus === 'GRADED' ? 'Đã chấm' : 'Chờ chấm' }}
+                  {{ getCandidateTagLabel(c) }}
                 </el-tag>
               </div>
 
@@ -197,6 +202,40 @@
         <!-- Right Panel: Grading Detail & Questions -->
         <div class="detail-panel custom-scrollbar" v-loading="loadingDetail">
           <div v-if="selectedAttempt" class="attempt-grading-container">
+            <!-- Top Candidate Navigation Bar -->
+            <div class="candidate-nav-bar">
+              <div class="candidate-nav-info">
+                <span class="nav-index-badge" v-if="currentCandidateIndex >= 0">
+                  Thí sinh {{ currentCandidateIndex + 1 }} / {{ filteredCandidates.length }}
+                </span>
+                <el-tag
+                  size="small"
+                  :type="getCandidateTagType(selectedAttempt)"
+                >
+                  {{ getCandidateTagLabel(selectedAttempt) }}
+                </el-tag>
+              </div>
+              <div class="candidate-nav-actions">
+                <el-button
+                  size="default"
+                  plain
+                  :disabled="!hasPrevCandidate"
+                  @click="selectAdjacentCandidate(-1)"
+                >
+                  ← SV trước
+                </el-button>
+                <el-button
+                  size="default"
+                  type="primary"
+                  plain
+                  :disabled="!hasNextCandidate"
+                  @click="selectAdjacentCandidate(1)"
+                >
+                  SV kế tiếp →
+                </el-button>
+              </div>
+            </div>
+
             <!-- Student Header Banner -->
             <div class="student-grading-header">
               <div class="student-info-left">
@@ -223,56 +262,25 @@
                   </el-tag>
                 </div>
               </div>
-
-              <div class="student-scores-right">
-                <div class="score-pill-group">
-                  <div class="score-pill">
-                    <span class="pill-label">Trắc nghiệm</span>
-                    <span class="pill-val">{{ selectedAttempt.mcqScore != null ? selectedAttempt.mcqScore : '—' }}</span>
-                  </div>
-                  <div class="score-pill">
-                    <span class="pill-label">Tự luận</span>
-                    <span class="pill-val">{{ selectedAttempt.essayScore != null ? selectedAttempt.essayScore : '—' }}</span>
-                  </div>
-                  <div class="score-pill total">
-                    <span class="pill-label">Tổng điểm</span>
-                    <span class="pill-val highlight">
-                      {{ selectedAttempt.totalScore != null ? selectedAttempt.totalScore : '—' }}
-                    </span>
-                    <span class="pill-max">/ {{ selectedAttempt.maxScore }}</span>
-                  </div>
-                </div>
-
-                <div style="display: flex; gap: 6px; align-items: center;">
-                  <el-button
-                    size="small"
-                    plain
-                    :disabled="!hasPrevCandidate"
-                    @click="selectAdjacentCandidate(-1)"
-                  >
-                    ← SV trước
-                  </el-button>
-                  <el-button
-                    size="small"
-                    plain
-                    :disabled="!hasNextCandidate"
-                    @click="selectAdjacentCandidate(1)"
-                  >
-                    SV kế tiếp →
-                  </el-button>
-                  <el-button
-                    type="primary"
-                    size="small"
-                    plain
-                    :disabled="overview?.status === 'FINALIZED'"
-                    @click="openOverrideDialog"
-                  >
-                    <el-icon><Edit /></el-icon>
-                    <span>Sửa điểm tổng</span>
-                  </el-button>
-                </div>
-              </div>
             </div>
+
+            <!-- Status Notice Banners -->
+            <el-alert
+              v-if="selectedAttempt.status !== 'SUBMITTED'"
+              type="warning"
+              show-icon
+              :closable="false"
+              title="Thí sinh chưa nộp bài thi"
+              :description="`Lượt thi hiện đang ở trạng thái ${selectedAttempt.status}. Chỉ có thể chấm hoặc sửa điểm khi thí sinh đã nộp bài (SUBMITTED).`"
+            />
+            <el-alert
+              v-else-if="overview?.status === 'FINALIZED'"
+              type="success"
+              show-icon
+              :closable="false"
+              :title="overview?.resultsReleased ? 'Bài thi đã hoàn thành (Đã chốt điểm & công bố kết quả)' : 'Bài thi đã chốt điểm chính thức'"
+              description="Bảng điểm đang được khoá. Nếu cần điều chỉnh, bấm 'Mở khoá điểm bài thi' ở góc trên."
+            />
 
             <!-- Questions List -->
             <div class="questions-grading-list">
@@ -326,7 +334,7 @@
                   </div>
 
                   <!-- MCQ Teacher Override Form (S8) -->
-                  <div v-if="overview?.status !== 'FINALIZED'" class="mcq-scoring-form" style="margin-top: 12px; padding: 12px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px;">
+                  <div v-if="canGradeAttempt" class="mcq-scoring-form" style="margin-top: 12px; padding: 12px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px;">
                     <div style="font-weight: 600; font-size: 13px; color: #475569; margin-bottom: 8px;">
                       🛠️ Điều chỉnh kết quả câu trắc nghiệm này:
                     </div>
@@ -336,7 +344,7 @@
                         <el-input-number
                           v-model="mcqScores[q.questionId]"
                           :min="0"
-                          :max="q.scaledMaxScore"
+                          :max="Number(q.scaledMaxScore ?? 0)"
                           :step="0.25"
                           :precision="2"
                           size="default"
@@ -398,14 +406,14 @@
                         <el-input-number
                           v-model="essayScores[q.questionId]"
                           :min="0"
-                          :max="q.scaledMaxScore"
+                          :max="Number(q.scaledMaxScore ?? 0)"
                           :step="0.25"
                           :precision="2"
                           size="default"
-                          :disabled="overview?.status === 'FINALIZED'"
+                          :disabled="!canGradeAttempt"
                         />
                         <!-- BA-T4 / NEW-022: Mốc điểm nhanh -->
-                        <div v-if="overview?.status !== 'FINALIZED'" style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px;">
+                        <div v-if="canGradeAttempt" style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px;">
                           <el-button size="small" plain @click="setQuickEssayScore(q, 0)">0đ</el-button>
                           <el-button size="small" plain @click="setQuickEssayScore(q, 0.25)">25%</el-button>
                           <el-button size="small" plain @click="setQuickEssayScore(q, 0.5)">50%</el-button>
@@ -423,14 +431,14 @@
                           type="textarea"
                           :rows="2"
                           placeholder="Nhập nhận xét / lý do trừ điểm..."
-                          :disabled="overview?.status === 'FINALIZED'"
+                          :disabled="!canGradeAttempt"
                         />
                       </div>
 
                       <div class="action-col" style="display: flex; flex-direction: column; gap: 6px;">
                         <el-button
                           type="primary"
-                          :disabled="overview?.status === 'FINALIZED'"
+                          :disabled="!canGradeAttempt"
                           :loading="savingEssay[q.questionId]"
                           @click="saveEssayGrade(q, false)"
                         >
@@ -441,7 +449,7 @@
                           type="success"
                           plain
                           size="small"
-                          :disabled="overview?.status === 'FINALIZED'"
+                          :disabled="!canGradeAttempt"
                           :loading="savingEssay[q.questionId]"
                           @click="saveEssayGrade(q, true)"
                         >
@@ -451,6 +459,50 @@
                     </div>
                   </div>
                 </div>
+              </div>
+            </div>
+
+            <!-- Bottom Total Score Summary Card (Placed below the last graded question) -->
+            <div class="attempt-summary-card">
+              <div class="summary-card-left">
+                <div class="summary-card-title">
+                  Tổng kết điểm bài làm — {{ selectedAttempt.fullName }} ({{ selectedAttempt.studentCode }})
+                </div>
+                <div class="score-pill-group">
+                  <div class="score-pill">
+                    <span class="pill-label">Trắc nghiệm</span>
+                    <span class="pill-val">{{ selectedAttempt.mcqScore != null ? selectedAttempt.mcqScore : '—' }}</span>
+                  </div>
+                  <div class="score-pill">
+                    <span class="pill-label">Tự luận</span>
+                    <span class="pill-val">{{ selectedAttempt.essayScore != null ? selectedAttempt.essayScore : '—' }}</span>
+                  </div>
+                  <div class="score-pill total">
+                    <span class="pill-label">Tổng điểm</span>
+                    <span class="pill-val highlight">
+                      {{ selectedAttempt.totalScore != null ? selectedAttempt.totalScore : '—' }}
+                    </span>
+                    <span class="pill-max">/ {{ selectedAttempt.maxScore }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="summary-card-actions">
+                <el-button
+                  v-if="overview?.status !== 'FINALIZED'"
+                  type="primary"
+                  size="default"
+                  plain
+                  :disabled="!canGradeAttempt"
+                  @click="openOverrideDialog"
+                >
+                  <el-icon><Edit /></el-icon>
+                  <span>Sửa điểm tổng</span>
+                </el-button>
+                <el-tag v-else type="success" size="large" effect="light">
+                  <el-icon><Lock /></el-icon>
+                  <span style="margin-left: 4px;">{{ overview?.resultsReleased ? 'Đã hoàn thành' : 'Đã khoá điểm' }}</span>
+                </el-tag>
               </div>
             </div>
           </div>
@@ -478,7 +530,7 @@
           <el-input-number
             v-model="overrideScoreVal"
             :min="0"
-            :max="overview?.maxScore || 10"
+            :max="Number(overview?.maxScore ?? 10)"
             :step="0.25"
             :precision="2"
             size="large"
@@ -587,6 +639,7 @@ import { ref, computed, reactive, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
+  ArrowLeft,
   Monitor,
   Check,
   Download,
@@ -662,6 +715,42 @@ const reviewDrawerVisible = ref(false);
 const loadingReviewHistory = ref(false);
 const examReviewHistory = ref<ExamReviewHistoryDto | null>(null);
 
+function getErrorMessage(err: any, fallback: string): string {
+  return err?.response?.data?.message || err?.message || fallback;
+}
+
+const canGradeAttempt = computed(
+  () => overview.value?.status !== 'FINALIZED' && selectedAttempt.value?.status === 'SUBMITTED'
+);
+
+function getCandidateTagType(c: { status: string; gradingStatus: string }): 'success' | 'primary' | 'warning' | 'info' {
+  if (c.status !== 'SUBMITTED') return 'info';
+  if (c.gradingStatus === 'FINAL') return 'success';
+  if (c.gradingStatus === 'GRADED') return 'primary';
+  return 'warning';
+}
+
+function getCandidateTagLabel(c: { status: string; gradingStatus: string }): string {
+  if (c.status !== 'SUBMITTED') return 'Chưa nộp';
+  if (c.gradingStatus === 'FINAL') {
+    return overview.value?.resultsReleased ? 'Đã hoàn thành' : 'Đã chốt';
+  }
+  if (c.gradingStatus === 'GRADED') return 'Đã chấm';
+  return 'Chờ chấm';
+}
+
+function syncAttemptInputs(attempt: AttemptGradingDetailDto) {
+  attempt.questions.forEach((q) => {
+    if (q.kind === 'ESSAY') {
+      essayScores[q.questionId] = q.score != null ? Number(q.score) : 0;
+      essayComments[q.questionId] = q.teacherComment || '';
+    } else {
+      mcqScores[q.questionId] = q.score != null ? Number(q.score) : 0;
+      mcqComments[q.questionId] = q.teacherComment || '';
+    }
+  });
+}
+
 async function openReviewHistoryDrawer() {
   reviewDrawerVisible.value = true;
   loadingReviewHistory.value = true;
@@ -669,7 +758,7 @@ async function openReviewHistoryDrawer() {
     const res = await faceManagementApi.getExamReviewHistory(examId);
     examReviewHistory.value = res.data;
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || 'Không thể tải lịch sử rà soát đề thi');
+    ElMessage.error(getErrorMessage(err, 'Không thể tải lịch sử rà soát đề thi'));
   } finally {
     loadingReviewHistory.value = false;
   }
@@ -744,10 +833,13 @@ async function loadOverview() {
   try {
     overview.value = await getGradingOverview(examId);
     if (!selectedAttempt.value && overview.value.candidates.length > 0) {
-      selectCandidate(overview.value.candidates[0]);
+      const firstSubmitted =
+        overview.value.candidates.find((c) => c.status === 'SUBMITTED') ||
+        overview.value.candidates[0];
+      selectCandidate(firstSubmitted);
     }
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || 'Không thể tải thông tin bài thi');
+    ElMessage.error(getErrorMessage(err, 'Không thể tải thông tin bài thi'));
   } finally {
     loadingOverview.value = false;
   }
@@ -757,18 +849,9 @@ async function selectCandidate(c: ExamGradingCandidateDto) {
   loadingDetail.value = true;
   try {
     selectedAttempt.value = await getAttemptDetail(examId, c.attemptId);
-    // Populate essay and mcq inputs
-    selectedAttempt.value.questions.forEach((q) => {
-      if (q.kind === 'ESSAY') {
-        essayScores[q.questionId] = q.score != null ? q.score : 0;
-        essayComments[q.questionId] = q.teacherComment || '';
-      } else {
-        mcqScores[q.questionId] = q.score != null ? q.score : 0;
-        mcqComments[q.questionId] = q.teacherComment || '';
-      }
-    });
+    syncAttemptInputs(selectedAttempt.value);
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || 'Không thể tải chi tiết bài làm');
+    ElMessage.error(getErrorMessage(err, 'Không thể tải chi tiết bài làm'));
   } finally {
     loadingDetail.value = false;
   }
@@ -806,21 +889,27 @@ function setQuickEssayScore(q: AttemptGradingQuestionDto, ratio: number) {
 async function saveEssayGrade(q: AttemptGradingQuestionDto, advanceToNext = false) {
   if (!selectedAttempt.value) return;
   const attemptId = selectedAttempt.value.attemptId;
-  const score = essayScores[q.questionId] || 0;
+  const score = Number(essayScores[q.questionId] ?? 0);
   const comment = essayComments[q.questionId] || '';
+  const nextCandidate =
+    advanceToNext && hasNextCandidate.value
+      ? filteredCandidates.value[currentCandidateIndex.value + 1]
+      : null;
 
   savingEssay[q.questionId] = true;
   try {
     const updated = await gradeAnswer(examId, attemptId, q.questionId, score, comment);
     selectedAttempt.value = updated;
+    syncAttemptInputs(updated);
     ElMessage.success(`Đã lưu điểm cho Câu ${q.orderNo}`);
-    // Refresh overview stats
     await loadOverview();
-    if (advanceToNext && hasNextCandidate.value) {
-      selectAdjacentCandidate(1);
+    if (nextCandidate) {
+      const refreshedNext =
+        overview.value?.candidates.find((c) => c.attemptId === nextCandidate.attemptId) || nextCandidate;
+      await selectCandidate(refreshedNext);
     }
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || 'Lỗi khi lưu điểm');
+    ElMessage.error(getErrorMessage(err, 'Lỗi khi lưu điểm'));
   } finally {
     savingEssay[q.questionId] = false;
   }
@@ -829,7 +918,7 @@ async function saveEssayGrade(q: AttemptGradingQuestionDto, advanceToNext = fals
 async function saveMcqGrade(q: AttemptGradingQuestionDto) {
   if (!selectedAttempt.value) return;
   const attemptId = selectedAttempt.value.attemptId;
-  const score = mcqScores[q.questionId] != null ? mcqScores[q.questionId] : (q.score || 0);
+  const score = Number(mcqScores[q.questionId] != null ? mcqScores[q.questionId] : (q.score || 0));
   const comment = (mcqComments[q.questionId] || '').trim();
 
   if (!comment) {
@@ -841,10 +930,11 @@ async function saveMcqGrade(q: AttemptGradingQuestionDto) {
   try {
     const updated = await gradeAnswer(examId, attemptId, q.questionId, score, comment);
     selectedAttempt.value = updated;
+    syncAttemptInputs(updated);
     ElMessage.success(`Đã cập nhật điểm câu #${q.orderNo}: ${score}đ`);
     await loadOverview();
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || err.message || 'Không thể lưu điểm câu hỏi');
+    ElMessage.error(getErrorMessage(err, 'Không thể lưu điểm câu hỏi'));
   } finally {
     savingMcq[q.questionId] = false;
   }
@@ -868,9 +958,10 @@ async function handleRegradeMcq() {
     await loadOverview();
     if (selectedAttempt.value) {
       selectedAttempt.value = await getAttemptDetail(examId, selectedAttempt.value.attemptId);
+      syncAttemptInputs(selectedAttempt.value);
     }
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || err.message || 'Lỗi khi chấm lại trắc nghiệm');
+    ElMessage.error(getErrorMessage(err, 'Lỗi khi chấm lại trắc nghiệm'));
   } finally {
     regradingMcq.value = false;
   }
@@ -878,13 +969,17 @@ async function handleRegradeMcq() {
 
 function openOverrideDialog() {
   if (!selectedAttempt.value) return;
-  overrideScoreVal.value = selectedAttempt.value.totalScore || 0;
+  overrideScoreVal.value = Number(selectedAttempt.value.totalScore ?? 0);
   overrideReasonVal.value = '';
   overrideDialogVisible.value = true;
 }
 
 async function submitOverrideScore() {
   if (!selectedAttempt.value) return;
+  if (overrideScoreVal.value == null || Number.isNaN(Number(overrideScoreVal.value))) {
+    ElMessage.warning('Vui lòng nhập điểm tổng hợp lệ');
+    return;
+  }
   if (!overrideReasonVal.value.trim()) {
     ElMessage.warning('Vui lòng nhập lý do sửa điểm');
     return;
@@ -895,15 +990,16 @@ async function submitOverrideScore() {
     const updated = await overrideScore(
       examId,
       selectedAttempt.value.attemptId,
-      overrideScoreVal.value,
+      Number(overrideScoreVal.value),
       overrideReasonVal.value.trim()
     );
     selectedAttempt.value = updated;
+    syncAttemptInputs(updated);
     overrideDialogVisible.value = false;
     ElMessage.success('Đã cập nhật điểm tổng thành công!');
-    loadOverview();
+    await loadOverview();
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || 'Lỗi khi cập nhật điểm');
+    ElMessage.error(getErrorMessage(err, 'Lỗi khi cập nhật điểm'));
   } finally {
     savingOverride.value = false;
   }
@@ -934,11 +1030,11 @@ async function handleFinalize() {
     await loadOverview();
     if (selectedAttempt.value) {
       const match = overview.value?.candidates.find((c) => c.attemptId === selectedAttempt.value?.attemptId);
-      if (match) selectCandidate(match);
+      if (match) await selectCandidate(match);
     }
   } catch (err: any) {
     if (err !== 'cancel') {
-      ElMessage.error(err.response?.data?.message || 'Lỗi khi chốt điểm bài thi');
+      ElMessage.error(getErrorMessage(err, 'Lỗi khi chốt điểm bài thi'));
     }
   } finally {
     finalizing.value = false;
@@ -964,10 +1060,10 @@ async function submitUnlock() {
     await loadOverview();
     if (selectedAttempt.value) {
       const match = overview.value?.candidates.find((c) => c.attemptId === selectedAttempt.value?.attemptId);
-      if (match) selectCandidate(match);
+      if (match) await selectCandidate(match);
     }
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || 'Lỗi khi mở khoá');
+    ElMessage.error(getErrorMessage(err, 'Lỗi khi mở khoá'));
   } finally {
     unlocking.value = false;
   }
@@ -986,7 +1082,7 @@ async function handleToggleRelease() {
         : 'Đã ẩn công bố kết quả'
     );
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || 'Lỗi khi cập nhật công bố');
+    ElMessage.error(getErrorMessage(err, 'Lỗi khi cập nhật công bố'));
   } finally {
     togglingRelease.value = false;
   }
@@ -1007,7 +1103,7 @@ async function handleExport(cmd: string) {
       ElMessage.success('Xuất phiếu bài làm chi tiết thành công!');
     }
   } catch (err: any) {
-    ElMessage.error('Lỗi khi xuất file báo cáo: ' + (err.message || ''));
+    ElMessage.error('Lỗi khi xuất file báo cáo: ' + getErrorMessage(err, ''));
   } finally {
     exporting.value = false;
   }
@@ -1065,16 +1161,28 @@ onMounted(() => {
   gap: 20px;
   height: calc(100vh - 280px);
   min-height: 560px;
+  min-width: 0;
+
+  @media (max-width: 960px) {
+    flex-direction: column;
+    height: auto;
+  }
 }
 
 .candidates-panel {
-  width: 360px;
+  width: 340px;
+  max-width: 100%;
   background: var(--c-surface);
   border: 1px solid var(--c-border);
   border-radius: var(--r-md);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
+
+  @media (max-width: 960px) {
+    width: 100%;
+    max-height: 360px;
+  }
 
   .panel-header {
     padding: 16px;
@@ -1159,7 +1267,8 @@ onMounted(() => {
 
   .candidate-sub-meta {
     display: flex;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 6px 8px;
     align-items: center;
     font-size: 11px;
     color: var(--c-text-muted);
@@ -1188,6 +1297,7 @@ onMounted(() => {
 
 .detail-panel {
   flex: 1;
+  min-width: 0;
   background: var(--c-surface);
   border: 1px solid var(--c-border);
   border-radius: var(--r-md);
@@ -1200,7 +1310,41 @@ onMounted(() => {
   padding: 20px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.candidate-nav-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--c-bg);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+
+  .candidate-nav-info {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+
+    .nav-index-badge {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--c-text-secondary);
+    }
+  }
+
+  .candidate-nav-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
 }
 
 .student-grading-header {
@@ -1209,72 +1353,115 @@ onMounted(() => {
   border: 1px solid var(--c-border);
   border-radius: var(--r-md);
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
+  min-width: 0;
 
   .student-info-left {
+    flex: 1;
+    min-width: 0;
+
     .st-name {
       margin: 0 0 8px 0;
       font-size: 18px;
       color: var(--c-text-primary);
+      word-break: break-word;
     }
 
     .st-tags {
       display: flex;
-      gap: 16px;
+      flex-wrap: wrap;
+      gap: 8px 16px;
       font-size: 13px;
       color: var(--c-text-secondary);
       align-items: center;
     }
   }
+}
 
-  .student-scores-right {
+.attempt-summary-card {
+  padding: 18px 20px;
+  background: var(--c-bg);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  box-sizing: border-box;
+
+  .summary-card-left {
     display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    max-width: 100%;
+
+    .summary-card-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--c-text-primary);
+      word-break: break-word;
+    }
+  }
+
+  .score-pill-group {
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 16px;
+    gap: 12px 16px;
+    background: var(--c-surface);
+    padding: 10px 16px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--c-border);
+    max-width: 100%;
+    box-sizing: border-box;
 
-    .score-pill-group {
+    .score-pill {
       display: flex;
-      gap: 12px;
-      background: var(--c-surface);
-      padding: 6px 14px;
-      border-radius: 20px;
-      border: 1px solid var(--c-border);
+      flex-direction: column;
+      align-items: center;
+      min-width: 72px;
 
-      .score-pill {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
+      .pill-label {
+        font-size: 11px;
+        text-transform: uppercase;
+        color: var(--c-text-muted);
+      }
 
-        .pill-label {
-          font-size: 10px;
-          text-transform: uppercase;
-          color: var(--c-text-muted);
-        }
+      .pill-val {
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--c-text-primary);
 
-        .pill-val {
-          font-size: 14px;
-          font-weight: 600;
-          color: var(--c-text-primary);
-
-          &.highlight {
-            color: var(--c-primary);
-            font-size: 18px;
-            font-weight: 700;
-          }
-        }
-
-        &.total {
-          flex-direction: row;
-          gap: 4px;
-          align-items: baseline;
-          padding-left: 8px;
-          border-left: 1px solid var(--c-border);
-          .pill-label { margin-right: 4px; }
-          .pill-max { font-size: 12px; color: var(--c-text-muted); }
+        &.highlight {
+          color: var(--c-primary);
+          font-size: 20px;
+          font-weight: 700;
         }
       }
+
+      &.total {
+        flex-direction: row;
+        gap: 6px;
+        align-items: baseline;
+        padding-left: 14px;
+        border-left: 1px solid var(--c-border);
+        .pill-label { margin-right: 4px; }
+        .pill-max { font-size: 13px; color: var(--c-text-muted); }
+      }
     }
+  }
+
+  .summary-card-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 }
 
@@ -1299,11 +1486,14 @@ onMounted(() => {
 
   .q-grade-header {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
 
     .q-title-left {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 10px;
 
@@ -1460,11 +1650,12 @@ onMounted(() => {
 
     .scoring-row {
       display: flex;
+      flex-wrap: wrap;
       gap: 16px;
       align-items: flex-end;
 
       .score-input-col {
-        width: 160px;
+        width: 170px;
         display: flex;
         flex-direction: column;
         gap: 6px;
@@ -1472,6 +1663,7 @@ onMounted(() => {
 
       .comment-input-col {
         flex: 1;
+        min-width: 220px;
         display: flex;
         flex-direction: column;
         gap: 6px;

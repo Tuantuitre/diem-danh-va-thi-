@@ -610,7 +610,7 @@ import {
   VideoPlay, RefreshRight, Delete, Download, ArrowDown,
   Document, DocumentCopy, Tickets, Location, DataAnalysis, Back
 } from '@element-plus/icons-vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox, ElNotification } from 'element-plus';
 import {
   attendanceApi,
   type AttendanceSessionDto,
@@ -777,6 +777,26 @@ function handleSocketEvent(event: SocketEventEnvelope) {
     }
   } else if (event.type === 'RECORD_DELETED') {
     records.value = records.value.filter((r) => r.id !== event.data.recordId);
+  } else if (event.type === 'FACE_ALERT') {
+    const data = event.data;
+    if (data) {
+      ElNotification({
+        title: `Cảnh báo khuôn mặt: ${data.studentCode || ''}`,
+        message: data.message || `Sinh viên ${data.fullName || ''} xác thực khuôn mặt không khớp!`,
+        type: 'error',
+        duration: 6000
+      });
+    }
+  } else if (event.type === 'DEVICE_ALERT') {
+    const data = event.data;
+    if (data) {
+      ElNotification({
+        title: `Cảnh báo thiết bị: ${data.studentCode || ''}`,
+        message: data.message || `Sinh viên ${data.fullName || ''} điểm danh trên thiết bị mới`,
+        type: 'warning',
+        duration: 5000
+      });
+    }
   }
 }
 

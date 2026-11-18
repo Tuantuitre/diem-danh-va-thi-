@@ -22,7 +22,13 @@ export function useExamGuard(options: UseExamGuardOptions) {
   let broadcastChannel: BroadcastChannel | null = null;
 
   function getToken(): string {
-    return typeof options.attemptToken === 'string' ? options.attemptToken : options.attemptToken.value;
+    const raw = typeof options.attemptToken === 'string' ? options.attemptToken : options.attemptToken.value;
+    if (raw) return raw;
+    try {
+      return sessionStorage.getItem('attemptToken') || '';
+    } catch {
+      return '';
+    }
   }
 
   function getIsActive(): boolean {
@@ -351,6 +357,12 @@ export function useExamGuard(options: UseExamGuardOptions) {
     const attId = typeof options.attemptId === 'object' ? options.attemptId?.value : options.attemptId;
     if (attId) {
       initMultiTabDetection(attId);
+    } else if (typeof options.attemptId === 'object' && options.attemptId !== null) {
+      watch(options.attemptId, (newId) => {
+        if (newId && !broadcastChannel) {
+          initMultiTabDetection(newId);
+        }
+      });
     }
   });
 

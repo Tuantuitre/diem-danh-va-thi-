@@ -150,18 +150,12 @@ public class ExamGradingService {
         Map<Long, AttemptAnswer> answerMap = answers.stream()
                 .collect(Collectors.toMap(AttemptAnswer::getQuestionId, ans -> ans, (k1, k2) -> k1));
 
-        BigDecimal sumRaw = questions.stream()
-                .map(Question::getPoints)
-                .filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        BigDecimal scale = (sumRaw.compareTo(BigDecimal.ZERO) > 0)
-                ? exam.getMaxScore().divide(sumRaw, 6, RoundingMode.HALF_UP)
-                : BigDecimal.ONE;
+        BigDecimal maxScore = getEffectiveMaxScore(exam);
+        BigDecimal scale = computeScale(maxScore, questions);
 
         List<AttemptGradingQuestionDto> questionDtos = new ArrayList<>();
         for (Question q : questions) {
-            BigDecimal scaledMax = q.getPoints().multiply(scale).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal scaledMax = computeScaledMax(q, scale);
             AttemptAnswer ans = answerMap.get(q.getId());
 
             List<AttemptGradingOptionDto> optDtos = optionsByQ.getOrDefault(q.getId(), Collections.emptyList()).stream()
@@ -246,16 +240,9 @@ public class ExamGradingService {
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy câu hỏi trong bài thi"));
 
         List<Question> allQuestions = questionRepository.findByExamIdOrderByOrderNoAsc(examId);
-        BigDecimal sumRaw = allQuestions.stream()
-                .map(Question::getPoints)
-                .filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        BigDecimal scale = (sumRaw.compareTo(BigDecimal.ZERO) > 0)
-                ? exam.getMaxScore().divide(sumRaw, 6, RoundingMode.HALF_UP)
-                : BigDecimal.ONE;
-
-        BigDecimal scaledMax = question.getPoints().multiply(scale).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal maxScore = getEffectiveMaxScore(exam);
+        BigDecimal scale = computeScale(maxScore, allQuestions);
+        BigDecimal scaledMax = computeScaledMax(question, scale);
 
         if (request.getScore().compareTo(scaledMax) > 0) {
             throw new AppException(ErrorCode.VALIDATION_ERROR,
@@ -320,8 +307,8 @@ public class ExamGradingService {
         attempt.setEssayScore(totalEssay.setScale(2, RoundingMode.HALF_UP));
 
         BigDecimal total = totalMcq.add(totalEssay).setScale(2, RoundingMode.HALF_UP);
-        if (total.compareTo(exam.getMaxScore()) > 0) {
-            total = exam.getMaxScore();
+        if (total.compareTo(maxScore) > 0) {
+            total = maxScore;
         }
         attempt.setTotalScore(total);
 
@@ -383,9 +370,10 @@ public class ExamGradingService {
             throw new AppException(ErrorCode.STATE_INVALID, "Chỉ có thể sửa điểm cho bài thi đã nộp");
         }
 
-        if (request.getTotalScore().compareTo(exam.getMaxScore()) > 0) {
+        BigDecimal maxScore = getEffectiveMaxScore(exam);
+        if (request.getTotalScore().compareTo(maxScore) > 0) {
             throw new AppException(ErrorCode.VALIDATION_ERROR,
-                    "Tổng điểm sửa (" + request.getTotalScore() + ") không được vượt quá điểm tối đa (" + exam.getMaxScore() + ")");
+                    "Tổng điểm sửa (" + request.getTotalScore() + ") không được vượt quá điểm tối đa (" + maxScore + ")");
         }
 
         BigDecimal oldScore = attempt.getTotalScore();
@@ -421,11 +409,18 @@ public class ExamGradingService {
         if ("FINALIZED".equals(exam.getStatus())) {
             throw new AppException(ErrorCode.STATE_INVALID, "Bài thi đã ở trạng thái chốt (FINALIZED)");
         }
+        if ("DRAFT".equals(exam.getStatus()) || "PUBLISHED".equals(exam.getStatus())) {
+            throw new AppException(ErrorCode.STATE_INVALID, "Bài thi chưa diễn ra, không thể chốt điểm");
+        }
 
         // CRITICAL CHECK: All submitted attempts must have gradingStatus == GRADED
-        List<ExamAttempt> pendingAttempts = examAttemptRepository.findByExamIdAndStatusAndGradingStatus(
+        List<ExamAttempt> pendingAttempts = new ArrayList<>();
+        pendingAttempts.addAll(examAttemptRepository.findByExamIdAndStatusAndGradingStatus(
                 examId, "SUBMITTED", "PENDING"
-        );
+        ));
+        pendingAttempts.addAll(examAttemptRepository.findByExamIdAndStatusAndGradingStatus(
+                examId, "SUBMITTED", "NONE"
+        ));
 
         if (!pendingAttempts.isEmpty()) {
             String pendingList = pendingAttempts.stream()
@@ -585,14 +580,8 @@ public class ExamGradingService {
             return Map.of("regradedCount", 0, "message", "Đề thi không có câu hỏi trắc nghiệm");
         }
 
-        BigDecimal sumRaw = allQuestions.stream()
-                .map(Question::getPoints)
-                .filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        BigDecimal scale = (sumRaw.compareTo(BigDecimal.ZERO) > 0)
-                ? exam.getMaxScore().divide(sumRaw, 6, RoundingMode.HALF_UP)
-                : BigDecimal.ONE;
+        BigDecimal maxScore = getEffectiveMaxScore(exam);
+        BigDecimal scale = computeScale(maxScore, allQuestions);
 
         List<com.qrattend.exam.QuestionOption> allExamOptions = questionOptionRepository.findByExamId(examId);
         Map<Long, List<com.qrattend.exam.QuestionOption>> optionsMap = allExamOptions.stream()
@@ -609,7 +598,7 @@ public class ExamGradingService {
             BigDecimal newMcqScore = BigDecimal.ZERO;
 
             for (Question q : mcqQuestions) {
-                BigDecimal scaledMax = q.getPoints().multiply(scale).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal scaledMax = computeScaledMax(q, scale);
                 AttemptAnswer ans = answerMap.get(q.getId());
                 if (ans == null) {
                     ans = AttemptAnswer.builder()
@@ -661,8 +650,8 @@ public class ExamGradingService {
             attempt.setMcqScore(newMcqScore.setScale(2, RoundingMode.HALF_UP));
             BigDecimal essay = attempt.getEssayScore() != null ? attempt.getEssayScore() : BigDecimal.ZERO;
             BigDecimal total = newMcqScore.add(essay).setScale(2, RoundingMode.HALF_UP);
-            if (total.compareTo(exam.getMaxScore()) > 0) {
-                total = exam.getMaxScore();
+            if (total.compareTo(maxScore) > 0) {
+                total = maxScore;
             }
             attempt.setTotalScore(total);
             examAttemptRepository.save(attempt);
@@ -683,11 +672,31 @@ public class ExamGradingService {
         );
     }
 
+    private BigDecimal getEffectiveMaxScore(Exam exam) {
+        return exam.getMaxScore() != null ? exam.getMaxScore() : new BigDecimal("10.00");
+    }
+
+    private BigDecimal computeScale(BigDecimal maxScore, List<Question> questions) {
+        BigDecimal sumRaw = questions.stream()
+                .map(Question::getPoints)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return (sumRaw.compareTo(BigDecimal.ZERO) > 0)
+                ? maxScore.divide(sumRaw, 6, RoundingMode.HALF_UP)
+                : BigDecimal.ONE;
+    }
+
+    private BigDecimal computeScaledMax(Question q, BigDecimal scale) {
+        BigDecimal pts = q.getPoints() != null ? q.getPoints() : BigDecimal.ZERO;
+        return pts.multiply(scale).setScale(2, RoundingMode.HALF_UP);
+    }
+
     private void verifyOwnership(Exam exam, Long teacherId) {
+        if (teacherId == null) return;
         CourseSection cs = courseSectionRepository.findById(exam.getCourseSectionId())
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học phần liên kết với bài thi"));
 
-        if (!cs.getTeacherId().equals(teacherId)) {
+        if (!Objects.equals(exam.getCreatedBy(), teacherId) && !Objects.equals(cs.getTeacherId(), teacherId)) {
             throw new AppException(ErrorCode.FORBIDDEN, "Bạn không có quyền quản lý bài thi này");
         }
     }

@@ -184,5 +184,99 @@ class PhaseRAndNoFaceLeakTest {
         assertThat(outcome.flag()).isNull();
         assertThat(outcome.reason()).isEqualTo("SERVICE_UNAVAILABLE");
     }
+
+    @Test
+    @DisplayName("R11.4: Cosine threshold rejects different face (similarity < 0.55) and accepts matching face (similarity >= 0.55)")
+    void testFaceVerificationThresholdRejectsDifferentFaceAndAcceptsMatchingFace() {
+        appProperties.getFace().setEnabled(true);
+        assertThat(appProperties.getFace().getCosineThreshold()).isEqualTo(0.55);
+
+        FaceProfileRepository profileRepo = Mockito.mock(FaceProfileRepository.class);
+        FaceCheckRepository checkRepo = Mockito.mock(FaceCheckRepository.class);
+        FaceExemptionRepository exemptRepo = Mockito.mock(FaceExemptionRepository.class);
+        FaceClient client = Mockito.mock(FaceClient.class);
+
+        when(exemptRepo.findByStudentCodeIgnoreCaseAndCourseSectionId("20230001", 10L))
+                .thenReturn(Optional.empty());
+
+        // Enrolled vector: normalized unit vector [1, 0, 0, ...]
+        float[] enrolledVector = new float[512];
+        enrolledVector[0] = 1.0f;
+        byte[] enrolledBytes = faceCryptoService.floatsToBytes(enrolledVector);
+        byte[] enrolledEnc = faceCryptoService.encrypt(enrolledBytes);
+
+        FaceProfile existingProfile = FaceProfile.builder()
+                .studentCode("20230001")
+                .templateEnc(enrolledEnc)
+                .refImageEnc("20230001.enc")
+                .build();
+
+        when(profileRepo.findByStudentCodeIgnoreCase("20230001"))
+                .thenReturn(Optional.of(existingProfile));
+
+        FaceService faceService = new FaceService(
+                profileRepo, checkRepo, exemptRepo, faceCryptoService, client, rotatingQrService, appProperties
+        );
+
+        // Case 1: Different face (similarity = 0.40 < 0.55)
+        float[] differentVector = new float[512];
+        differentVector[0] = 0.40f;
+        differentVector[1] = (float) Math.sqrt(1.0 - 0.40 * 0.40);
+        when(client.extractEmbedding(any())).thenReturn(
+                new FaceClient.EmbeddingResult(true, differentVector, null, false)
+        );
+
+        FaceService.FaceVerificationOutcome diffOutcome = faceService.verifyAndRecordForAttendance(
+                101L, "20230001", 10L, "dGVzdC1pbWFnZQ==", null
+        );
+        assertThat(diffOutcome.faceStatus()).isEqualTo("MISMATCH");
+        assertThat(diffOutcome.flag()).isEqualTo("FACE_MISMATCH");
+        assertThat(diffOutcome.reason()).isEqualTo("BELOW_THRESHOLD");
+
+        // Case 2: Matching face (similarity = 0.85 >= 0.55)
+        float[] matchingVector = new float[512];
+        matchingVector[0] = 0.85f;
+        matchingVector[1] = (float) Math.sqrt(1.0 - 0.85 * 0.85);
+        when(client.extractEmbedding(any())).thenReturn(
+                new FaceClient.EmbeddingResult(true, matchingVector, null, false)
+        );
+
+        FaceService.FaceVerificationOutcome matchOutcome = faceService.verifyAndRecordForAttendance(
+                102L, "20230001", 10L, "dGVzdC1pbWFnZQ==", null
+        );
+        assertThat(matchOutcome.faceStatus()).isEqualTo("VERIFIED");
+        assertThat(matchOutcome.flag()).isNull();
+        assertThat(matchOutcome.reason()).isNull();
+    }
+
+    @Test
+    @DisplayName("Face Alerts: AttendanceRealtimePublisher and ExamRealtimePublisher correctly enqueue FACE_ALERT events")
+    void testRealtimePublishersEmitFaceAlertEvents() {
+        org.springframework.context.ApplicationEventPublisher eventPub = Mockito.mock(org.springframework.context.ApplicationEventPublisher.class);
+        org.springframework.messaging.simp.SimpMessagingTemplate simpTemplate = Mockito.mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
+
+        // AttendanceRealtimePublisher
+        com.qrattend.attendance.AttendanceRealtimePublisher attPub = new com.qrattend.attendance.AttendanceRealtimePublisher(simpTemplate, eventPub);
+        attPub.publishFaceAlert(10L, "20230001", "Nguyen Van A", "FACE_MISMATCH", "Khuon mat khong khop");
+
+        org.mockito.ArgumentCaptor<com.qrattend.attendance.AttendanceRealtimePublisher.OutboundWsMessage> attCaptor =
+                org.mockito.ArgumentCaptor.forClass(com.qrattend.attendance.AttendanceRealtimePublisher.OutboundWsMessage.class);
+        Mockito.verify(eventPub, Mockito.times(1)).publishEvent(attCaptor.capture());
+        assertThat(attCaptor.getValue().destination()).isEqualTo("/topic/attendance/10");
+        assertThat(attCaptor.getValue().envelope().getType()).isEqualTo("FACE_ALERT");
+
+        // ExamRealtimePublisher
+        org.springframework.context.ApplicationEventPublisher examEventPub = Mockito.mock(org.springframework.context.ApplicationEventPublisher.class);
+        com.qrattend.attempt.ExamRealtimePublisher examPub = new com.qrattend.attempt.ExamRealtimePublisher(simpTemplate, examEventPub);
+        examPub.publishFaceAlert(20L, java.util.Map.of("studentCode", "20230001", "alertType", "FACE_MISMATCH"));
+
+        org.mockito.ArgumentCaptor<com.qrattend.attempt.ExamRealtimePublisher.OutboundTopicEvent> examCaptor =
+                org.mockito.ArgumentCaptor.forClass(com.qrattend.attempt.ExamRealtimePublisher.OutboundTopicEvent.class);
+        Mockito.verify(examEventPub, Mockito.times(2)).publishEvent(examCaptor.capture());
+        java.util.List<com.qrattend.attempt.ExamRealtimePublisher.OutboundTopicEvent> events = examCaptor.getAllValues();
+        assertThat(events).extracting(com.qrattend.attempt.ExamRealtimePublisher.OutboundTopicEvent::destination)
+                .containsExactlyInAnyOrder("/topic/exam/20/monitor", "/topic/exam/20/lobby");
+        assertThat(events.get(0).envelope().getType()).isEqualTo("FACE_ALERT");
+    }
 }
 

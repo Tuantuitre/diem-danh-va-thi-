@@ -1,5 +1,6 @@
 package com.qrattend.attempt.dto;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
 import jakarta.validation.constraints.NotBlank;
 import lombok.*;
 
@@ -289,6 +290,27 @@ public class AttemptDtos {
         private String severity; // INFO | WARN | CRITICAL
         private String meta;
         private LocalDateTime clientTs;
+
+        @JsonSetter("clientTs")
+        public void setClientTsFromJson(Object raw) {
+            if (raw == null) {
+                this.clientTs = null;
+            } else if (raw instanceof LocalDateTime ldt) {
+                this.clientTs = ldt;
+            } else {
+                String str = raw.toString().trim();
+                try {
+                    java.time.OffsetDateTime odt = java.time.OffsetDateTime.parse(str);
+                    this.clientTs = odt.atZoneSameInstant(com.qrattend.common.TimeUtil.ZONE_VN).toLocalDateTime();
+                } catch (Exception e1) {
+                    try {
+                        this.clientTs = LocalDateTime.parse(str);
+                    } catch (Exception e2) {
+                        this.clientTs = com.qrattend.common.TimeUtil.now();
+                    }
+                }
+            }
+        }
     }
 
     @Getter

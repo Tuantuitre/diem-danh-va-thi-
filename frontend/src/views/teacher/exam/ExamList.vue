@@ -74,6 +74,7 @@
             <el-option label="Đã xuất bản (PUBLISHED)" value="PUBLISHED" />
             <el-option label="Đang thi (RUNNING)" value="RUNNING" />
             <el-option label="Đã kết thúc (ENDED)" value="ENDED" />
+            <el-option label="Đang chấm (GRADING)" value="GRADING" />
             <el-option label="Đã chốt (FINALIZED)" value="FINALIZED" />
           </el-select>
         </div>
@@ -157,16 +158,16 @@
             </template>
           </el-table-column>
 
-          <el-table-column label="Trạng thái" width="150" align="center">
+          <el-table-column label="Trạng thái" width="170" align="center">
             <template #default="{ row }">
               <span class="status-pill" :class="getStatusPillClass(row.status)">
                 <span class="status-pill__dot"></span>
-                {{ getStatusLabel(row.status) }}
+                {{ getStatusLabel(row.status, row.resultsReleased) }}
               </span>
             </template>
           </el-table-column>
 
-          <el-table-column label="Hành động" width="260" fixed="right" align="center">
+          <el-table-column label="Hành động" width="280" fixed="right" align="center">
             <template #default="{ row }">
               <div class="row-actions">
                 <!-- Soạn đề button -->
@@ -211,9 +212,9 @@
                   Thu hồi
                 </el-button>
 
-                <!-- Chấm điểm button if ended or grading or finalized -->
+                <!-- Chấm điểm button if ended or grading -->
                 <el-button
-                  v-if="row.status === 'ENDED' || row.status === 'GRADING' || row.status === 'FINALIZED'"
+                  v-if="row.status === 'ENDED' || row.status === 'GRADING'"
                   size="small"
                   type="success"
                   plain
@@ -222,6 +223,23 @@
                   <el-icon><Check /></el-icon>
                   Chấm điểm
                 </el-button>
+
+                <!-- Đã hoàn thành button when finalized -->
+                <el-tooltip
+                  v-else-if="row.status === 'FINALIZED'"
+                  content="Bài thi đã chốt điểm. Bấm để xem bảng điểm & báo cáo"
+                  placement="top"
+                >
+                  <el-button
+                    size="small"
+                    type="info"
+                    plain
+                    @click="$router.push(`/exams/${row.id}/grading`)"
+                  >
+                    <el-icon><CircleCheck /></el-icon>
+                    Đã hoàn thành
+                  </el-button>
+                </el-tooltip>
 
                 <!-- More dropdown -->
                 <el-dropdown trigger="click">
@@ -243,10 +261,16 @@
                         <el-icon><Monitor /></el-icon> Phòng thi trực tiếp
                       </el-dropdown-item>
                       <el-dropdown-item
-                        v-if="row.status === 'RUNNING' || row.status === 'ENDED' || row.status === 'GRADING' || row.status === 'FINALIZED'"
+                        v-if="row.status === 'RUNNING' || row.status === 'ENDED' || row.status === 'GRADING'"
                         @click="$router.push(`/exams/${row.id}/grading`)"
                       >
-                        <el-icon><Check /></el-icon> Chấm điểm & Báo cáo
+                        <el-icon><Check /></el-icon> Chấm điểm &amp; Báo cáo
+                      </el-dropdown-item>
+                      <el-dropdown-item
+                        v-else-if="row.status === 'FINALIZED'"
+                        @click="$router.push(`/exams/${row.id}/grading`)"
+                      >
+                        <el-icon><CircleCheck /></el-icon> Xem kết quả &amp; Báo cáo
                       </el-dropdown-item>
                       <el-dropdown-item
                         v-if="row.status === 'DRAFT'"
@@ -524,7 +548,7 @@ import DataTable from '@/components/ui/DataTable.vue';
 import StatCard from '@/components/ui/StatCard.vue';
 import {
   Plus, EditPen, FullScreen, MoreFilled, Setting,
-  View, Monitor, Delete, Location
+  View, Monitor, Delete, Location, Check, CircleCheck
 } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { examApi, type ExamDto, type CreateExamRequest, type UpdateExamRequest, type ExamQrResponse } from '@/api/exam';
@@ -855,14 +879,14 @@ async function handleDeleteExam(exam: ExamDto) {
   } catch (ignored) {}
 }
 
-function getStatusLabel(status: string): string {
+function getStatusLabel(status: string, resultsReleased?: boolean): string {
   switch (status) {
     case 'DRAFT': return 'Bản nháp';
     case 'PUBLISHED': return 'Đã xuất bản';
     case 'RUNNING': return 'Đang thi';
     case 'ENDED': return 'Đã kết thúc';
     case 'GRADING': return 'Đang chấm';
-    case 'FINALIZED': return 'Đã chốt';
+    case 'FINALIZED': return resultsReleased ? 'Đã chốt • Công bố' : 'Đã chốt';
     default: return status;
   }
 }

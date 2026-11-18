@@ -299,35 +299,78 @@ public class ExamService {
             throw new AppException(ErrorCode.STATE_INVALID, "Chỉ có thể chỉnh sửa câu hỏi khi bài thi ở trạng thái DRAFT");
         }
 
-        // Delete existing questions & options for clean replacement
+        // Load existing questions & options before replacing so masked answers can be preserved
         List<Question> oldQuestions = questionRepository.findByExamIdOrderByOrderNoAsc(examId);
+        Map<Long, Question> oldQuestionMap = oldQuestions.stream()
+                .collect(Collectors.toMap(Question::getId, q -> q));
+        Map<Long, QuestionOption> oldOptionMap = new HashMap<>();
+        if (!oldQuestions.isEmpty()) {
+            List<Long> oldQuestionIds = oldQuestions.stream().map(Question::getId).collect(Collectors.toList());
+            List<QuestionOption> allOldOptions = questionOptionRepository.findByQuestionIdInOrderByOrderNoAsc(oldQuestionIds);
+            for (QuestionOption opt : allOldOptions) {
+                oldOptionMap.put(opt.getId(), opt);
+            }
+        }
+
+        if (questionDtos == null || questionDtos.isEmpty()) {
+            for (Question q : oldQuestions) {
+                questionOptionRepository.deleteByQuestionId(q.getId());
+            }
+            questionRepository.deleteByExamId(examId);
+            return Collections.emptyList();
+        }
+
+        boolean answersHidden = Boolean.TRUE.equals(exam.getAnswersHidden());
+
+        // Restore any masked fields from DB and validate sequentially from question 1..N before deleting
+        int validateOrder = 1;
+        for (QuestionDto qDto : questionDtos) {
+            Question oldQ = qDto.getId() != null ? oldQuestionMap.get(qDto.getId()) : null;
+            if (oldQ != null && answersHidden) {
+                if (qDto.getReferenceAnswer() == null) {
+                    qDto.setReferenceAnswer(oldQ.getReferenceAnswer());
+                }
+                if (qDto.getOptions() != null) {
+                    for (QuestionOptionDto optDto : qDto.getOptions()) {
+                        if (optDto.getIsCorrect() == null && optDto.getId() != null) {
+                            QuestionOption oldOpt = oldOptionMap.get(optDto.getId());
+                            if (oldOpt != null && oldOpt.getQuestionId().equals(oldQ.getId())) {
+                                optDto.setIsCorrect(oldOpt.getIsCorrect());
+                            }
+                        }
+                    }
+                }
+            }
+            validateQuestionDto(qDto, validateOrder++);
+        }
+
+        // Delete existing questions & options for clean replacement
         for (Question q : oldQuestions) {
             questionOptionRepository.deleteByQuestionId(q.getId());
         }
         questionRepository.deleteByExamId(examId);
 
-        if (questionDtos == null || questionDtos.isEmpty()) {
-            return Collections.emptyList();
-        }
-
         List<QuestionDto> savedDtos = new ArrayList<>();
         int orderNo = 1;
 
         for (QuestionDto qDto : questionDtos) {
-            validateQuestionDto(qDto, orderNo);
+            String kind = qDto.getKind().trim().toUpperCase();
+            String refAnswer = (qDto.getReferenceAnswer() != null && !qDto.getReferenceAnswer().trim().isEmpty())
+                    ? qDto.getReferenceAnswer()
+                    : null;
 
             Question question = Question.builder()
                     .examId(examId)
-                    .kind(qDto.getKind().trim().toUpperCase())
+                    .kind(kind)
                     .content(qDto.getContent().trim())
                     .points(qDto.getPoints() != null ? qDto.getPoints() : new BigDecimal("1.00"))
                     .orderNo(orderNo++)
-                    .referenceAnswer(qDto.getReferenceAnswer())
+                    .referenceAnswer(refAnswer)
                     .build();
             question = questionRepository.save(question);
 
             List<QuestionOption> savedOptions = new ArrayList<>();
-            if (qDto.getOptions() != null && !qDto.getOptions().isEmpty()) {
+            if (!"ESSAY".equals(kind) && qDto.getOptions() != null && !qDto.getOptions().isEmpty()) {
                 int optOrder = 1;
                 for (QuestionOptionDto optDto : qDto.getOptions()) {
                     QuestionOption opt = QuestionOption.builder()
@@ -341,7 +384,7 @@ public class ExamService {
                 }
             }
 
-            savedDtos.add(QuestionDto.from(question, savedOptions, true));
+            savedDtos.add(QuestionDto.from(question, savedOptions, !answersHidden));
         }
 
         return savedDtos;
@@ -358,11 +401,31 @@ public class ExamService {
             throw new AppException(ErrorCode.STATE_INVALID, "Chỉ có thể chỉnh sửa câu hỏi khi bài thi ở trạng thái DRAFT");
         }
 
+        boolean answersHidden = Boolean.TRUE.equals(exam.getAnswersHidden());
         Question question;
+        Map<Long, QuestionOption> oldOptionMap = Collections.emptyMap();
+
         if (dto.getId() != null) {
             question = questionRepository.findByIdAndExamId(dto.getId(), examId)
                     .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy câu hỏi có ID: " + dto.getId()));
-            questionOptionRepository.deleteByQuestionId(question.getId());
+            List<QuestionOption> oldOpts = questionOptionRepository.findByQuestionIdOrderByOrderNoAsc(question.getId());
+            oldOptionMap = oldOpts.stream().collect(Collectors.toMap(QuestionOption::getId, o -> o));
+
+            if (answersHidden) {
+                if (dto.getReferenceAnswer() == null) {
+                    dto.setReferenceAnswer(question.getReferenceAnswer());
+                }
+                if (dto.getOptions() != null) {
+                    for (QuestionOptionDto optDto : dto.getOptions()) {
+                        if (optDto.getIsCorrect() == null && optDto.getId() != null) {
+                            QuestionOption oldOpt = oldOptionMap.get(optDto.getId());
+                            if (oldOpt != null) {
+                                optDto.setIsCorrect(oldOpt.getIsCorrect());
+                            }
+                        }
+                    }
+                }
+            }
         } else {
             int nextOrder = questionRepository.countByExamId(examId) + 1;
             question = new Question();
@@ -370,16 +433,26 @@ public class ExamService {
             question.setOrderNo(dto.getOrderNo() != null ? dto.getOrderNo() : nextOrder);
         }
 
-        validateQuestionDto(dto, question.getOrderNo());
+        int orderNo = question.getOrderNo() != null ? question.getOrderNo() : 1;
+        validateQuestionDto(dto, orderNo);
 
-        question.setKind(dto.getKind().trim().toUpperCase());
+        if (dto.getId() != null) {
+            questionOptionRepository.deleteByQuestionId(question.getId());
+        }
+
+        String kind = dto.getKind().trim().toUpperCase();
+        String refAnswer = (dto.getReferenceAnswer() != null && !dto.getReferenceAnswer().trim().isEmpty())
+                ? dto.getReferenceAnswer()
+                : null;
+
+        question.setKind(kind);
         question.setContent(dto.getContent().trim());
         question.setPoints(dto.getPoints() != null ? dto.getPoints() : new BigDecimal("1.00"));
-        question.setReferenceAnswer(dto.getReferenceAnswer());
+        question.setReferenceAnswer(refAnswer);
         question = questionRepository.save(question);
 
         List<QuestionOption> savedOptions = new ArrayList<>();
-        if (dto.getOptions() != null && !dto.getOptions().isEmpty()) {
+        if (!"ESSAY".equals(kind) && dto.getOptions() != null && !dto.getOptions().isEmpty()) {
             int optOrder = 1;
             for (QuestionOptionDto optDto : dto.getOptions()) {
                 QuestionOption opt = QuestionOption.builder()
@@ -393,7 +466,7 @@ public class ExamService {
             }
         }
 
-        return QuestionDto.from(question, savedOptions, true);
+        return QuestionDto.from(question, savedOptions, !answersHidden);
     }
 
     @Transactional
@@ -706,9 +779,13 @@ public class ExamService {
                         continue;
                     }
 
-                    boolean hasCorrect = options.stream().anyMatch(o -> Boolean.TRUE.equals(o.getIsCorrect()));
-                    if (!hasCorrect) {
+                    long correctCount = options.stream().filter(o -> Boolean.TRUE.equals(o.getIsCorrect())).count();
+                    if (correctCount == 0) {
                         errors.add("Dòng " + (r + 1) + ": Chưa chỉ định đáp án đúng (cột H) cho câu hỏi: " + (content.length() > 30 ? content.substring(0, 30) + "..." : content));
+                        continue;
+                    }
+                    if ("SINGLE".equals(kind) && correctCount > 1) {
+                        errors.add("Dòng " + (r + 1) + ": Câu hỏi SINGLE chỉ được chọn 1 đáp án đúng (cột H)");
                         continue;
                     }
                 }
@@ -781,9 +858,19 @@ public class ExamService {
             if (qDto.getOptions() == null || qDto.getOptions().size() < 2) {
                 throw new AppException(ErrorCode.VALIDATION_ERROR, "Câu số " + orderNo + ": Câu hỏi trắc nghiệm phải có ít nhất 2 đáp án");
             }
-            boolean hasCorrect = qDto.getOptions().stream().anyMatch(o -> Boolean.TRUE.equals(o.getIsCorrect()));
-            if (!hasCorrect) {
-                throw new AppException(ErrorCode.VALIDATION_ERROR, "Câu số " + orderNo + ": Phải có ít nhất 1 đáp án đúng");
+            for (QuestionOptionDto opt : qDto.getOptions()) {
+                if (opt.getContent() == null || opt.getContent().trim().isEmpty()) {
+                    throw new AppException(ErrorCode.VALIDATION_ERROR, "Câu số " + orderNo + ": Nội dung phương án không được để trống");
+                }
+            }
+            long correctCount = qDto.getOptions().stream()
+                    .filter(o -> Boolean.TRUE.equals(o.getIsCorrect()))
+                    .count();
+            if (correctCount == 0) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR, "Câu số " + orderNo + ": Chưa chọn đáp án đúng");
+            }
+            if ("SINGLE".equals(kind) && correctCount > 1) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR, "Câu số " + orderNo + ": Câu hỏi chọn 1 đáp án chỉ được chọn tối đa 1 đáp án đúng");
             }
         }
     }

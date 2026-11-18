@@ -308,6 +308,13 @@ public class AttendanceCheckInService {
                 }
                 if ("MISMATCH".equals(faceOut.faceStatus())) {
                     recordStatus = "PENDING";
+                    realtimePublisher.publishFaceAlert(
+                            session.getId(),
+                            studentCode,
+                            record.getFullName(),
+                            "FACE_MISMATCH",
+                            "Sinh viên " + studentCode + " (" + record.getFullName() + ") xác thực khuôn mặt KHÔNG KHỚP"
+                    );
                 }
             }
 
@@ -374,8 +381,17 @@ public class AttendanceCheckInService {
         if (faceOut.flag() != null) {
             flagSet.add(faceOut.flag());
         }
-        if ("MISMATCH".equals(faceOut.faceStatus()) && !"UNEXCUSED".equals(record.getStatus())) {
-            record.setStatus("PENDING");
+        if ("MISMATCH".equals(faceOut.faceStatus())) {
+            if (!"UNEXCUSED".equals(record.getStatus())) {
+                record.setStatus("PENDING");
+            }
+            realtimePublisher.publishFaceAlert(
+                    session.getId(),
+                    studentCode,
+                    fullName,
+                    "FACE_MISMATCH",
+                    "Sinh viên " + studentCode + " (" + fullName + ") xác thực khuôn mặt KHÔNG KHỚP"
+            );
         }
 
         StudentDeviceService.DeviceDecision devDecision = studentDeviceService.evaluateAndRecordDevice(

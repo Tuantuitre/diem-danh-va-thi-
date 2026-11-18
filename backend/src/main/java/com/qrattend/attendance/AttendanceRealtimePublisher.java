@@ -114,6 +114,17 @@ public class AttendanceRealtimePublisher {
         enqueue(dest, "DEVICE_ALERT", data);
     }
 
+    public void publishFaceAlert(Long sessionId, String studentCode, String fullName, String alertType, String message) {
+        String dest = "/topic/attendance/" + sessionId;
+        Map<String, Object> data = new HashMap<>();
+        data.put("sessionId", sessionId);
+        data.put("studentCode", studentCode);
+        data.put("fullName", fullName);
+        data.put("alertType", alertType);
+        data.put("message", message);
+        enqueue(dest, "FACE_ALERT", data);
+    }
+
     public void publishRosterChanged(Long sessionId, String studentCode, String action) {
         String dest = "/topic/attendance/" + sessionId;
         Map<String, Object> data = new HashMap<>();

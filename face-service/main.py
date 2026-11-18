@@ -82,13 +82,22 @@ def _compute_deterministic_512d_embedding(face_bgr: np.ndarray) -> List[float]:
     gray = cv2.cvtColor(face_bgr, cv2.COLOR_BGR2GRAY)
     gray = cv2.equalizeHist(cv2.resize(gray, (64, 64))).astype(np.float32) / 255.0
     dct_coeff = cv2.dct(gray)
+    dct_coeff[0, 0] = 0.0  # Zero out DC luminance to prevent false high cosine similarity
     low_freq = dct_coeff[:16, :16].flatten()
+    # Gradient orientation histograms (HOG style) across 4x4 blocks
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    mag, ang = cv2.cartToPolar(gx, gy, angleInDegrees=True)
     blocks = []
     for r in range(4):
         for c in range(4):
-            patch = gray[r * 16 : (r + 1) * 16, c * 16 : (c + 1) * 16]
-            hist, _ = np.histogram(patch, bins=16, range=(0.0, 1.0), density=True)
-            blocks.append(hist.astype(np.float32) * 0.25)
+            patch_mag = mag[r * 16 : (r + 1) * 16, c * 16 : (c + 1) * 16]
+            patch_ang = ang[r * 16 : (r + 1) * 16, c * 16 : (c + 1) * 16]
+            hist, _ = np.histogram(patch_ang, bins=16, range=(0.0, 360.0), weights=patch_mag)
+            h_norm = np.linalg.norm(hist)
+            if h_norm > 1e-7:
+                hist = hist / h_norm
+            blocks.append(hist.astype(np.float32))
     feat = np.concatenate([low_freq, np.concatenate(blocks)]).astype(np.float32)
     norm = float(np.linalg.norm(feat))
     if norm > 1e-8:

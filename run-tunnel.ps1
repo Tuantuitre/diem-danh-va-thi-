@@ -55,7 +55,7 @@ if (Test-Path $logFile) { Remove-Item $logFile -Force }
 
 Write-Host "Dang ket noi Cloudflare tunnel toi http://localhost:8088 bang $cfExe ..." -ForegroundColor Yellow
 
-$proc = Start-Process -FilePath $cfExe -ArgumentList "tunnel --url http://localhost:8088" -RedirectStandardError $logFile -NoNewWindow -PassThru
+$proc = Start-Process -FilePath $cfExe -ArgumentList "tunnel --protocol http2 --url http://localhost:8088" -RedirectStandardError $logFile -NoNewWindow -PassThru
 
 $foundUrl = $null
 $timeoutSeconds = 25

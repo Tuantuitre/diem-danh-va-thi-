@@ -1,6 +1,8 @@
 package com.qrattend.attempt;
 
 import com.qrattend.attempt.dto.AttemptDtos.*;
+import com.qrattend.common.AppException;
+import com.qrattend.common.ErrorCode;
 import com.qrattend.device.ClientIpResolver;
 import com.qrattend.face.FaceService;
 import com.qrattend.join.RotatingQrService;
@@ -84,12 +86,12 @@ public class PublicExamController {
 
     @PostMapping("/attempts/me/face-recheck")
     public ResponseEntity<Map<String, Object>> submitFaceRecheck(
-            @RequestBody FaceRecheckSubmitRequest recheckReq,
+            @RequestBody(required = false) FaceRecheckSubmitRequest recheckReq,
             HttpServletRequest request
     ) {
         ExamAttempt attempt = (ExamAttempt) request.getAttribute(AttemptTokenFilter.ATTEMPT_ATTR);
         if (attempt == null) {
-            return ResponseEntity.status(401).build();
+            throw new AppException(ErrorCode.UNAUTHORIZED, "Phiên làm bài không hợp lệ hoặc đã hết hạn");
         }
         AttemptInfoDto updated = examAttemptService.recheckFaceInLobby(
                 attempt,

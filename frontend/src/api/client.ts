@@ -46,7 +46,7 @@ api.interceptors.request.use(
         // ignore localStorage access error
       }
     }
-    if (attemptToken) {
+    if (attemptToken && !config.headers['X-Attempt-Token']) {
       config.headers['X-Attempt-Token'] = attemptToken;
     }
 
@@ -75,17 +75,24 @@ api.interceptors.response.use(
       }
     }
 
-    const message = errorData?.message || error.message || 'Lỗi kết nối máy chủ';
-    const code = errorData?.code || (error.code === 'ECONNABORTED' ? 'TIMEOUT' : 'NETWORK_ERROR');
+    const isJsonPayload = errorData && typeof errorData === 'object';
+    const isTunnelGatewayError = (status === 530 || status === 502 || status === 504) && (!isJsonPayload || !errorData.message);
+    const message = isTunnelGatewayError
+      ? `Kết nối qua đường hầm mạng (Tunnel) bị gián đoạn tạm thời (HTTP ${status}). Vui lòng thử lại sau vài giây.`
+      : (isJsonPayload ? errorData.message : undefined) || error.message || 'Lỗi kết nối máy chủ';
+    const code = (isJsonPayload ? errorData.code : undefined) || (error.code === 'ECONNABORTED' ? 'TIMEOUT' : 'NETWORK_ERROR');
+    const hint = (isJsonPayload ? errorData.hint : undefined) || (isTunnelGatewayError
+      ? 'Đường truyền mạng hoặc đường hầm tạm thời chập chờn. Bạn có thể bấm gửi lại ngay.'
+      : undefined);
     return Promise.reject({
       status,
       code,
       message,
-      errorId: errorData?.errorId,
-      hint: errorData?.hint,
-      path: errorData?.path,
-      fieldErrors: errorData?.fieldErrors,
-      extra: errorData?.extra,
+      errorId: isJsonPayload ? errorData.errorId : undefined,
+      hint,
+      path: isJsonPayload ? errorData.path : undefined,
+      fieldErrors: isJsonPayload ? errorData.fieldErrors : undefined,
+      extra: isJsonPayload ? errorData.extra : undefined,
       raw: error,
     });
   }

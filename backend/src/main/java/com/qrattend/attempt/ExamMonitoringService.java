@@ -140,8 +140,8 @@ public class ExamMonitoringService {
                         .build();
                 examMessageRepository.save(msg);
 
-                // Publish private message to student
-                realtimePublisher.sendWarning(attempt.getId(), msgText);
+                // Publish private message to student with messageId and violationCount
+                realtimePublisher.sendWarning(attempt.getId(), msg.getId(), msgText, newCount);
 
                 // Publish violation to teacher monitor
                 realtimePublisher.publishViolation(exam.getId(), Map.of(
@@ -429,7 +429,7 @@ public class ExamMonitoringService {
                 .build();
         examMessageRepository.save(msg);
 
-        realtimePublisher.sendWarning(attemptId, message);
+        realtimePublisher.sendWarning(attemptId, msg.getId(), message, attempt.getViolationCount());
 
         auditLogRepository.save(AuditLog.builder()
                 .actorId(teacherId)

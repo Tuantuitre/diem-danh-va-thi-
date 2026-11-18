@@ -118,9 +118,13 @@
       <div v-else class="question-list">
         <div
           v-for="(q, qIndex) in questions"
-          :key="q.id || `new_${qIndex}`"
+          :id="`question-card-${qIndex}`"
+          :key="getQuestionKey(q)"
           class="question-card"
-          :class="{ 'question-card--essay': q.kind === 'ESSAY' }"
+          :class="{
+            'question-card--essay': q.kind === 'ESSAY',
+            'question-card--error': invalidQuestionIndex === qIndex
+          }"
         >
           <!-- Card Header -->
           <div class="question-card-header">
@@ -149,6 +153,7 @@
                   :precision="2"
                   :disabled="exam.status !== 'DRAFT'"
                   style="width: 100px;"
+                  @change="markDirty(qIndex)"
                 />
               </div>
             </div>
@@ -190,6 +195,7 @@
               :rows="2"
               placeholder="Nhập nội dung câu hỏi..."
               :disabled="exam.status !== 'DRAFT'"
+              @input="handleQuestionInput(qIndex)"
             />
           </div>
 
@@ -197,7 +203,7 @@
           <div v-if="q.kind !== 'ESSAY'" class="options-container">
             <div class="options-label">
               <span>Các phương án trả lời:</span>
-              <span v-if="answersRevealed || !exam.answersHidden" class="answers-unmasked-hint">
+              <span v-if="!isQuestionAnswersMasked(q)" class="answers-unmasked-hint">
                 <el-icon><Check /></el-icon> Đang hiển thị đáp án đúng
               </span>
               <span v-else class="answers-masked-hint">
@@ -228,6 +234,7 @@
                   v-else
                   v-model="opt.isCorrect"
                   :disabled="exam.status !== 'DRAFT'"
+                  @change="handleMultipleCheckboxChange(q, qIndex)"
                 >
                   <span class="opt-letter">{{ getOptionLetter(optIndex) }}</span>
                 </el-checkbox>
@@ -239,6 +246,7 @@
                 placeholder="Nội dung phương án trả lời..."
                 :disabled="exam.status !== 'DRAFT'"
                 class="opt-input"
+                @input="handleQuestionInput(qIndex)"
               />
 
               <!-- Pin Last Switch [AGENT-ADDED NEW-014] -->
@@ -252,6 +260,7 @@
                     size="small"
                     :disabled="exam.status !== 'DRAFT'"
                     active-text="Ghim cuối"
+                    @change="markDirty(qIndex)"
                   />
                 </div>
               </el-tooltip>
@@ -263,7 +272,7 @@
                 circle
                 text
                 type="danger"
-                @click="removeOption(q, optIndex)"
+                @click="removeOption(q, optIndex, qIndex)"
               >
                 <el-icon><Close /></el-icon>
               </el-button>
@@ -274,7 +283,7 @@
               size="small"
               plain
               class="btn-add-opt"
-              @click="addOption(q)"
+              @click="addOption(q, qIndex)"
             >
               <el-icon><Plus /></el-icon> Thêm phương án trả lời
             </el-button>
@@ -282,13 +291,16 @@
 
           <!-- ESSAY Reference Answer Section -->
           <div v-else class="essay-container">
-            <div class="essay-label">Gợi ý chấm / Đáp án mẫu (Không gửi cho sinh viên):</div>
+            <div class="essay-label">Gợi ý chấm / Đáp án mẫu (Không bắt buộc — không gửi cho sinh viên):</div>
             <el-input
               v-model="q.referenceAnswer"
               type="textarea"
               :rows="3"
-              placeholder="Nhập tiêu chí chấm, các ý bắt buộc cần có trong bài làm..."
+              :placeholder="isQuestionAnswersMasked(q)
+                ? 'Gợi ý chấm đang được ẩn bảo mật. Bấm Hiện đáp án (15s) để xem hoặc nhập mới để ghi đè (có thể bỏ trống)...'
+                : 'Không bắt buộc. Có thể bỏ trống hoặc nhập tiêu chí chấm, các ý bắt buộc cần có trong bài làm...'"
               :disabled="exam.status !== 'DRAFT'"
+              @input="handleEssayRefInput(q, qIndex)"
             />
           </div>
         </div>
@@ -464,6 +476,12 @@ const revealing = ref(false);
 const exam = ref<ExamDto | null>(null);
 const questions = ref<QuestionDto[]>([]);
 const singleCorrectIndices = ref<number[]>([]);
+const invalidQuestionIndex = ref<number | null>(null);
+const hasUnsavedChanges = ref(false);
+const maskedQuestionIds = ref<Set<number>>(new Set());
+const modifiedAnswerQuestionIds = ref<Set<number>>(new Set());
+const clientKeys = new WeakMap<QuestionDto, string>();
+let clientUidCounter = 0;
 
 // 15-second reveal countdown timer
 const revealCountdown = ref(0);
@@ -485,7 +503,8 @@ const headerDescription = computed(() => {
 });
 
 const calculatedTotalPoints = computed(() => {
-  return questions.value.reduce((sum, q) => sum + (Number(q.points) || 0), 0);
+  const sum = questions.value.reduce((acc, q) => acc + (Number(q.points) || 0), 0);
+  return Number(sum.toFixed(2));
 });
 
 const isScoreMismatch = computed(() => {
@@ -497,6 +516,32 @@ function getOptionLetter(index: number): string {
   return String.fromCharCode(65 + index); // 0 -> A, 1 -> B, 2 -> C...
 }
 
+function getQuestionKey(q: QuestionDto): string | number {
+  if (q.id != null) return q.id;
+  let key = clientKeys.get(q);
+  if (!key) {
+    key = `new_${++clientUidCounter}`;
+    clientKeys.set(q, key);
+  }
+  return key;
+}
+
+function isQuestionAnswersMasked(q: QuestionDto): boolean {
+  return Boolean(
+    exam.value?.answersHidden &&
+    !answersRevealed.value &&
+    q.id != null &&
+    maskedQuestionIds.value.has(q.id)
+  );
+}
+
+function markDirty(qIndex?: number) {
+  hasUnsavedChanges.value = true;
+  if (qIndex === undefined || invalidQuestionIndex.value === qIndex) {
+    invalidQuestionIndex.value = null;
+  }
+}
+
 async function loadData() {
   loading.value = true;
   try {
@@ -506,6 +551,17 @@ async function loadData() {
     ]);
     exam.value = examRes.data;
     questions.value = qRes.data || [];
+    answersRevealed.value = false;
+    invalidQuestionIndex.value = null;
+    hasUnsavedChanges.value = false;
+    modifiedAnswerQuestionIds.value = new Set();
+    if (exam.value?.answersHidden) {
+      maskedQuestionIds.value = new Set(
+        questions.value.filter((q) => q.id != null).map((q) => q.id as number)
+      );
+    } else {
+      maskedQuestionIds.value = new Set();
+    }
     initSingleRadioIndices();
   } catch (err: any) {
     ElMessage.error(err.message || 'Lỗi khi tải thông tin đề thi');
@@ -518,32 +574,80 @@ function initSingleRadioIndices() {
   singleCorrectIndices.value = questions.value.map((q) => {
     if (q.kind === 'SINGLE' && q.options) {
       const idx = q.options.findIndex((o) => o.isCorrect === true);
-      return idx >= 0 ? idx : 0;
+      return idx >= 0 ? idx : -1;
     }
-    return 0;
+    return -1;
   });
 }
 
 function handleSingleRadioChange(qIndex: number, optIndex: number) {
   const q = questions.value[qIndex];
   if (!q || !q.options) return;
+  singleCorrectIndices.value[qIndex] = optIndex;
   q.options.forEach((opt, idx) => {
     opt.isCorrect = idx === optIndex;
   });
+  if (q.id != null) {
+    maskedQuestionIds.value.delete(q.id);
+    modifiedAnswerQuestionIds.value.add(q.id);
+  }
+  markDirty(qIndex);
+}
+
+function handleMultipleCheckboxChange(q: QuestionDto, qIndex: number) {
+  if (q.id != null) {
+    modifiedAnswerQuestionIds.value.add(q.id);
+    if (q.options && q.options.every((o) => typeof o.isCorrect === 'boolean')) {
+      maskedQuestionIds.value.delete(q.id);
+    }
+  }
+  markDirty(qIndex);
+}
+
+function handleEssayRefInput(q: QuestionDto, qIndex: number) {
+  if (q.id != null) {
+    maskedQuestionIds.value.delete(q.id);
+    modifiedAnswerQuestionIds.value.add(q.id);
+  }
+  markDirty(qIndex);
+}
+
+function handleQuestionInput(qIndex: number) {
+  markDirty(qIndex);
 }
 
 function handleKindChange(q: QuestionDto) {
   if (q.kind === 'ESSAY') {
     q.options = [];
+    if (q.id != null) {
+      maskedQuestionIds.value.delete(q.id);
+      modifiedAnswerQuestionIds.value.add(q.id);
+    }
   } else if (!q.options || q.options.length === 0) {
     q.options = [
-      { content: 'Phương án A', isCorrect: true, pinLast: false },
-      { content: 'Phương án B', isCorrect: false, pinLast: false },
-      { content: 'Phương án C', isCorrect: false, pinLast: false },
-      { content: 'Phương án D', isCorrect: false, pinLast: false },
+      { content: '', isCorrect: false, pinLast: false },
+      { content: '', isCorrect: false, pinLast: false },
+      { content: '', isCorrect: false, pinLast: false },
+      { content: '', isCorrect: false, pinLast: false },
     ];
+    if (q.id != null) {
+      maskedQuestionIds.value.delete(q.id);
+      modifiedAnswerQuestionIds.value.add(q.id);
+    }
+  } else if (q.kind === 'SINGLE') {
+    let foundFirst = false;
+    q.options.forEach((opt) => {
+      if (opt.isCorrect === true) {
+        if (!foundFirst) {
+          foundFirst = true;
+        } else {
+          opt.isCorrect = false;
+        }
+      }
+    });
   }
   initSingleRadioIndices();
+  markDirty();
 }
 
 function addQuestion(kind: 'SINGLE' | 'MULTIPLE' | 'ESSAY') {
@@ -554,7 +658,7 @@ function addQuestion(kind: 'SINGLE' | 'MULTIPLE' | 'ESSAY') {
     points: 1.0,
     orderNo: nextOrder,
     options: kind === 'ESSAY' ? [] : [
-      { content: '', isCorrect: true, pinLast: false },
+      { content: '', isCorrect: false, pinLast: false },
       { content: '', isCorrect: false, pinLast: false },
       { content: '', isCorrect: false, pinLast: false },
       { content: '', isCorrect: false, pinLast: false },
@@ -562,11 +666,18 @@ function addQuestion(kind: 'SINGLE' | 'MULTIPLE' | 'ESSAY') {
   };
   questions.value.push(newQ);
   initSingleRadioIndices();
+  markDirty();
 }
 
 function removeQuestion(index: number) {
+  const removed = questions.value[index];
+  if (removed?.id != null) {
+    maskedQuestionIds.value.delete(removed.id);
+    modifiedAnswerQuestionIds.value.delete(removed.id);
+  }
   questions.value.splice(index, 1);
   initSingleRadioIndices();
+  markDirty();
 }
 
 function moveQuestion(index: number, delta: number) {
@@ -575,66 +686,159 @@ function moveQuestion(index: number, delta: number) {
   const item = questions.value.splice(index, 1)[0];
   questions.value.splice(targetIndex, 0, item);
   initSingleRadioIndices();
+  markDirty();
 }
 
-function addOption(q: QuestionDto) {
+function addOption(q: QuestionDto, qIndex?: number) {
   q.options.push({
     content: '',
     isCorrect: false,
     pinLast: false,
   });
+  markDirty(qIndex);
 }
 
-function removeOption(q: QuestionDto, optIndex: number) {
+function removeOption(q: QuestionDto, optIndex: number, qIndex?: number) {
   q.options.splice(optIndex, 1);
   initSingleRadioIndices();
+  markDirty(qIndex);
+}
+
+function focusInvalidQuestion(index: number, message: string) {
+  invalidQuestionIndex.value = index;
+  ElMessage.warning(message);
+  const el = document.getElementById(`question-card-${index}`);
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
 }
 
 async function handleSaveQuestions() {
-  // Validate basic question fields
+  invalidQuestionIndex.value = null;
+
+  // Validate sequentially from question 1 to N (lowest to highest)
   for (let i = 0; i < questions.value.length; i++) {
     const q = questions.value[i];
     if (!q.content || !q.content.trim()) {
-      ElMessage.warning(`Câu số ${i + 1}: Vui lòng nhập nội dung câu hỏi`);
+      focusInvalidQuestion(i, `Câu số ${i + 1}: Vui lòng nhập nội dung câu hỏi`);
       return;
     }
     if (q.kind !== 'ESSAY') {
       if (!q.options || q.options.length < 2) {
-        ElMessage.warning(`Câu số ${i + 1}: Phải có ít nhất 2 đáp án`);
+        focusInvalidQuestion(i, `Câu số ${i + 1}: Phải có ít nhất 2 đáp án`);
         return;
       }
       const hasEmptyOpt = q.options.some((o) => !o.content || !o.content.trim());
       if (hasEmptyOpt) {
-        ElMessage.warning(`Câu số ${i + 1}: Nội dung phương án không được để trống`);
+        focusInvalidQuestion(i, `Câu số ${i + 1}: Nội dung phương án không được để trống`);
         return;
       }
-      const hasCorrect = q.options.some((o) => o.isCorrect === true);
-      if (!hasCorrect) {
-        ElMessage.warning(`Câu số ${i + 1}: Chưa chọn đáp án đúng`);
-        return;
+      const hasMaskedOptions = isQuestionAnswersMasked(q) && q.options.some((o) => o.isCorrect === undefined);
+      if (!hasMaskedOptions) {
+        const correctCount = q.options.filter((o) => o.isCorrect === true).length;
+        if (correctCount === 0) {
+          focusInvalidQuestion(i, `Câu số ${i + 1}: Chưa chọn đáp án đúng`);
+          return;
+        }
+        if (q.kind === 'SINGLE' && correctCount > 1) {
+          focusInvalidQuestion(i, `Câu số ${i + 1}: Câu hỏi chọn 1 đáp án chỉ được chọn 1 đáp án đúng`);
+          return;
+        }
       }
     }
   }
 
+  const localSnapshots = questions.value.map((q) => ({
+    wasMasked: isQuestionAnswersMasked(q),
+    referenceAnswer: q.referenceAnswer,
+    options: (q.options || []).map((o) => ({ isCorrect: o.isCorrect })),
+  }));
+
+  const payload: QuestionDto[] = questions.value.map((q, idx) => ({
+    ...q,
+    orderNo: idx + 1,
+    options: q.kind === 'ESSAY' ? [] : (q.options || []),
+  }));
+
   saving.value = true;
   try {
-    const res = await examApi.saveQuestions(examId, questions.value);
-    questions.value = res.data;
+    const res = await examApi.saveQuestions(examId, payload);
+    const savedList = res.data || [];
+
+    if (exam.value?.answersHidden && !answersRevealed.value) {
+      const nextMaskedIds = new Set<number>();
+      savedList.forEach((savedQ, idx) => {
+        const snap = localSnapshots[idx];
+        if (snap?.wasMasked) {
+          if (savedQ.id != null) {
+            nextMaskedIds.add(savedQ.id);
+          }
+        } else if (snap) {
+          if (savedQ.kind === 'ESSAY') {
+            savedQ.referenceAnswer = snap.referenceAnswer;
+          } else if (savedQ.options) {
+            savedQ.options.forEach((opt, optIdx) => {
+              opt.isCorrect = snap.options[optIdx]?.isCorrect;
+            });
+          }
+        }
+      });
+      maskedQuestionIds.value = nextMaskedIds;
+    } else {
+      maskedQuestionIds.value = new Set();
+    }
+
+    questions.value = savedList;
+    hasUnsavedChanges.value = false;
+    modifiedAnswerQuestionIds.value = new Set();
     initSingleRadioIndices();
     ElMessage.success('Đã lưu danh sách câu hỏi thành công');
   } catch (err: any) {
-    ElMessage.error(err.message || 'Lỗi khi lưu câu hỏi');
+    const msg = err.message || 'Lỗi khi lưu câu hỏi';
+    const match = typeof msg === 'string' ? msg.match(/Câu số (\d+)/) : null;
+    if (match) {
+      const idx = Number(match[1]) - 1;
+      if (idx >= 0 && idx < questions.value.length) {
+        invalidQuestionIndex.value = idx;
+        const el = document.getElementById(`question-card-${idx}`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+    }
+    ElMessage.error(msg);
   } finally {
     saving.value = false;
   }
+}
+
+async function hideAnswersPreservingDraft() {
+  stopRevealTimer();
+  if (exam.value?.status !== 'DRAFT' || !hasUnsavedChanges.value) {
+    await loadData();
+    return;
+  }
+  const nextMaskedIds = new Set<number>();
+  questions.value.forEach((lq) => {
+    if (lq.id != null && !modifiedAnswerQuestionIds.value.has(lq.id)) {
+      lq.referenceAnswer = undefined;
+      if (lq.options) {
+        lq.options.forEach((opt) => {
+          opt.isCorrect = undefined;
+        });
+      }
+      nextMaskedIds.add(lq.id);
+    }
+  });
+  maskedQuestionIds.value = nextMaskedIds;
+  initSingleRadioIndices();
 }
 
 // 15s Auto-hide Reveal Answers [AGENT-ADDED NEW-007]
 async function handleToggleRevealAnswers() {
   if (revealCountdown.value > 0) {
     // Manually hide answers early
-    stopRevealTimer();
-    await loadData();
+    await hideAnswersPreservingDraft();
     ElMessage.info('Đã ẩn đáp án đúng');
     return;
   }
@@ -642,7 +846,29 @@ async function handleToggleRevealAnswers() {
   revealing.value = true;
   try {
     const res = await examApi.revealAnswers(examId);
-    questions.value = res.data;
+    if (hasUnsavedChanges.value) {
+      const serverMap = new Map((res.data || []).map((sq) => [sq.id, sq]));
+      questions.value.forEach((lq) => {
+        if (lq.id != null && serverMap.has(lq.id)) {
+          const sq = serverMap.get(lq.id)!;
+          const isModified = modifiedAnswerQuestionIds.value.has(lq.id);
+          if (!isModified && sq.referenceAnswer !== undefined) {
+            lq.referenceAnswer = sq.referenceAnswer;
+          }
+          if (lq.options && sq.options) {
+            const sqOptMap = new Map(sq.options.map((so) => [so.id, so]));
+            lq.options.forEach((lo) => {
+              if (lo.id != null && sqOptMap.has(lo.id) && (!isModified || lo.isCorrect === undefined)) {
+                lo.isCorrect = sqOptMap.get(lo.id)!.isCorrect;
+              }
+            });
+          }
+        }
+      });
+    } else {
+      questions.value = res.data || [];
+    }
+    maskedQuestionIds.value = new Set();
     initSingleRadioIndices();
     answersRevealed.value = true;
     revealCountdown.value = 15;
@@ -651,8 +877,7 @@ async function handleToggleRevealAnswers() {
     revealTimer = setInterval(() => {
       revealCountdown.value--;
       if (revealCountdown.value <= 0) {
-        stopRevealTimer();
-        loadData();
+        void hideAnswersPreservingDraft();
         ElMessage.info('Hết 15 giây. Hệ thống đã tự động che giấu lại đáp án đúng.');
       }
     }, 1000);
@@ -794,6 +1019,10 @@ onBeforeUnmount(() => {
 }
 .question-card--essay {
   border-left: 4px solid var(--c-warning);
+}
+.question-card--error {
+  border-color: var(--el-color-danger, #f56c6c);
+  box-shadow: 0 0 0 2px rgba(245, 108, 108, 0.2);
 }
 
 .question-card-header {
