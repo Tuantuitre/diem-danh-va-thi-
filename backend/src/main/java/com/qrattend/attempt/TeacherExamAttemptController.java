@@ -1,5 +1,9 @@
 package com.qrattend.attempt;
 
+import com.qrattend.exam.Exam;
+import com.qrattend.exam.ExamRepository;
+import com.qrattend.common.AppException;
+import com.qrattend.common.ErrorCode;
 import com.qrattend.attempt.dto.AttemptDtos.ExtendExamRequest;
 import com.qrattend.attempt.dto.AttemptDtos.LobbyStudentDto;
 import com.qrattend.exam.ExamDto;
@@ -19,6 +23,7 @@ public class TeacherExamAttemptController {
     private final ExamAttemptService examAttemptService;
     private final ExamMonitoringService examMonitoringService;
     private final ExamGradingService examGradingService;
+    private final ExamRepository examRepository;
 
     @PostMapping("/{id}/start")
     public ResponseEntity<ExamDto> startExam(
@@ -206,6 +211,11 @@ public class TeacherExamAttemptController {
             @PathVariable Long id,
             @AuthenticationPrincipal CurrentUser currentUser
     ) {
+        Exam exam = examRepository.findByIdAndDeletedAtIsNull(id)
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
+        if ("RUNNING".equals(exam.getStatus())) {
+            examAttemptService.endExam(id, currentUser.getId());
+        }
         return ResponseEntity.ok(examGradingService.finalizeExam(id, currentUser.getId()));
     }
 
