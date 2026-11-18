@@ -401,7 +401,7 @@ public class ExamGradingService {
 
     @Transactional
     public ExamDto finalizeExam(Long examId, Long teacherId) {
-        Exam exam = examRepository.findByIdAndDeletedAtIsNull(examId)
+        Exam exam = examRepository.findByIdForUpdate(examId)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
 
         verifyOwnership(exam, teacherId);
@@ -411,6 +411,21 @@ public class ExamGradingService {
         }
         if ("DRAFT".equals(exam.getStatus()) || "PUBLISHED".equals(exam.getStatus())) {
             throw new AppException(ErrorCode.STATE_INVALID, "Bài thi chưa diễn ra, không thể chốt điểm");
+        }
+        if ("RUNNING".equals(exam.getStatus())) {
+            throw new AppException(ErrorCode.STATE_INVALID,
+                    "Bài thi đang diễn ra. Vui lòng bấm 'Kết thúc thi' trước khi chốt điểm.");
+        }
+        if (!"ENDED".equals(exam.getStatus()) && !"GRADING".equals(exam.getStatus())) {
+            throw new AppException(ErrorCode.STATE_INVALID,
+                    "Trạng thái bài thi hiện tại (" + exam.getStatus() + ") không cho phép chốt điểm");
+        }
+
+        // Defense-in-depth: ensure no attempt is still IN_PROGRESS before finalizing
+        List<ExamAttempt> inProgressAttempts = examAttemptRepository.findByExamIdAndStatus(examId, "IN_PROGRESS");
+        if (!inProgressAttempts.isEmpty()) {
+            throw new AppException(ErrorCode.STATE_INVALID,
+                    "Vẫn còn " + inProgressAttempts.size() + " thí sinh đang làm bài. Vui lòng ép nộp hoặc kết thúc bài thi trước khi chốt điểm.");
         }
 
         // CRITICAL CHECK: All submitted attempts must have gradingStatus == GRADED
@@ -453,7 +468,7 @@ public class ExamGradingService {
 
     @Transactional
     public ExamDto unlockExam(Long examId, String reason, Long teacherId) {
-        Exam exam = examRepository.findByIdAndDeletedAtIsNull(examId)
+        Exam exam = examRepository.findByIdForUpdate(examId)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
 
         verifyOwnership(exam, teacherId);
@@ -466,17 +481,20 @@ public class ExamGradingService {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Bắt buộc nhập lý do khi mở khoá điểm bài thi");
         }
 
+        boolean wasReleased = Boolean.TRUE.equals(exam.getResultsReleased());
+        exam.setStatus("GRADING");
+        exam.setFinalizedAt(null);
+        exam.setResultsReleased(false);
+        exam = examRepository.save(exam);
+
         auditLogRepository.save(AuditLog.builder()
                 .actorId(teacherId)
                 .action("UNLOCK_EXAM")
                 .entity("exam")
                 .entityId(examId)
-                .detail("Mở khoá bài thi | Lý do: " + reason.trim())
+                .detail("Mở khoá bài thi" + (wasReleased ? " (tự động thu hồi công bố kết quả)" : "")
+                        + " | Lý do: " + reason.trim())
                 .build());
-
-        exam.setStatus("GRADING");
-        exam.setFinalizedAt(null);
-        exam = examRepository.save(exam);
 
         List<ExamAttempt> submittedAttempts = examAttemptRepository.findByExamIdAndStatus(examId, "SUBMITTED");
         for (ExamAttempt a : submittedAttempts) {
@@ -489,12 +507,17 @@ public class ExamGradingService {
 
     @Transactional
     public ExamDto toggleReleaseResults(Long examId, Long teacherId) {
-        Exam exam = examRepository.findByIdAndDeletedAtIsNull(examId)
+        Exam exam = examRepository.findByIdForUpdate(examId)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
 
         verifyOwnership(exam, teacherId);
 
         boolean newRelease = !Boolean.TRUE.equals(exam.getResultsReleased());
+        if (newRelease && !"FINALIZED".equals(exam.getStatus())) {
+            throw new AppException(ErrorCode.STATE_INVALID,
+                    "Cần chốt điểm bài thi (FINALIZED) trước khi công bố kết quả cho thí sinh.");
+        }
+
         exam.setResultsReleased(newRelease);
         exam = examRepository.save(exam);
 

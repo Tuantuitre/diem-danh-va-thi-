@@ -510,4 +510,159 @@ class ExamIntegrationTest {
         assertThat(questions.get(0).getContent()).isEqualTo("1 + 1 bằng mấy?");
         assertThat(questions.get(1).getKind()).isEqualTo("ESSAY");
     }
+
+    @Test
+    @DisplayName("Round 3 Bug #2: Import Excel khi answersHidden=true -> GET trả hasCorrectAnswer=true -> Lưu lại không báo lỗi giả Câu 1; báo tuần tự câu thấp đến cao")
+    void testImportExcelWithAnswersHidden_SavePreservesMaskedAndValidatesSequentially() throws Exception {
+        Exam exam = examRepository.save(Exam.builder()
+                .courseSectionId(courseSectionA.getId())
+                .title("Đề import Excel có answersHidden")
+                .type("MCQ")
+                .durationMinutes(45)
+                .status("DRAFT")
+                .answersHidden(true)
+                .createdBy(teacherA.getId())
+                .build());
+
+        // Check ExamDto.editable on DRAFT
+        mockMvc.perform(get("/api/v1/exams/" + exam.getId())
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.editable").value(true));
+
+        byte[] excelBytes;
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet("Questions");
+            Row header = sheet.createRow(0);
+            header.createCell(0).setCellValue("Loại");
+            header.createCell(1).setCellValue("Nội dung");
+            header.createCell(2).setCellValue("Điểm");
+            header.createCell(3).setCellValue("A");
+            header.createCell(4).setCellValue("B");
+            header.createCell(5).setCellValue("C");
+            header.createCell(6).setCellValue("D");
+            header.createCell(7).setCellValue("Đúng");
+
+            // Q1 SINGLE
+            Row r1 = sheet.createRow(1);
+            r1.createCell(0).setCellValue("SINGLE");
+            r1.createCell(1).setCellValue("Câu hỏi Excel 1");
+            r1.createCell(2).setCellValue(2.0);
+            r1.createCell(3).setCellValue("Opt A");
+            r1.createCell(4).setCellValue("Opt B");
+            r1.createCell(7).setCellValue("A");
+
+            // Q2 MULTIPLE
+            Row r2 = sheet.createRow(2);
+            r2.createCell(0).setCellValue("MULTIPLE");
+            r2.createCell(1).setCellValue("Câu hỏi Excel 2");
+            r2.createCell(2).setCellValue(3.0);
+            r2.createCell(3).setCellValue("Opt A");
+            r2.createCell(4).setCellValue("Opt B");
+            r2.createCell(5).setCellValue("Opt C");
+            r2.createCell(7).setCellValue("A,C");
+
+            // Q3 ESSAY without reference answer
+            Row r3 = sheet.createRow(3);
+            r3.createCell(0).setCellValue("ESSAY");
+            r3.createCell(1).setCellValue("Câu tự luận không gợi ý");
+            r3.createCell(2).setCellValue(5.0);
+
+            wb.write(bos);
+            excelBytes = bos.toByteArray();
+        }
+
+        MockMultipartFile file = new MockMultipartFile(
+                "file",
+                "round3.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                excelBytes
+        );
+
+        mockMvc.perform(multipart("/api/v1/exams/" + exam.getId() + "/questions/import")
+                        .file(file)
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(3)));
+
+        // GET questions while answersHidden=true: options[*].isCorrect hidden, hasCorrectAnswer=true
+        String getJson = mockMvc.perform(get("/api/v1/exams/" + exam.getId() + "/questions")
+                        .header("Authorization", "Bearer " + tokenTeacherA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(3)))
+                .andExpect(jsonPath("$[0].hasCorrectAnswer").value(true))
+                .andExpect(jsonPath("$[0].options[0].isCorrect").doesNotExist())
+                .andExpect(jsonPath("$[1].hasCorrectAnswer").value(true))
+                .andExpect(jsonPath("$[2].hasCorrectAnswer").value(true))
+                .andReturn().getResponse().getContentAsString();
+
+        // Re-save exact GET payload -> MUST succeed (no false "Câu số 1: Chưa chọn đáp án đúng")
+        mockMvc.perform(post("/api/v1/exams/" + exam.getId() + "/questions")
+                        .header("Authorization", "Bearer " + tokenTeacherA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(getJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(3)))
+                .andExpect(jsonPath("$[0].hasCorrectAnswer").value(true));
+
+        // Now build a 6-question list where Q1,Q2 ok (masked from DB or explicit), Q3 & Q6 missing answers, Q4 ESSAY without answer
+        @SuppressWarnings("unchecked")
+        List<QuestionDto> loaded = objectMapper.readValue(
+                mockMvc.perform(get("/api/v1/exams/" + exam.getId() + "/questions")
+                                .header("Authorization", "Bearer " + tokenTeacherA))
+                        .andReturn().getResponse().getContentAsString(),
+                objectMapper.getTypeFactory().constructCollectionType(List.class, QuestionDto.class)
+        );
+
+        // Keep Q1, Q2 masked from GET (index 0, 1); put ESSAY at Q4, missing MCQ at Q3 & Q6
+        QuestionDto q1Masked = loaded.get(0);
+        QuestionDto q2Masked = loaded.get(1);
+        QuestionDto q3Missing = QuestionDto.builder()
+                .kind("SINGLE").content("Câu 3 thiếu ĐA").points(BigDecimal.ONE)
+                .options(List.of(
+                        QuestionOptionDto.builder().content("3A").isCorrect(false).build(),
+                        QuestionOptionDto.builder().content("3B").isCorrect(false).build()
+                )).build();
+        QuestionDto q4EssayNoRef = QuestionDto.builder()
+                .kind("ESSAY").content("Câu 4 tự luận không đáp án mẫu").points(BigDecimal.ONE)
+                .options(List.of()).build();
+        QuestionDto q5Valid = QuestionDto.builder()
+                .kind("SINGLE").content("Câu 5 hợp lệ").points(BigDecimal.ONE)
+                .options(List.of(
+                        QuestionOptionDto.builder().content("5A").isCorrect(true).build(),
+                        QuestionOptionDto.builder().content("5B").isCorrect(false).build()
+                )).build();
+        QuestionDto q6Missing = QuestionDto.builder()
+                .kind("MULTIPLE").content("Câu 6 thiếu ĐA").points(BigDecimal.ONE)
+                .options(List.of(
+                        QuestionOptionDto.builder().content("6A").isCorrect(false).build(),
+                        QuestionOptionDto.builder().content("6B").isCorrect(false).build()
+                )).build();
+
+        // Missing at Q3 and Q6 -> must report lowest ("Câu số 3"), NOT Câu số 1
+        mockMvc.perform(post("/api/v1/exams/" + exam.getId() + "/questions")
+                        .header("Authorization", "Bearer " + tokenTeacherA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(q1Masked, q2Masked, q3Missing, q4EssayNoRef, q5Valid, q6Missing))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("Câu số 3")));
+
+        // Fix Q3, leave Q6 missing -> must report "Câu số 6"
+        q3Missing.getOptions().get(0).setIsCorrect(true);
+        mockMvc.perform(post("/api/v1/exams/" + exam.getId() + "/questions")
+                        .header("Authorization", "Bearer " + tokenTeacherA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(q1Masked, q2Masked, q3Missing, q4EssayNoRef, q5Valid, q6Missing))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("Câu số 6")));
+
+        // Fix Q6 -> saves all 6 including ESSAY with no referenceAnswer
+        q6Missing.getOptions().get(1).setIsCorrect(true);
+        mockMvc.perform(post("/api/v1/exams/" + exam.getId() + "/questions")
+                        .header("Authorization", "Bearer " + tokenTeacherA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(q1Masked, q2Masked, q3Missing, q4EssayNoRef, q5Valid, q6Missing))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(6)));
+    }
 }

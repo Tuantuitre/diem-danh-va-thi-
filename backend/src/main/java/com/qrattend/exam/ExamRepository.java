@@ -1,6 +1,8 @@
 package com.qrattend.exam;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -14,6 +16,10 @@ public interface ExamRepository extends JpaRepository<Exam, Long> {
     boolean existsByCourseSectionId(Long courseSectionId);
 
     Optional<Exam> findByIdAndDeletedAtIsNull(Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM Exam e WHERE e.id = :id AND e.deletedAt IS NULL")
+    Optional<Exam> findByIdForUpdate(@Param("id") Long id);
 
     List<Exam> findByCourseSectionIdAndDeletedAtIsNullOrderByCreatedAtDesc(Long courseSectionId);
 

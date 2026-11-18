@@ -16,10 +16,16 @@
         </el-button>
 
         <!-- Release Results Toggle -->
-        <el-tooltip :content="overview?.resultsReleased ? 'Đang công bố kết quả cho thí sinh tra cứu' : 'Chưa công bố kết quả'" placement="bottom">
+        <el-tooltip
+          :content="overview?.status !== 'FINALIZED' && !overview?.resultsReleased
+            ? 'Cần chốt điểm bài thi trước khi công bố kết quả cho thí sinh'
+            : (overview?.resultsReleased ? 'Đang công bố kết quả cho thí sinh tra cứu' : 'Chưa công bố kết quả')"
+          placement="bottom"
+        >
           <el-button
             :type="overview?.resultsReleased ? 'success' : 'info'"
             plain
+            :disabled="!canToggleRelease"
             :loading="togglingRelease"
             @click="handleToggleRelease"
           >
@@ -79,15 +85,24 @@
           <span>Mở khoá điểm bài thi</span>
         </el-button>
 
-        <el-button
+        <el-tooltip
           v-else
-          type="success"
-          :loading="finalizing"
-          @click="handleFinalize"
+          :disabled="canFinalizeExam"
+          :content="overview?.status === 'RUNNING'
+            ? 'Bài thi đang diễn ra. Vui lòng bấm Kết thúc thi ở Phòng giám sát trước khi chốt điểm'
+            : 'Chỉ có thể chốt điểm sau khi bài thi đã kết thúc'"
+          placement="bottom"
         >
-          <el-icon><Lock /></el-icon>
-          <span>Chốt điểm bài thi</span>
-        </el-button>
+          <el-button
+            type="success"
+            :disabled="!canFinalizeExam"
+            :loading="finalizing"
+            @click="handleFinalize"
+          >
+            <el-icon><Lock /></el-icon>
+            <span>Chốt điểm bài thi</span>
+          </el-button>
+        </el-tooltip>
       </template>
     </PageHeader>
 
@@ -121,9 +136,9 @@
         <StatCard
           variant="icon"
           label="Trạng thái bài thi"
-          :value="overview?.status === 'FINALIZED' ? (overview?.resultsReleased ? 'ĐÃ HOÀN THÀNH' : 'ĐÃ CHỐT') : 'ĐANG CHẤM'"
-          :subLabel="overview?.status === 'FINALIZED' ? (overview?.resultsReleased ? 'Đã khoá điểm & công bố kết quả' : 'Đã khoá điểm chính thức') : 'Chưa chốt điểm'"
-          :iconBg="overview?.status === 'FINALIZED' ? 'var(--c-success)' : 'var(--c-cyan)'"
+          :value="examStatusDisplay.label"
+          :subLabel="examStatusDisplay.subLabel"
+          :iconBg="examStatusDisplay.iconBg"
           :icon="overview?.status === 'FINALIZED' ? Lock : Clock"
         />
       </div>
@@ -723,6 +738,58 @@ const canGradeAttempt = computed(
   () => overview.value?.status !== 'FINALIZED' && selectedAttempt.value?.status === 'SUBMITTED'
 );
 
+const canFinalizeExam = computed(
+  () => overview.value?.status === 'ENDED' || overview.value?.status === 'GRADING'
+);
+
+const canToggleRelease = computed(
+  () => overview.value?.status === 'FINALIZED' || Boolean(overview.value?.resultsReleased)
+);
+
+const examStatusDisplay = computed(() => {
+  const st = overview.value?.status;
+  const released = Boolean(overview.value?.resultsReleased);
+  if (st === 'RUNNING') {
+    return {
+      label: 'ĐANG THI',
+      subLabel: 'Cần bấm Kết thúc thi trước khi chấm & chốt',
+      iconBg: 'var(--c-warning)',
+    };
+  }
+  if (st === 'ENDED') {
+    return {
+      label: 'CHỜ CHẤM',
+      subLabel: 'Đã kết thúc thi, chờ chấm & chốt điểm',
+      iconBg: 'var(--c-cyan)',
+    };
+  }
+  if (st === 'GRADING') {
+    return {
+      label: 'ĐANG CHẤM',
+      subLabel: 'Chưa chốt điểm chính thức',
+      iconBg: 'var(--c-cyan)',
+    };
+  }
+  if (st === 'FINALIZED') {
+    return released
+      ? {
+          label: 'ĐÃ HOÀN THÀNH',
+          subLabel: 'Đã khoá điểm & công bố kết quả',
+          iconBg: 'var(--c-success)',
+        }
+      : {
+          label: 'ĐÃ CHỐT ĐIỂM',
+          subLabel: 'Đã khoá điểm — bấm Công bố kết quả để hoàn thành',
+          iconBg: 'var(--c-success)',
+        };
+  }
+  return {
+    label: st || 'CHƯA BẮT ĐẦU',
+    subLabel: 'Bài thi chưa diễn ra',
+    iconBg: 'var(--c-info)',
+  };
+});
+
 function getCandidateTagType(c: { status: string; gradingStatus: string }): 'success' | 'primary' | 'warning' | 'info' {
   if (c.status !== 'SUBMITTED') return 'info';
   if (c.gradingStatus === 'FINAL') return 'success';
@@ -1008,6 +1075,15 @@ async function submitOverrideScore() {
 async function handleFinalize() {
   if (!overview.value) return;
 
+  if (overview.value.status === 'RUNNING') {
+    ElMessageBox.alert(
+      'Bài thi vẫn đang diễn ra. Vui lòng vào Phòng giám sát và bấm "KẾT THÚC THI" trước khi chốt điểm.',
+      'Chưa thể chốt điểm',
+      { type: 'warning' }
+    );
+    return;
+  }
+
   if (overview.value.pendingCount > 0) {
     ElMessageBox.alert(
       `Hiện vẫn còn ${overview.value.pendingCount} thí sinh chưa được chấm điểm đầy đủ. Bạn cần chấm xong tất cả các câu tự luận trước khi chốt điểm.`,
@@ -1056,7 +1132,7 @@ async function submitUnlock() {
   try {
     await unlockExam(examId, unlockReasonVal.value.trim());
     unlockDialogVisible.value = false;
-    ElMessage.success('Đã mở khoá điểm bài thi!');
+    ElMessage.success('Đã mở khoá điểm bài thi và tự động thu hồi công bố kết quả!');
     await loadOverview();
     if (selectedAttempt.value) {
       const match = overview.value?.candidates.find((c) => c.attemptId === selectedAttempt.value?.attemptId);
@@ -1148,12 +1224,8 @@ onMounted(() => {
 
 .stat-cards-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 16px;
-
-  @media (max-width: 1024px) {
-    grid-template-columns: repeat(2, 1fr);
-  }
 }
 
 .master-detail-wrapper {

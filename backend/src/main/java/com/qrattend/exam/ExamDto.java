@@ -78,6 +78,8 @@ public class ExamDto {
 
     private Integer questionCount;
 
+    private Boolean editable;
+
     public static ExamDto from(Exam e) {
         return ExamDto.builder()
                 .id(e.getId())
@@ -86,6 +88,7 @@ public class ExamDto {
                 .description(e.getDescription())
                 .type(e.getType())
                 .status(e.getStatus())
+                .editable("DRAFT".equals(e.getStatus()))
                 .durationMinutes(e.getDurationMinutes())
                 .maxScore(e.getMaxScore())
                 .openAt(e.getOpenAt())

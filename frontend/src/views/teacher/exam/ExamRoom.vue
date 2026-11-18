@@ -53,11 +53,15 @@
 
         <el-button
           v-if="exam?.status === 'ENDED' || exam?.status === 'GRADING' || exam?.status === 'FINALIZED'"
-          type="primary"
+          :type="exam?.status === 'FINALIZED' && exam?.resultsReleased ? 'success' : 'primary'"
           @click="$router.push(`/exams/${examId}/grading`)"
         >
           <el-icon><EditPen /></el-icon>
-          {{ exam?.status === 'FINALIZED' ? 'Xem bảng điểm' : 'Chấm điểm bài thi' }}
+          {{
+            exam?.status === 'FINALIZED'
+              ? (exam?.resultsReleased ? 'Xem kết quả (Đã hoàn thành)' : 'Xem bảng điểm (Đã chốt)')
+              : 'Chấm điểm bài thi'
+          }}
         </el-button>
 
         <el-button
@@ -249,58 +253,60 @@
               <el-table-column label="Thao tác" width="220" fixed="right">
                 <template #default="{ row }">
                   <div class="action-buttons-cell">
-                    <!-- HOLD Actions -->
-                    <template v-if="row.status === 'HOLD'">
-                      <el-button type="success" size="small" @click="handleAllowEntry(row)">Cho phép</el-button>
-                      <el-button type="danger" size="small" plain @click="handleDenyEntry(row)">Từ chối</el-button>
-                      <el-button size="small" plain @click="handleResetStudent(row)">Reset</el-button>
-                    </template>
+                    <template v-if="exam?.status === 'PUBLISHED' || exam?.status === 'RUNNING'">
+                      <!-- HOLD Actions -->
+                      <template v-if="row.status === 'HOLD'">
+                        <el-button type="success" size="small" @click="handleAllowEntry(row)">Cho phép</el-button>
+                        <el-button type="danger" size="small" plain @click="handleDenyEntry(row)">Từ chối</el-button>
+                        <el-button size="small" plain @click="handleResetStudent(row)">Reset</el-button>
+                      </template>
 
-                    <!-- JOINED Actions (Waiting in Lobby) -->
-                    <template v-else-if="row.status === 'JOINED'">
-                      <el-button type="danger" size="small" plain @click="handleDenyEntry(row)">Từ chối</el-button>
-                      <el-button size="small" plain @click="handleResetStudent(row)">Reset lượt</el-button>
-                    </template>
+                      <!-- JOINED Actions (Waiting in Lobby) -->
+                      <template v-else-if="row.status === 'JOINED'">
+                        <el-button type="danger" size="small" plain @click="handleDenyEntry(row)">Từ chối</el-button>
+                        <el-button size="small" plain @click="handleResetStudent(row)">Reset lượt</el-button>
+                      </template>
 
-                    <!-- DENIED Actions -->
-                    <template v-else-if="row.status === 'DENIED'">
-                      <el-button type="success" size="small" @click="handleAllowEntry(row)">Cho phép lại</el-button>
-                      <el-button size="small" plain @click="handleResetStudent(row)">Reset lượt</el-button>
-                    </template>
+                      <!-- DENIED Actions -->
+                      <template v-else-if="row.status === 'DENIED'">
+                        <el-button type="success" size="small" @click="handleAllowEntry(row)">Cho phép lại</el-button>
+                        <el-button size="small" plain @click="handleResetStudent(row)">Reset lượt</el-button>
+                      </template>
 
-                    <!-- Active Taking Actions -->
-                    <template v-else-if="row.status === 'IN_PROGRESS'">
-                      <el-button
-                        type="warning"
-                        size="small"
-                        plain
-                        title="Gửi cảnh báo tới màn hình thí sinh"
-                        @click="openWarnDialog(row)"
-                      >
-                        Cảnh báo
-                      </el-button>
-                      <el-dropdown trigger="click" @command="(cmd: string) => handleStudentAction(cmd, row)">
-                        <el-button size="small" plain>
-                          Thêm <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                      <!-- Active Taking Actions -->
+                      <template v-else-if="row.status === 'IN_PROGRESS'">
+                        <el-button
+                          type="warning"
+                          size="small"
+                          plain
+                          title="Gửi cảnh báo tới màn hình thí sinh"
+                          @click="openWarnDialog(row)"
+                        >
+                          Cảnh báo
                         </el-button>
-                        <template #dropdown>
-                          <el-dropdown-menu>
-                            <el-dropdown-item command="extend">Gia hạn riêng</el-dropdown-item>
-                            <el-dropdown-item command="approve_device">Duyệt đổi thiết bị</el-dropdown-item>
-                            <el-dropdown-item command="force_submit" divided style="color: #ef4444;">
-                              Ép nộp bài
-                            </el-dropdown-item>
-                            <el-dropdown-item command="reset">Reset lượt</el-dropdown-item>
-                          </el-dropdown-menu>
-                        </template>
-                      </el-dropdown>
-                    </template>
+                        <el-dropdown trigger="click" @command="(cmd: string) => handleStudentAction(cmd, row)">
+                          <el-button size="small" plain>
+                            Thêm <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                          </el-button>
+                          <template #dropdown>
+                            <el-dropdown-menu>
+                              <el-dropdown-item command="extend">Gia hạn riêng</el-dropdown-item>
+                              <el-dropdown-item command="approve_device">Duyệt đổi thiết bị</el-dropdown-item>
+                              <el-dropdown-item command="force_submit" divided style="color: #ef4444;">
+                                Ép nộp bài
+                              </el-dropdown-item>
+                              <el-dropdown-item command="reset">Reset lượt</el-dropdown-item>
+                            </el-dropdown-menu>
+                          </template>
+                        </el-dropdown>
+                      </template>
 
-                    <!-- Other Statuses (e.g. SUBMITTED) -->
-                    <template v-else>
-                      <el-button size="small" plain @click="handleResetStudent(row)">
-                        Reset lượt
-                      </el-button>
+                      <!-- Other Statuses (e.g. SUBMITTED) -->
+                      <template v-else>
+                        <el-button size="small" plain @click="handleResetStudent(row)">
+                          Reset lượt
+                        </el-button>
+                      </template>
                     </template>
 
                     <!-- Always Allow Timeline -->
@@ -1154,11 +1160,23 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 20px;
+  min-width: 0;
+  container-type: inline-size;
+  container-name: exam-room;
+}
+
+.content-body {
+  min-width: 0;
+  width: 100%;
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 20px 24px;
+  box-sizing: border-box;
 }
 
 .kpi-banner {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 16px;
   margin-bottom: 20px;
 }
@@ -1173,15 +1191,17 @@ onUnmounted(() => {
 /* Split Cockpit Layout */
 .cockpit-layout {
   display: grid;
-  grid-template-columns: 1fr 340px;
+  grid-template-columns: minmax(0, 1fr) 340px;
   gap: 20px;
   align-items: start;
+  min-width: 0;
 }
 
 .cockpit-main {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
 }
 
 .room-filter-row {
@@ -1207,7 +1227,9 @@ onUnmounted(() => {
   background: var(--c-surface);
   border: 1px solid var(--c-border);
   border-radius: var(--r-lg);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  min-width: 0;
   box-shadow: var(--sh-card);
 }
 
@@ -1326,6 +1348,15 @@ onUnmounted(() => {
 .cockpit-sidebar {
   position: sticky;
   top: 80px;
+  width: 340px;
+  min-width: 340px;
+  max-width: 340px;
+  flex-shrink: 0;
+  align-self: start;
+  height: calc(100vh - 100px);
+  max-height: calc(100vh - 100px);
+  display: flex;
+  flex-direction: column;
 
   .feed-card {
     background: var(--c-surface);
@@ -1333,12 +1364,17 @@ onUnmounted(() => {
     border-radius: var(--r-lg);
     overflow: hidden;
     box-shadow: var(--sh-card);
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-height: 100%;
   }
 
   .feed-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-shrink: 0;
     padding: 14px 16px;
     background: #f8fafc;
     border-bottom: 1px solid var(--c-border);
@@ -1350,6 +1386,7 @@ onUnmounted(() => {
       font-size: 13px;
       font-weight: 700;
       color: #1e293b;
+      min-width: 0;
     }
 
     .feed-count {
@@ -1359,11 +1396,14 @@ onUnmounted(() => {
       font-weight: 700;
       padding: 2px 7px;
       border-radius: 10px;
+      flex-shrink: 0;
     }
   }
 
   .feed-stream {
-    max-height: calc(100vh - 280px);
+    flex: 1;
+    min-height: 0;
+    max-height: calc(100vh - 160px);
     overflow-y: auto;
     padding: 10px;
     display: flex;
@@ -1572,9 +1612,49 @@ onUnmounted(() => {
   display: inline-block;
 }
 
-@media (max-width: 1200px) {
-  .cockpit-layout { grid-template-columns: 1fr; }
-  .cockpit-sidebar { position: static; }
-  .kpi-banner { grid-template-columns: repeat(3, 1fr); }
+@container exam-room (max-width: 820px) {
+  .cockpit-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cockpit-sidebar {
+    position: static;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: auto;
+    max-height: 440px;
+
+    .feed-card {
+      height: 440px;
+      max-height: 440px;
+    }
+
+    .feed-stream {
+      max-height: 360px;
+    }
+  }
+}
+
+@media (max-width: 820px) {
+  .cockpit-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cockpit-sidebar {
+    position: static;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: auto;
+    max-height: 440px;
+
+    .feed-card {
+      height: 440px;
+      max-height: 440px;
+    }
+
+    .feed-stream {
+      max-height: 360px;
+    }
+  }
 }
 </style>

@@ -31,14 +31,20 @@ public class QuestionDto {
 
     private String referenceAnswer;
 
+    private Boolean hasCorrectAnswer;
+
     @Valid
     @Builder.Default
     private List<QuestionOptionDto> options = new ArrayList<>();
 
     public static QuestionDto from(Question q, List<QuestionOption> options, boolean includeAnswers) {
         List<QuestionOptionDto> optionDtos = new ArrayList<>();
+        boolean hasCorrect = "ESSAY".equalsIgnoreCase(q.getKind());
         if (options != null) {
             for (QuestionOption opt : options) {
+                if (Boolean.TRUE.equals(opt.getIsCorrect())) {
+                    hasCorrect = true;
+                }
                 optionDtos.add(QuestionOptionDto.from(opt, includeAnswers));
             }
         }
@@ -49,6 +55,7 @@ public class QuestionDto {
                 .points(q.getPoints())
                 .orderNo(q.getOrderNo())
                 .referenceAnswer(includeAnswers ? q.getReferenceAnswer() : null)
+                .hasCorrectAnswer(hasCorrect)
                 .options(optionDtos)
                 .build();
     }

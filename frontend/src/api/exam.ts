@@ -43,6 +43,7 @@ export interface ExamDto {
   createdAt: string;
   updatedAt: string;
   questionCount: number;
+  editable?: boolean;
 }
 
 export interface QuestionOptionDto {
@@ -60,6 +61,7 @@ export interface QuestionDto {
   points: number;
   orderNo?: number;
   referenceAnswer?: string;
+  hasCorrectAnswer?: boolean;
   options: QuestionOptionDto[];
 }
 

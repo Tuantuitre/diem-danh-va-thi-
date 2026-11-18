@@ -30,7 +30,7 @@
 
         <!-- Excel Import Button [AGENT-ADDED NEW-010] -->
         <el-button
-          v-if="exam && exam.status === 'DRAFT'"
+          v-if="isEditable"
           plain
           @click="importModalVisible = true"
         >
@@ -40,7 +40,7 @@
 
         <!-- Save Button -->
         <el-button
-          v-if="exam && exam.status === 'DRAFT'"
+          v-if="isEditable"
           type="success"
           class="btn-save-primary"
           :loading="saving"
@@ -57,16 +57,30 @@
     </PageHeader>
 
     <div v-if="exam" class="content-body">
-      <!-- Read-only Alert when not DRAFT -->
+      <!-- Status-aware Read-only Alert when not DRAFT -->
       <el-alert
-        v-if="exam.status !== 'DRAFT'"
-        title="Đề thi đã được xuất bản hoặc đang diễn ra"
-        description="Bạn đang ở chế độ xem. Chỉ có thể chỉnh sửa câu hỏi khi đề thi ở trạng thái Bản nháp (DRAFT)."
-        type="info"
+        v-if="!isEditable"
+        :title="statusBanner.title"
+        :type="statusBanner.type"
         show-icon
         :closable="false"
         style="margin-bottom: 20px;"
-      />
+      >
+        <template #default>
+          <div class="status-banner-content">
+            <span>{{ statusBanner.description }}</span>
+            <el-button
+              v-if="statusBanner.actionLabel && statusBanner.actionRoute"
+              size="small"
+              :type="statusBanner.type === 'warning' ? 'warning' : 'primary'"
+              plain
+              @click="$router.push(statusBanner.actionRoute)"
+            >
+              {{ statusBanner.actionLabel }}
+            </el-button>
+          </div>
+        </template>
+      </el-alert>
 
       <!-- Summary Stat Bar -->
       <div class="summary-bar">
@@ -85,7 +99,7 @@
           </span>
         </div>
 
-        <div v-if="exam.status === 'DRAFT'" class="summary-right">
+        <div v-if="isEditable" class="summary-right">
           <el-button size="small" type="primary" plain @click="addQuestion('SINGLE')">
             <el-icon><Plus /></el-icon> Thêm Trắc nghiệm (1 đáp án)
           </el-button>
@@ -134,7 +148,7 @@
                 v-model="q.kind"
                 size="small"
                 style="width: 170px;"
-                :disabled="exam.status !== 'DRAFT'"
+                :disabled="!isEditable"
                 @change="handleKindChange(q)"
               >
                 <el-option label="Trắc nghiệm (1 ĐA)" value="SINGLE" />
@@ -151,14 +165,14 @@
                   :max="10"
                   :step="0.25"
                   :precision="2"
-                  :disabled="exam.status !== 'DRAFT'"
+                  :disabled="!isEditable"
                   style="width: 100px;"
                   @change="markDirty(qIndex)"
                 />
               </div>
             </div>
 
-            <div v-if="exam.status === 'DRAFT'" class="header-right">
+            <div v-if="isEditable" class="header-right">
               <el-button
                 size="small"
                 circle
@@ -194,7 +208,7 @@
               type="textarea"
               :rows="2"
               placeholder="Nhập nội dung câu hỏi..."
-              :disabled="exam.status !== 'DRAFT'"
+              :disabled="!isEditable"
               @input="handleQuestionInput(qIndex)"
             />
           </div>
@@ -206,8 +220,11 @@
               <span v-if="!isQuestionAnswersMasked(q)" class="answers-unmasked-hint">
                 <el-icon><Check /></el-icon> Đang hiển thị đáp án đúng
               </span>
-              <span v-else class="answers-masked-hint">
-                <el-icon><Lock /></el-icon> Đáp án đúng đang được che giấu bảo mật
+              <span v-else-if="questionHasSelectedAnswer(q)" class="answers-masked-ok">
+                <el-icon><Lock /></el-icon> Đã có đáp án đúng (đang ẩn bảo mật)
+              </span>
+              <span v-else class="answers-masked-missing">
+                <el-icon><WarningFilled /></el-icon> Chưa chọn đáp án đúng
               </span>
             </div>
 
@@ -223,7 +240,7 @@
                   v-if="q.kind === 'SINGLE'"
                   v-model="singleCorrectIndices[qIndex]"
                   :label="optIndex"
-                  :disabled="exam.status !== 'DRAFT'"
+                  :disabled="!isEditable"
                   @change="handleSingleRadioChange(qIndex, optIndex)"
                 >
                   <span class="opt-letter">{{ getOptionLetter(optIndex) }}</span>
@@ -233,7 +250,7 @@
                 <el-checkbox
                   v-else
                   v-model="opt.isCorrect"
-                  :disabled="exam.status !== 'DRAFT'"
+                  :disabled="!isEditable"
                   @change="handleMultipleCheckboxChange(q, qIndex)"
                 >
                   <span class="opt-letter">{{ getOptionLetter(optIndex) }}</span>
@@ -244,7 +261,7 @@
               <el-input
                 v-model="opt.content"
                 placeholder="Nội dung phương án trả lời..."
-                :disabled="exam.status !== 'DRAFT'"
+                :disabled="!isEditable"
                 class="opt-input"
                 @input="handleQuestionInput(qIndex)"
               />
@@ -258,7 +275,7 @@
                   <el-switch
                     v-model="opt.pinLast"
                     size="small"
-                    :disabled="exam.status !== 'DRAFT'"
+                    :disabled="!isEditable"
                     active-text="Ghim cuối"
                     @change="markDirty(qIndex)"
                   />
@@ -267,7 +284,7 @@
 
               <!-- Remove Option -->
               <el-button
-                v-if="exam.status === 'DRAFT' && q.options.length > 2"
+                v-if="isEditable && q.options.length > 2"
                 size="small"
                 circle
                 text
@@ -279,7 +296,7 @@
             </div>
 
             <el-button
-              v-if="exam.status === 'DRAFT' && q.options.length < 8"
+              v-if="isEditable && q.options.length < 8"
               size="small"
               plain
               class="btn-add-opt"
@@ -299,14 +316,14 @@
               :placeholder="isQuestionAnswersMasked(q)
                 ? 'Gợi ý chấm đang được ẩn bảo mật. Bấm Hiện đáp án (15s) để xem hoặc nhập mới để ghi đè (có thể bỏ trống)...'
                 : 'Không bắt buộc. Có thể bỏ trống hoặc nhập tiêu chí chấm, các ý bắt buộc cần có trong bài làm...'"
-              :disabled="exam.status !== 'DRAFT'"
+              :disabled="!isEditable"
               @input="handleEssayRefInput(q, qIndex)"
             />
           </div>
         </div>
 
         <!-- Bottom Add Buttons -->
-        <div v-if="exam.status === 'DRAFT'" class="bottom-toolbar">
+        <div v-if="isEditable" class="bottom-toolbar">
           <el-button type="primary" plain @click="addQuestion('SINGLE')">
             <el-icon><Plus /></el-icon> Thêm câu trắc nghiệm (1 ĐA)
           </el-button>
@@ -502,6 +519,75 @@ const headerDescription = computed(() => {
   return `Lớp: ${exam.value.subjectName || exam.value.courseSectionName || 'N/A'} • Thời lượng: ${exam.value.durationMinutes} phút • Thang điểm: ${exam.value.maxScore}`;
 });
 
+const isEditable = computed(() => Boolean(exam.value && (exam.value.editable ?? exam.value.status === 'DRAFT')));
+
+const statusBanner = computed<{
+  title: string;
+  description: string;
+  type: 'info' | 'warning' | 'success';
+  actionLabel?: string;
+  actionRoute?: string;
+}>(() => {
+  const st = exam.value?.status;
+  const released = Boolean(exam.value?.resultsReleased);
+  const id = exam.value?.id;
+  if (st === 'PUBLISHED') {
+    return {
+      title: 'Đề thi đã xuất bản (Chế độ chỉ xem)',
+      description: 'Để chỉnh sửa câu hỏi, vui lòng quay lại danh sách bài thi và bấm Thu hồi về Bản nháp (DRAFT).',
+      type: 'info',
+      actionLabel: 'Vào phòng thi',
+      actionRoute: id ? `/exams/${id}/room` : undefined,
+    };
+  }
+  if (st === 'RUNNING') {
+    return {
+      title: 'Bài thi đang diễn ra (Chế độ chỉ xem)',
+      description: 'Thí sinh đang làm bài nên không thể chỉnh sửa đề thi.',
+      type: 'warning',
+      actionLabel: 'Phòng giám sát',
+      actionRoute: id ? `/exams/${id}/room` : undefined,
+    };
+  }
+  if (st === 'ENDED' || st === 'GRADING') {
+    return {
+      title: 'Bài thi đã kết thúc — đang chấm điểm (Chế độ chỉ xem)',
+      description: 'Đề thi đã khoá chỉnh sửa sau khi kết thúc làm bài.',
+      type: 'info',
+      actionLabel: 'Đi tới chấm điểm',
+      actionRoute: id ? `/exams/${id}/grading` : undefined,
+    };
+  }
+  if (st === 'FINALIZED') {
+    return {
+      title: released
+        ? 'Bài thi đã hoàn thành — Đã chốt điểm & công bố kết quả (Chế độ chỉ xem)'
+        : 'Bài thi đã chốt điểm chính thức (Chế độ chỉ xem)',
+      description: released
+        ? 'Bài thi đã hoàn tất toàn bộ quy trình. Mọi chỉnh sửa đề thi đều bị khoá.'
+        : 'Điểm bài thi đã được khoá chính thức. Mọi chỉnh sửa đề thi đều bị khoá.',
+      type: 'success',
+      actionLabel: released ? 'Xem kết quả' : 'Xem bảng điểm',
+      actionRoute: id ? `/exams/${id}/grading` : undefined,
+    };
+  }
+  return {
+    title: 'Đề thi đang ở chế độ chỉ xem',
+    description: 'Chỉ có thể chỉnh sửa câu hỏi khi bài thi ở trạng thái Bản nháp (DRAFT).',
+    type: 'info',
+  };
+});
+
+function questionHasSelectedAnswer(q: QuestionDto): boolean {
+  if (q.kind === 'ESSAY') return true;
+  const isLocallyEdited = q.id == null || !isQuestionAnswersMasked(q) || modifiedAnswerQuestionIds.value.has(q.id);
+  if (isLocallyEdited) {
+    return (q.options || []).some((o) => o.isCorrect === true);
+  }
+  // Still masked and answers not edited locally -> rely on authoritative server flag (or fallback to any visible true)
+  return Boolean(q.hasCorrectAnswer) || (q.options || []).some((o) => o.isCorrect === true);
+}
+
 const calculatedTotalPoints = computed(() => {
   const sum = questions.value.reduce((acc, q) => acc + (Number(q.points) || 0), 0);
   return Number(sum.toFixed(2));
@@ -587,6 +673,7 @@ function handleSingleRadioChange(qIndex: number, optIndex: number) {
   q.options.forEach((opt, idx) => {
     opt.isCorrect = idx === optIndex;
   });
+  q.hasCorrectAnswer = q.options.some((o) => o.isCorrect === true);
   if (q.id != null) {
     maskedQuestionIds.value.delete(q.id);
     modifiedAnswerQuestionIds.value.add(q.id);
@@ -595,6 +682,7 @@ function handleSingleRadioChange(qIndex: number, optIndex: number) {
 }
 
 function handleMultipleCheckboxChange(q: QuestionDto, qIndex: number) {
+  q.hasCorrectAnswer = (q.options || []).some((o) => o.isCorrect === true);
   if (q.id != null) {
     modifiedAnswerQuestionIds.value.add(q.id);
     if (q.options && q.options.every((o) => typeof o.isCorrect === 'boolean')) {
@@ -619,6 +707,7 @@ function handleQuestionInput(qIndex: number) {
 function handleKindChange(q: QuestionDto) {
   if (q.kind === 'ESSAY') {
     q.options = [];
+    q.hasCorrectAnswer = true;
     if (q.id != null) {
       maskedQuestionIds.value.delete(q.id);
       modifiedAnswerQuestionIds.value.add(q.id);
@@ -630,6 +719,7 @@ function handleKindChange(q: QuestionDto) {
       { content: '', isCorrect: false, pinLast: false },
       { content: '', isCorrect: false, pinLast: false },
     ];
+    q.hasCorrectAnswer = false;
     if (q.id != null) {
       maskedQuestionIds.value.delete(q.id);
       modifiedAnswerQuestionIds.value.add(q.id);
@@ -645,6 +735,9 @@ function handleKindChange(q: QuestionDto) {
         }
       }
     });
+    if (!isQuestionAnswersMasked(q)) {
+      q.hasCorrectAnswer = foundFirst;
+    }
   }
   initSingleRadioIndices();
   markDirty();
@@ -733,14 +826,13 @@ async function handleSaveQuestions() {
         focusInvalidQuestion(i, `Câu số ${i + 1}: Nội dung phương án không được để trống`);
         return;
       }
-      const hasMaskedOptions = isQuestionAnswersMasked(q) && q.options.some((o) => o.isCorrect === undefined);
-      if (!hasMaskedOptions) {
-        const correctCount = q.options.filter((o) => o.isCorrect === true).length;
-        if (correctCount === 0) {
-          focusInvalidQuestion(i, `Câu số ${i + 1}: Chưa chọn đáp án đúng`);
-          return;
-        }
-        if (q.kind === 'SINGLE' && correctCount > 1) {
+      if (!questionHasSelectedAnswer(q)) {
+        focusInvalidQuestion(i, `Câu số ${i + 1}: Chưa chọn đáp án đúng`);
+        return;
+      }
+      if (q.kind === 'SINGLE') {
+        const explicitCorrectCount = q.options.filter((o) => o.isCorrect === true).length;
+        if (explicitCorrectCount > 1) {
           focusInvalidQuestion(i, `Câu số ${i + 1}: Câu hỏi chọn 1 đáp án chỉ được chọn 1 đáp án đúng`);
           return;
         }
@@ -751,6 +843,7 @@ async function handleSaveQuestions() {
   const localSnapshots = questions.value.map((q) => ({
     wasMasked: isQuestionAnswersMasked(q),
     referenceAnswer: q.referenceAnswer,
+    hasCorrectAnswer: q.hasCorrectAnswer,
     options: (q.options || []).map((o) => ({ isCorrect: o.isCorrect })),
   }));
 
@@ -814,7 +907,7 @@ async function handleSaveQuestions() {
 
 async function hideAnswersPreservingDraft() {
   stopRevealTimer();
-  if (exam.value?.status !== 'DRAFT' || !hasUnsavedChanges.value) {
+  if (!isEditable.value || !hasUnsavedChanges.value) {
     await loadData();
     return;
   }
@@ -1091,6 +1184,28 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.answers-masked-ok {
+  color: var(--c-success);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.answers-masked-missing {
+  color: var(--c-warning);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.status-banner-content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .option-row {

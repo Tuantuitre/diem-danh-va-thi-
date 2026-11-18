@@ -484,4 +484,66 @@ public class ExamGradingAndHistoryIntegrationTest {
         assertThat(summary.getExamScoreDistribution()).isNotNull();
         assertThat(summary.getRecentAttendanceTrend()).isNotNull();
     }
+
+    @Test
+    @DisplayName("Round 3 Bug #3: Chặn chốt điểm khi RUNNING, chặn công bố trước khi FINALIZED, mở khoá tự thu hồi công bố")
+    void testExamLifecycleGuards_BlockFinalizeWhileRunningAndReleaseBeforeFinalize() {
+        Exam runningExam = examRepository.save(Exam.builder()
+                .courseSectionId(courseSection1.getId())
+                .title("Bài thi đang chạy")
+                .type("MCQ")
+                .status("RUNNING")
+                .durationMinutes(45)
+                .maxScore(new BigDecimal("10.00"))
+                .resultsReleased(false)
+                .createdBy(teacher1.getId())
+                .build());
+
+        // 1. Finalize while RUNNING -> blocked
+        AppException runningFinalizeEx = assertThrows(AppException.class, () ->
+                examGradingService.finalizeExam(runningExam.getId(), teacher1.getId())
+        );
+        assertThat(runningFinalizeEx.getErrorCode()).isEqualTo(ErrorCode.STATE_INVALID);
+        assertThat(runningFinalizeEx.getMessage()).contains("Kết thúc thi");
+
+        // 2. Release results before FINALIZED -> blocked
+        AppException releaseBeforeFinalizeEx = assertThrows(AppException.class, () ->
+                examGradingService.toggleReleaseResults(runningExam.getId(), teacher1.getId())
+        );
+        assertThat(releaseBeforeFinalizeEx.getErrorCode()).isEqualTo(ErrorCode.STATE_INVALID);
+        assertThat(releaseBeforeFinalizeEx.getMessage()).contains("FINALIZED");
+
+        // Move exam to GRADING (ended) with a GRADED attempt
+        runningExam.setStatus("GRADING");
+        examRepository.save(runningExam);
+        examAttemptRepository.save(ExamAttempt.builder()
+                .examId(runningExam.getId())
+                .studentCode("SV_LC_01")
+                .fullName("Nguyễn Lifecycle")
+                .status("SUBMITTED")
+                .tokenHash("hash_lc_" + System.currentTimeMillis())
+                .lookupCode("LC0001")
+                .totalScore(new BigDecimal("9.00"))
+                .gradingStatus("GRADED")
+                .build());
+
+        // 3. Finalize in GRADING -> succeeds, editable = false
+        ExamDto finalized = examGradingService.finalizeExam(runningExam.getId(), teacher1.getId());
+        assertThat(finalized.getStatus()).isEqualTo("FINALIZED");
+        assertThat(finalized.getEditable()).isFalse();
+
+        // Double finalize -> blocked
+        assertThrows(AppException.class, () ->
+                examGradingService.finalizeExam(runningExam.getId(), teacher1.getId())
+        );
+
+        // 4. Release while FINALIZED -> succeeds
+        ExamDto released = examGradingService.toggleReleaseResults(runningExam.getId(), teacher1.getId());
+        assertThat(released.getResultsReleased()).isTrue();
+
+        // 5. Unlock -> reverts to GRADING and revokes resultsReleased
+        ExamDto unlocked = examGradingService.unlockExam(runningExam.getId(), "Sửa điểm sau khi công bố", teacher1.getId());
+        assertThat(unlocked.getStatus()).isEqualTo("GRADING");
+        assertThat(unlocked.getResultsReleased()).isFalse();
+    }
 }

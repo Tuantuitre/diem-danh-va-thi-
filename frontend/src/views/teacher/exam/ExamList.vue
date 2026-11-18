@@ -75,7 +75,7 @@
             <el-option label="Đang thi (RUNNING)" value="RUNNING" />
             <el-option label="Đã kết thúc (ENDED)" value="ENDED" />
             <el-option label="Đang chấm (GRADING)" value="GRADING" />
-            <el-option label="Đã chốt (FINALIZED)" value="FINALIZED" />
+            <el-option label="Đã chốt / Hoàn thành (FINALIZED)" value="FINALIZED" />
           </el-select>
         </div>
 
@@ -167,18 +167,18 @@
             </template>
           </el-table-column>
 
-          <el-table-column label="Hành động" width="280" fixed="right" align="center">
+          <el-table-column label="Hành động" width="300" fixed="right" align="center">
             <template #default="{ row }">
               <div class="row-actions">
-                <!-- Soạn đề button -->
+                <!-- Soạn đề / Xem đề button -->
                 <el-button
                   size="small"
-                  type="primary"
+                  :type="row.status === 'DRAFT' ? 'primary' : 'info'"
                   plain
                   @click="$router.push(`/exams/${row.id}/edit`)"
                 >
-                  <el-icon><EditPen /></el-icon>
-                  Soạn đề
+                  <el-icon><EditPen v-if="row.status === 'DRAFT'" /><View v-else /></el-icon>
+                  {{ row.status === 'DRAFT' ? 'Soạn đề' : 'Xem đề' }}
                 </el-button>
 
                 <!-- QR code button if published -->
@@ -212,9 +212,20 @@
                   Thu hồi
                 </el-button>
 
+                <!-- Vào phòng thi button when RUNNING -->
+                <el-button
+                  v-if="row.status === 'RUNNING'"
+                  size="small"
+                  type="primary"
+                  @click="$router.push(`/exams/${row.id}/room`)"
+                >
+                  <el-icon><Monitor /></el-icon>
+                  Phòng thi
+                </el-button>
+
                 <!-- Chấm điểm button if ended or grading -->
                 <el-button
-                  v-if="row.status === 'ENDED' || row.status === 'GRADING'"
+                  v-else-if="row.status === 'ENDED' || row.status === 'GRADING'"
                   size="small"
                   type="success"
                   plain
@@ -224,20 +235,20 @@
                   Chấm điểm
                 </el-button>
 
-                <!-- Đã hoàn thành button when finalized -->
+                <!-- Đã chốt điểm / Đã hoàn thành button when finalized -->
                 <el-tooltip
                   v-else-if="row.status === 'FINALIZED'"
-                  content="Bài thi đã chốt điểm. Bấm để xem bảng điểm & báo cáo"
+                  :content="row.resultsReleased ? 'Bài thi đã chốt điểm & công bố kết quả. Bấm để xem bảng điểm' : 'Bài thi đã chốt điểm (chưa công bố kết quả). Bấm để xem hoặc công bố'"
                   placement="top"
                 >
                   <el-button
                     size="small"
-                    type="info"
+                    :type="row.resultsReleased ? 'success' : 'info'"
                     plain
                     @click="$router.push(`/exams/${row.id}/grading`)"
                   >
                     <el-icon><CircleCheck /></el-icon>
-                    Đã hoàn thành
+                    {{ row.resultsReleased ? 'Đã hoàn thành' : 'Đã chốt điểm' }}
                   </el-button>
                 </el-tooltip>
 
@@ -540,7 +551,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from 'vue';
+import { ref, computed, onMounted, onActivated, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
 import { copyToClipboard } from '@/utils/clipboard';
 import PageHeader from '@/components/ui/PageHeader.vue';
@@ -886,7 +897,7 @@ function getStatusLabel(status: string, resultsReleased?: boolean): string {
     case 'RUNNING': return 'Đang thi';
     case 'ENDED': return 'Đã kết thúc';
     case 'GRADING': return 'Đang chấm';
-    case 'FINALIZED': return resultsReleased ? 'Đã chốt • Công bố' : 'Đã chốt';
+    case 'FINALIZED': return resultsReleased ? 'Đã hoàn thành' : 'Đã chốt điểm';
     default: return status;
   }
 }
@@ -905,6 +916,10 @@ function getStatusPillClass(status: string): string {
 
 onMounted(async () => {
   await Promise.all([loadCourseSections(), loadExams()]);
+});
+
+onActivated(() => {
+  void loadExams();
 });
 </script>
 
