@@ -16,45 +16,6 @@
       </div>
     </div>
 
-    <!-- Thanh chuyển đổi thiết bị thông minh (Tự động / Điện thoại / Máy tính) -->
-    <div class="device-switch-wrap">
-      <div class="device-segmented">
-        <button
-          type="button"
-          class="device-seg-btn"
-          :class="{ active: deviceMode === 'auto' }"
-          @click="deviceMode = 'auto'"
-        >
-          <el-icon><MagicStick /></el-icon>
-          <span>Tự động</span>
-        </button>
-        <button
-          type="button"
-          class="device-seg-btn"
-          :class="{ active: deviceMode === 'mobile' }"
-          @click="deviceMode = 'mobile'"
-        >
-          <el-icon><Cellphone /></el-icon>
-          <span>Điện thoại</span>
-        </button>
-        <button
-          type="button"
-          class="device-seg-btn"
-          :class="{ active: deviceMode === 'desktop' }"
-          @click="deviceMode = 'desktop'"
-        >
-          <el-icon><Monitor /></el-icon>
-          <span>Máy tính</span>
-        </button>
-      </div>
-
-      <div class="device-hint-text">
-        <span v-if="deviceMode === 'auto'">✨ <strong>1 mã duy nhất:</strong> Tự động nhận diện Điện thoại hay Máy tính khi quét.</span>
-        <span v-else-if="deviceMode === 'mobile'">📱 <strong>Ép di động:</strong> Tối ưu cho Điện thoại (màn hình dọc, GPS, Camera selfie).</span>
-        <span v-else>💻 <strong>Ép máy tính:</strong> Tối ưu cho Máy tính (Webcam laptop/PC, bàn phím gõ).</span>
-      </div>
-    </div>
-
     <!-- Thông tin phòng học / môn học -->
     <RoomBadge
       v-if="subjectName || className || roomLabel"
@@ -97,7 +58,7 @@
     </div>
 
     <!-- Nút Chiếu toàn màn hình (Máy chiếu) -->
-    <el-button class="projector-launch-btn" type="primary" @click="openProjector">
+    <el-button class="projector-launch-btn" type="primary" @click="handlePresentClick">
       <el-icon><FullScreen /></el-icon>
       <span>Chiếu toàn màn hình (Máy chiếu)</span>
     </el-button>
@@ -143,16 +104,6 @@
               Sinh viên dùng Camera điện thoại hoặc Trình duyệt máy tính quét mã QR bên trái để vào trực tiếp phòng.
             </p>
 
-            <!-- Bộ chuyển đổi thiết bị trên máy chiếu -->
-            <div class="projector-device-switch">
-              <span class="projector-device-label">Chế độ hiển thị:</span>
-              <el-radio-group v-model="deviceMode" size="large">
-                <el-radio-button label="auto">✨ Tự động nhận diện</el-radio-button>
-                <el-radio-button label="mobile">📱 Điện thoại</el-radio-button>
-                <el-radio-button label="desktop">💻 Máy tính</el-radio-button>
-              </el-radio-group>
-            </div>
-
             <div class="projector-step-badge">HOẶC TRUY CẬP ĐƯỜNG DẪN TRỰC TIẾP</div>
             <div class="projector-join-url">{{ activeQrUrl }}</div>
           </div>
@@ -163,11 +114,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, useAttrs, onMounted, onUnmounted } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
-  FullScreen, CopyDocument, Refresh,
-  MagicStick, Cellphone, Monitor
+  FullScreen, CopyDocument, Refresh
 } from '@element-plus/icons-vue';
 import QRCode from 'qrcode';
 import { copyToClipboard } from '@/utils/clipboard';
@@ -192,10 +142,10 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'refresh'): void;
+  (e: 'present'): void;
 }>();
 
-// Chế độ thiết bị: 'auto' (mặc định), 'mobile', 'desktop'
-const deviceMode = ref<'auto' | 'mobile' | 'desktop'>('auto');
+const attrs = useAttrs();
 
 const qrDataUrl = ref<string>('');
 const countdownSec = ref<number>(props.rotateSeconds || 30);
@@ -212,19 +162,15 @@ const isLocalhost = computed(() => {
   return lower.includes('://localhost') || lower.includes('://127.0.0.1') || lower.includes('://[::1]');
 });
 
-// URL thực tế nhúng trong mã QR (tự động gắn query param nếu giảng viên chọn chế độ riêng)
-const activeQrUrl = computed(() => {
-  if (!props.joinUrl) return '';
-  if (deviceMode.value === 'auto') return props.joinUrl;
-  try {
-    const u = new URL(props.joinUrl);
-    u.searchParams.set('device', deviceMode.value);
-    return u.toString();
-  } catch {
-    const sep = props.joinUrl.includes('?') ? '&' : '?';
-    return `${props.joinUrl}${sep}device=${deviceMode.value}`;
+// URL thực tế nhúng trong mã QR (nguyên bản, thiết bị quét tự nhận diện theo User-Agent)
+const activeQrUrl = computed(() => props.joinUrl || '');
+
+function handlePresentClick() {
+  emit('present');
+  if (!attrs.onPresent) {
+    openProjector();
   }
-});
+}
 
 const progressPercent = computed(() => {
   const total = Math.max(5, props.rotateSeconds || 30);

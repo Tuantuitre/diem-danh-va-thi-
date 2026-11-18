@@ -5,23 +5,6 @@
       :description="headerDescription"
     >
       <template #actions>
-        <!-- 15s Auto-hide Reveal Button [AGENT-ADDED NEW-007] -->
-        <el-button
-          v-if="exam && exam.answersHidden"
-          :type="revealCountdown > 0 ? 'warning' : 'default'"
-          plain
-          :loading="revealing"
-          @click="handleToggleRevealAnswers"
-        >
-          <el-icon><View /></el-icon>
-          <span v-if="revealCountdown > 0">
-            Đang hiện đáp án ({{ revealCountdown }}s)
-          </span>
-          <span v-else>
-            Hiện đáp án (15s)
-          </span>
-        </el-button>
-
         <!-- Student Preview Button [AGENT-ADDED NEW-011] -->
         <el-button plain @click="openStudentPreview">
           <el-icon><Cellphone /></el-icon>
@@ -217,11 +200,8 @@
           <div v-if="q.kind !== 'ESSAY'" class="options-container">
             <div class="options-label">
               <span>Các phương án trả lời:</span>
-              <span v-if="!isQuestionAnswersMasked(q)" class="answers-unmasked-hint">
-                <el-icon><Check /></el-icon> Đang hiển thị đáp án đúng
-              </span>
-              <span v-else-if="questionHasSelectedAnswer(q)" class="answers-masked-ok">
-                <el-icon><Lock /></el-icon> Đã có đáp án đúng (đang ẩn bảo mật)
+              <span v-if="questionHasSelectedAnswer(q)" class="answers-unmasked-hint">
+                <el-icon><Check /></el-icon> Đã chọn đáp án đúng
               </span>
               <span v-else class="answers-masked-missing">
                 <el-icon><WarningFilled /></el-icon> Chưa chọn đáp án đúng
@@ -313,9 +293,7 @@
               v-model="q.referenceAnswer"
               type="textarea"
               :rows="3"
-              :placeholder="isQuestionAnswersMasked(q)
-                ? 'Gợi ý chấm đang được ẩn bảo mật. Bấm Hiện đáp án (15s) để xem hoặc nhập mới để ghi đè (có thể bỏ trống)...'
-                : 'Không bắt buộc. Có thể bỏ trống hoặc nhập tiêu chí chấm, các ý bắt buộc cần có trong bài làm...'"
+              placeholder="Không bắt buộc. Có thể bỏ trống hoặc nhập tiêu chí chấm, các ý bắt buộc cần có trong bài làm..."
               :disabled="!isEditable"
               @input="handleEssayRefInput(q, qIndex)"
             />
@@ -469,12 +447,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import {
-  View, Cellphone, Upload, Check, WarningFilled,
-  Plus, Top, Bottom, Delete, Close, Lock, UploadFilled
+  Cellphone, Upload, Check, WarningFilled,
+  Plus, Top, Bottom, Delete, Close, UploadFilled
 } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import {
@@ -489,21 +467,13 @@ const examId = Number(route.params.id);
 
 const loading = ref(true);
 const saving = ref(false);
-const revealing = ref(false);
 const exam = ref<ExamDto | null>(null);
 const questions = ref<QuestionDto[]>([]);
 const singleCorrectIndices = ref<number[]>([]);
 const invalidQuestionIndex = ref<number | null>(null);
 const hasUnsavedChanges = ref(false);
-const maskedQuestionIds = ref<Set<number>>(new Set());
-const modifiedAnswerQuestionIds = ref<Set<number>>(new Set());
 const clientKeys = new WeakMap<QuestionDto, string>();
 let clientUidCounter = 0;
-
-// 15-second reveal countdown timer
-const revealCountdown = ref(0);
-const answersRevealed = ref(false);
-let revealTimer: any = null;
 
 // Student preview drawer
 const previewDrawerVisible = ref(false);
@@ -580,12 +550,7 @@ const statusBanner = computed<{
 
 function questionHasSelectedAnswer(q: QuestionDto): boolean {
   if (q.kind === 'ESSAY') return true;
-  const isLocallyEdited = q.id == null || !isQuestionAnswersMasked(q) || modifiedAnswerQuestionIds.value.has(q.id);
-  if (isLocallyEdited) {
-    return (q.options || []).some((o) => o.isCorrect === true);
-  }
-  // Still masked and answers not edited locally -> rely on authoritative server flag (or fallback to any visible true)
-  return Boolean(q.hasCorrectAnswer) || (q.options || []).some((o) => o.isCorrect === true);
+  return (q.options || []).some((o) => o.isCorrect === true);
 }
 
 const calculatedTotalPoints = computed(() => {
@@ -612,15 +577,6 @@ function getQuestionKey(q: QuestionDto): string | number {
   return key;
 }
 
-function isQuestionAnswersMasked(q: QuestionDto): boolean {
-  return Boolean(
-    exam.value?.answersHidden &&
-    !answersRevealed.value &&
-    q.id != null &&
-    maskedQuestionIds.value.has(q.id)
-  );
-}
-
 function markDirty(qIndex?: number) {
   hasUnsavedChanges.value = true;
   if (qIndex === undefined || invalidQuestionIndex.value === qIndex) {
@@ -637,17 +593,8 @@ async function loadData() {
     ]);
     exam.value = examRes.data;
     questions.value = qRes.data || [];
-    answersRevealed.value = false;
     invalidQuestionIndex.value = null;
     hasUnsavedChanges.value = false;
-    modifiedAnswerQuestionIds.value = new Set();
-    if (exam.value?.answersHidden) {
-      maskedQuestionIds.value = new Set(
-        questions.value.filter((q) => q.id != null).map((q) => q.id as number)
-      );
-    } else {
-      maskedQuestionIds.value = new Set();
-    }
     initSingleRadioIndices();
   } catch (err: any) {
     ElMessage.error(err.message || 'Lỗi khi tải thông tin đề thi');
@@ -673,30 +620,14 @@ function handleSingleRadioChange(qIndex: number, optIndex: number) {
   q.options.forEach((opt, idx) => {
     opt.isCorrect = idx === optIndex;
   });
-  q.hasCorrectAnswer = q.options.some((o) => o.isCorrect === true);
-  if (q.id != null) {
-    maskedQuestionIds.value.delete(q.id);
-    modifiedAnswerQuestionIds.value.add(q.id);
-  }
   markDirty(qIndex);
 }
 
-function handleMultipleCheckboxChange(q: QuestionDto, qIndex: number) {
-  q.hasCorrectAnswer = (q.options || []).some((o) => o.isCorrect === true);
-  if (q.id != null) {
-    modifiedAnswerQuestionIds.value.add(q.id);
-    if (q.options && q.options.every((o) => typeof o.isCorrect === 'boolean')) {
-      maskedQuestionIds.value.delete(q.id);
-    }
-  }
+function handleMultipleCheckboxChange(_q: QuestionDto, qIndex: number) {
   markDirty(qIndex);
 }
 
-function handleEssayRefInput(q: QuestionDto, qIndex: number) {
-  if (q.id != null) {
-    maskedQuestionIds.value.delete(q.id);
-    modifiedAnswerQuestionIds.value.add(q.id);
-  }
+function handleEssayRefInput(_q: QuestionDto, qIndex: number) {
   markDirty(qIndex);
 }
 
@@ -707,11 +638,6 @@ function handleQuestionInput(qIndex: number) {
 function handleKindChange(q: QuestionDto) {
   if (q.kind === 'ESSAY') {
     q.options = [];
-    q.hasCorrectAnswer = true;
-    if (q.id != null) {
-      maskedQuestionIds.value.delete(q.id);
-      modifiedAnswerQuestionIds.value.add(q.id);
-    }
   } else if (!q.options || q.options.length === 0) {
     q.options = [
       { content: '', isCorrect: false, pinLast: false },
@@ -719,11 +645,6 @@ function handleKindChange(q: QuestionDto) {
       { content: '', isCorrect: false, pinLast: false },
       { content: '', isCorrect: false, pinLast: false },
     ];
-    q.hasCorrectAnswer = false;
-    if (q.id != null) {
-      maskedQuestionIds.value.delete(q.id);
-      modifiedAnswerQuestionIds.value.add(q.id);
-    }
   } else if (q.kind === 'SINGLE') {
     let foundFirst = false;
     q.options.forEach((opt) => {
@@ -735,9 +656,6 @@ function handleKindChange(q: QuestionDto) {
         }
       }
     });
-    if (!isQuestionAnswersMasked(q)) {
-      q.hasCorrectAnswer = foundFirst;
-    }
   }
   initSingleRadioIndices();
   markDirty();
@@ -763,11 +681,6 @@ function addQuestion(kind: 'SINGLE' | 'MULTIPLE' | 'ESSAY') {
 }
 
 function removeQuestion(index: number) {
-  const removed = questions.value[index];
-  if (removed?.id != null) {
-    maskedQuestionIds.value.delete(removed.id);
-    modifiedAnswerQuestionIds.value.delete(removed.id);
-  }
   questions.value.splice(index, 1);
   initSingleRadioIndices();
   markDirty();
@@ -840,13 +753,6 @@ async function handleSaveQuestions() {
     }
   }
 
-  const localSnapshots = questions.value.map((q) => ({
-    wasMasked: isQuestionAnswersMasked(q),
-    referenceAnswer: q.referenceAnswer,
-    hasCorrectAnswer: q.hasCorrectAnswer,
-    options: (q.options || []).map((o) => ({ isCorrect: o.isCorrect })),
-  }));
-
   const payload: QuestionDto[] = questions.value.map((q, idx) => ({
     ...q,
     orderNo: idx + 1,
@@ -856,34 +762,8 @@ async function handleSaveQuestions() {
   saving.value = true;
   try {
     const res = await examApi.saveQuestions(examId, payload);
-    const savedList = res.data || [];
-
-    if (exam.value?.answersHidden && !answersRevealed.value) {
-      const nextMaskedIds = new Set<number>();
-      savedList.forEach((savedQ, idx) => {
-        const snap = localSnapshots[idx];
-        if (snap?.wasMasked) {
-          if (savedQ.id != null) {
-            nextMaskedIds.add(savedQ.id);
-          }
-        } else if (snap) {
-          if (savedQ.kind === 'ESSAY') {
-            savedQ.referenceAnswer = snap.referenceAnswer;
-          } else if (savedQ.options) {
-            savedQ.options.forEach((opt, optIdx) => {
-              opt.isCorrect = snap.options[optIdx]?.isCorrect;
-            });
-          }
-        }
-      });
-      maskedQuestionIds.value = nextMaskedIds;
-    } else {
-      maskedQuestionIds.value = new Set();
-    }
-
-    questions.value = savedList;
+    questions.value = res.data || [];
     hasUnsavedChanges.value = false;
-    modifiedAnswerQuestionIds.value = new Set();
     initSingleRadioIndices();
     ElMessage.success('Đã lưu danh sách câu hỏi thành công');
   } catch (err: any) {
@@ -903,90 +783,6 @@ async function handleSaveQuestions() {
   } finally {
     saving.value = false;
   }
-}
-
-async function hideAnswersPreservingDraft() {
-  stopRevealTimer();
-  if (!isEditable.value || !hasUnsavedChanges.value) {
-    await loadData();
-    return;
-  }
-  const nextMaskedIds = new Set<number>();
-  questions.value.forEach((lq) => {
-    if (lq.id != null && !modifiedAnswerQuestionIds.value.has(lq.id)) {
-      lq.referenceAnswer = undefined;
-      if (lq.options) {
-        lq.options.forEach((opt) => {
-          opt.isCorrect = undefined;
-        });
-      }
-      nextMaskedIds.add(lq.id);
-    }
-  });
-  maskedQuestionIds.value = nextMaskedIds;
-  initSingleRadioIndices();
-}
-
-// 15s Auto-hide Reveal Answers [AGENT-ADDED NEW-007]
-async function handleToggleRevealAnswers() {
-  if (revealCountdown.value > 0) {
-    // Manually hide answers early
-    await hideAnswersPreservingDraft();
-    ElMessage.info('Đã ẩn đáp án đúng');
-    return;
-  }
-
-  revealing.value = true;
-  try {
-    const res = await examApi.revealAnswers(examId);
-    if (hasUnsavedChanges.value) {
-      const serverMap = new Map((res.data || []).map((sq) => [sq.id, sq]));
-      questions.value.forEach((lq) => {
-        if (lq.id != null && serverMap.has(lq.id)) {
-          const sq = serverMap.get(lq.id)!;
-          const isModified = modifiedAnswerQuestionIds.value.has(lq.id);
-          if (!isModified && sq.referenceAnswer !== undefined) {
-            lq.referenceAnswer = sq.referenceAnswer;
-          }
-          if (lq.options && sq.options) {
-            const sqOptMap = new Map(sq.options.map((so) => [so.id, so]));
-            lq.options.forEach((lo) => {
-              if (lo.id != null && sqOptMap.has(lo.id) && (!isModified || lo.isCorrect === undefined)) {
-                lo.isCorrect = sqOptMap.get(lo.id)!.isCorrect;
-              }
-            });
-          }
-        }
-      });
-    } else {
-      questions.value = res.data || [];
-    }
-    maskedQuestionIds.value = new Set();
-    initSingleRadioIndices();
-    answersRevealed.value = true;
-    revealCountdown.value = 15;
-
-    clearInterval(revealTimer);
-    revealTimer = setInterval(() => {
-      revealCountdown.value--;
-      if (revealCountdown.value <= 0) {
-        void hideAnswersPreservingDraft();
-        ElMessage.info('Hết 15 giây. Hệ thống đã tự động che giấu lại đáp án đúng.');
-      }
-    }, 1000);
-
-    ElMessage.success('Đã hiển thị đáp án đúng. Tự động ẩn lại sau 15 giây.');
-  } catch (err: any) {
-    ElMessage.error(err.message || 'Lỗi khi hiển thị đáp án đúng');
-  } finally {
-    revealing.value = false;
-  }
-}
-
-function stopRevealTimer() {
-  clearInterval(revealTimer);
-  revealCountdown.value = 0;
-  answersRevealed.value = false;
 }
 
 // Student Preview Drawer [AGENT-ADDED NEW-011]
@@ -1023,10 +819,6 @@ async function handleConfirmImport() {
 
 onMounted(() => {
   loadData();
-});
-
-onBeforeUnmount(() => {
-  clearInterval(revealTimer);
 });
 </script>
 

@@ -413,8 +413,16 @@ public class ExamGradingService {
             throw new AppException(ErrorCode.STATE_INVALID, "Bài thi chưa diễn ra, không thể chốt điểm");
         }
         if ("RUNNING".equals(exam.getStatus())) {
-            throw new AppException(ErrorCode.STATE_INVALID,
-                    "Bài thi đang diễn ra. Vui lòng bấm 'Kết thúc thi' trước khi chốt điểm.");
+            List<ExamAttempt> inProgressAttempts = examAttemptRepository.findByExamIdAndStatus(examId, "IN_PROGRESS");
+            if (inProgressAttempts.isEmpty()) {
+                // Nếu không còn thí sinh nào đang làm dở (đều đã nộp hoặc chưa ai làm), tự động kết thúc thi để chuyển giao chốt điểm
+                examAttemptService.endExam(examId, teacherId);
+                exam = examRepository.findByIdForUpdate(examId)
+                        .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy bài thi"));
+            } else {
+                throw new AppException(ErrorCode.STATE_INVALID,
+                        "Bài thi vẫn còn " + inProgressAttempts.size() + " thí sinh đang làm bài. Vui lòng bấm 'Kết thúc thi' hoặc 'Ép nộp tất cả' trước khi chốt điểm.");
+            }
         }
         if (!"ENDED".equals(exam.getStatus()) && !"GRADING".equals(exam.getStatus())) {
             throw new AppException(ErrorCode.STATE_INVALID,

@@ -511,28 +511,23 @@
     <!-- Modal Xem Mã QR Phòng Thi -->
     <el-dialog
       v-model="qrModalVisible"
-      title="Mã QR & Mã vào phòng thi"
-      width="440px"
+      :title="`Mã QR Phòng Thi: ${targetExam?.title || ''}`"
+      width="480px"
       center
       destroy-on-close
     >
       <div v-if="qrInfo" class="qr-dialog-content">
-        <div class="qr-canvas-wrapper">
-          <canvas ref="qrCanvasRef"></canvas>
-        </div>
-
-        <div class="join-code-badge">
-          <span class="code-label">MÃ PHÒNG THI</span>
-          <span class="code-value tabular-nums">{{ qrInfo.joinCode }}</span>
-        </div>
-
-        <div class="join-url-box">
-          <el-input v-model="qrInfo.joinUrl" readonly>
-            <template #append>
-              <el-button @click="copyJoinUrl">Sao chép</el-button>
-            </template>
-          </el-input>
-        </div>
+        <RotatingQrCard
+          :join-url="qrInfo.joinUrl"
+          :join-code="qrInfo.joinCode || targetExam?.joinCode"
+          :qr-url-warning="qrInfo.qrUrlWarning || (qrInfo as any).warning"
+          :rotating="Boolean(targetExam?.qrRotating)"
+          :rotate-seconds="30"
+          :subject-name="targetExam?.title"
+          :class-name="targetExam?.courseSectionName"
+          :room-label="targetExam?.roomLabel"
+          @refresh="() => openQrModal(targetExam!)"
+        />
       </div>
 
       <template #footer>
@@ -551,12 +546,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onActivated, nextTick } from 'vue';
+import { ref, computed, onMounted, onActivated } from 'vue';
 import { useRouter } from 'vue-router';
-import { copyToClipboard } from '@/utils/clipboard';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import DataTable from '@/components/ui/DataTable.vue';
 import StatCard from '@/components/ui/StatCard.vue';
+import RotatingQrCard from '@/components/ui/RotatingQrCard.vue';
 import {
   Plus, EditPen, FullScreen, MoreFilled, Setting,
   View, Monitor, Delete, Location, Check, CircleCheck
@@ -564,7 +559,6 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { examApi, type ExamDto, type CreateExamRequest, type UpdateExamRequest, type ExamQrResponse } from '@/api/exam';
 import { catalogApi, type CourseSectionItem } from '@/api/catalog';
-import QRCode from 'qrcode';
 
 const router = useRouter();
 
@@ -645,7 +639,6 @@ const publishing = ref(false);
 // QR Modal
 const qrModalVisible = ref(false);
 const qrInfo = ref<ExamQrResponse | null>(null);
-const qrCanvasRef = ref<HTMLCanvasElement | null>(null);
 
 let searchTimeout: any = null;
 function handleSearchDebounce() {
@@ -854,28 +847,11 @@ async function openQrModal(exam: ExamDto) {
     const res = await examApi.getQr(exam.id);
     qrInfo.value = res.data;
     qrModalVisible.value = true;
-    await nextTick();
-    if (qrCanvasRef.value && qrInfo.value.joinUrl) {
-      QRCode.toCanvas(qrCanvasRef.value, qrInfo.value.joinUrl, {
-        width: 260,
-        margin: 2,
-        color: { dark: '#002B49', light: '#ffffff' },
-      });
-    }
   } catch (err: any) {
     ElMessage.error(err.message || 'Lỗi khi tải thông tin mã QR');
   }
 }
 
-async function copyJoinUrl() {
-  if (!qrInfo.value?.joinUrl) return;
-  const ok = await copyToClipboard(qrInfo.value.joinUrl);
-  if (ok) {
-    ElMessage.success('Đã sao chép liên kết phòng thi');
-  } else {
-    ElMessage.warning(`Liên kết: ${qrInfo.value.joinUrl}`);
-  }
-}
 
 async function handleDeleteExam(exam: ExamDto) {
   try {

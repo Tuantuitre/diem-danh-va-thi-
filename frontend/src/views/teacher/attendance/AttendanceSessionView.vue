@@ -179,6 +179,7 @@
             :room-label="qrDetails.roomLabel || session.roomLabel"
             :qr-url-warning="qrDetails.warning || qrDetails.qrUrlWarning"
             @refresh="refreshQrDetails"
+            @present="$router.push(`/attendance/${session.id}/present`)"
           />
           <QrCard
             v-else

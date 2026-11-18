@@ -1347,7 +1347,7 @@ onUnmounted(() => {
 /* Sidebar Feed */
 .cockpit-sidebar {
   position: sticky;
-  top: 80px;
+  top: 20px;
   width: 340px;
   min-width: 340px;
   max-width: 340px;
@@ -1612,30 +1612,7 @@ onUnmounted(() => {
   display: inline-block;
 }
 
-@container exam-room (max-width: 820px) {
-  .cockpit-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .cockpit-sidebar {
-    position: static;
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    height: auto;
-    max-height: 440px;
-
-    .feed-card {
-      height: 440px;
-      max-height: 440px;
-    }
-
-    .feed-stream {
-      max-height: 360px;
-    }
-  }
-}
-
-@media (max-width: 820px) {
+@media (max-width: 640px) {
   .cockpit-layout {
     grid-template-columns: minmax(0, 1fr);
   }

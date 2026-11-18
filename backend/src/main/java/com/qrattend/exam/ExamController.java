@@ -98,7 +98,7 @@ public class ExamController {
             @PathVariable Long id,
             @AuthenticationPrincipal CurrentUser currentUser
     ) {
-        return ResponseEntity.ok(examService.getQuestions(id, currentUser.getId(), false));
+        return ResponseEntity.ok(examService.getQuestions(id, currentUser.getId(), true));
     }
 
     @PostMapping("/{id}/questions")

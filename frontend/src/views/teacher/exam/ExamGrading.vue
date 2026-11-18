@@ -88,9 +88,7 @@
         <el-tooltip
           v-else
           :disabled="canFinalizeExam"
-          :content="overview?.status === 'RUNNING'
-            ? 'Bài thi đang diễn ra. Vui lòng bấm Kết thúc thi ở Phòng giám sát trước khi chốt điểm'
-            : 'Chỉ có thể chốt điểm sau khi bài thi đã kết thúc'"
+          content="Chỉ có thể chốt điểm khi bài thi đang diễn ra hoặc đã kết thúc"
           placement="bottom"
         >
           <el-button
@@ -686,6 +684,7 @@ import {
   type AttemptGradingQuestionDto,
 } from '@/api/grading';
 import { faceManagementApi, type ExamReviewHistoryDto } from '@/api/face';
+import { endExam } from '@/api/attempt';
 import dayjs from 'dayjs';
 
 const route = useRoute();
@@ -739,7 +738,10 @@ const canGradeAttempt = computed(
 );
 
 const canFinalizeExam = computed(
-  () => overview.value?.status === 'ENDED' || overview.value?.status === 'GRADING'
+  () =>
+    overview.value?.status === 'ENDED' ||
+    overview.value?.status === 'GRADING' ||
+    overview.value?.status === 'RUNNING'
 );
 
 const canToggleRelease = computed(
@@ -1075,15 +1077,6 @@ async function submitOverrideScore() {
 async function handleFinalize() {
   if (!overview.value) return;
 
-  if (overview.value.status === 'RUNNING') {
-    ElMessageBox.alert(
-      'Bài thi vẫn đang diễn ra. Vui lòng vào Phòng giám sát và bấm "KẾT THÚC THI" trước khi chốt điểm.',
-      'Chưa thể chốt điểm',
-      { type: 'warning' }
-    );
-    return;
-  }
-
   if (overview.value.pendingCount > 0) {
     ElMessageBox.alert(
       `Hiện vẫn còn ${overview.value.pendingCount} thí sinh chưa được chấm điểm đầy đủ. Bạn cần chấm xong tất cả các câu tự luận trước khi chốt điểm.`,
@@ -1093,14 +1086,26 @@ async function handleFinalize() {
     return;
   }
 
+  const isRunning = overview.value.status === 'RUNNING';
+  const confirmMsg = isRunning
+    ? 'Bài thi đang ở trạng thái diễn ra. Chốt điểm sẽ kết thúc bài thi và khoá bảng điểm chính thức. Bạn có chắc chắn muốn chốt điểm không?'
+    : 'Sau khi chốt điểm, bảng điểm sẽ được khoá chính thức. Bạn có chắc chắn muốn chốt điểm bài thi này không?';
+
   try {
     await ElMessageBox.confirm(
-      'Sau khi chốt điểm, bảng điểm sẽ được khoá chính thức. Bạn có chắc chắn muốn chốt điểm bài thi này không?',
-      'Xác nhận chốt điểm',
+      confirmMsg,
+      isRunning ? 'Xác nhận kết thúc & chốt điểm' : 'Xác nhận chốt điểm',
       { confirmButtonText: 'Chốt điểm', cancelButtonText: 'Huỷ', type: 'warning' }
     );
 
     finalizing.value = true;
+    if (isRunning) {
+      try {
+        await endExam(examId);
+      } catch (ignored) {
+        // Backend finalizeExam also auto-ends exam if all students already submitted
+      }
+    }
     await finalizeExam(examId);
     ElMessage.success('Đã chốt điểm bài thi thành công!');
     await loadOverview();

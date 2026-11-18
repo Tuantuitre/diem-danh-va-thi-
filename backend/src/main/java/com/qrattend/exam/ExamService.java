@@ -384,7 +384,7 @@ public class ExamService {
                 }
             }
 
-            savedDtos.add(QuestionDto.from(question, savedOptions, !answersHidden));
+            savedDtos.add(QuestionDto.from(question, savedOptions, true));
         }
 
         return savedDtos;
@@ -466,7 +466,7 @@ public class ExamService {
             }
         }
 
-        return QuestionDto.from(question, savedOptions, !answersHidden);
+        return QuestionDto.from(question, savedOptions, true);
     }
 
     @Transactional
