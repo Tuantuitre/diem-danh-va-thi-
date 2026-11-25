@@ -8,7 +8,7 @@
 | `TAB_HIDDEN` | `document.visibilitychange` (hidden) | WARN | ✔ |
 | `WINDOW_BLUR` | `window.blur` > 3 s (không trùng TAB_HIDDEN) | WARN | ✘* |
 | `FULLSCREEN_EXIT` | `fullscreenchange` khi `require_fullscreen` | WARN | ✔ |
-| `PAGE_RELOAD` | cờ `sessionStorage` + `performance.getEntriesByType('navigation')`=reload, hoặc server thấy `resume` | WARN | ✔ |
+| `PAGE_RELOAD` | cờ `sessionStorage` (`pagehide`) + `performance.getEntriesByType('navigation')`=reload, hoặc server thấy `resume` | INFO | ✘ *(S4: không phạt oan khi F5)* |
 | `COPY` / `CUT` / `PASTE` | sự kiện clipboard (chặn + ghi) | WARN | ✘* |
 | `CONTEXT_MENU` | `contextmenu` (chặn) | INFO | ✘ |
 | `DEVTOOLS_KEY` | F12, Ctrl+Shift+I/J/C, Ctrl+U | WARN | ✘* |
@@ -20,7 +20,7 @@
 | `RESIZE_SUSPICIOUS` | `resize` giảm mạnh (chia đôi màn hình) | INFO | ✘ |
 | `FORCE_SUBMITTED` / `AUTO_SUBMIT_LIMIT` | server | INFO | ✘ |
 
-`✘*` = nhóm **mềm**: ghi log + hiện cảnh báo trên máy SV nhưng **không** tăng `violation_count` (bật `exam.count_soft_events` để tính). Nhóm **tính vi phạm** mặc định: `TAB_HIDDEN`, `FULLSCREEN_EXIT`, `PAGE_RELOAD`, `MULTI_TAB`, `DEVICE_CHANGED`.
+`✘*` = nhóm **mềm**: ghi log + hiện cảnh báo trên máy SV nhưng **không** tăng `violation_count` (bật `exam.count_soft_events` để tính). Nhóm **tính vi phạm** mặc định: `TAB_HIDDEN`, `FULLSCREEN_EXIT`, `MULTI_TAB`, `DEVICE_CHANGED` (`PAGE_RELOAD` chỉ ghi `INFO`, `counted=0`).
 
 ### 1.1 Hành động làm bài (timeline, INFO, không tính vi phạm)
 | `type` | Khi nào | `meta` |
@@ -50,14 +50,13 @@ Server: validate token + attempt đang IN_PROGRESS
 - Nếu client không gửi được (mất mạng): xếp hàng trong `sessionStorage`, gửi bù khi có mạng (`clientTs` giữ thời điểm thật).
 
 ## 3. Reload / resume
-- Reload **không** mất bài: đáp án autosave (debounce 800 ms, retry), thứ tự câu từ `attempt_question`, `expires_at` từ server.
-- Quay lại: `GET /public/attempts/me` bằng token trong `sessionStorage` (+ `device_id` trong `localStorage`). Ghi `PAGE_RELOAD` (WARN, tính vi phạm).
-- Token mất (xoá storage) → vào lại cần GV *Cho vào lại* `[AGENT-ADDED]`.
-- **[Đợt R — R6/B5]** `attemptToken` và bản nháp đáp án chuyển sang `localStorage` (§7.3), vào lại bằng MSSV + họ tên + `deviceId` không cần GV; chỉ đổi thiết bị mới cần GV mở khoá (R5.2).
+- Reload **không** mất bài: đáp án autosave qua outbox `localStorage` (`clientSeq`), thứ tự câu từ `attempt_question`, `expires_at` từ server.
+- Quay lại: `GET /public/attempts/me` bằng token trong `localStorage`/`sessionStorage` (+ `device_id` trong `localStorage`). Ghi `PAGE_RELOAD` mức `INFO` (`counted=0`, không phạt oan).
+- **[Đợt R — R6/B5]** Vào lại bằng MSSV + họ tên không bị chặn bởi `late_join_minutes`; nếu đổi thiết bị thì quét mặt lại (chỉ SV đang `FACE_EXEMPT` đổi thiết bị mới cần GV mở khoá — R5.2/D20).
 
 ## 4. Chống lộ đáp án / gian lận phía server
-- DTO SV không chứa `is_correct`/`reference_answer`; test: duyệt JSON response `/attempts/me` đảm bảo không có khoá cấm.
-- Không trả đáp án đúng sau nộp (chỉ điểm). GV *Hiện đáp án* → audit.
+- DTO SV (`/public/exams/**`, `/public/attempts/me/**`) **tuyệt đối không bao giờ** chứa `is_correct`/`reference_answer`; test tự động kiểm tra JSON response không có khoá cấm.
+- Không trả đáp án đúng cho SV sau nộp (chỉ trả điểm số/biên nhận). Phía Giảng viên soạn đề (`ExamEditor`) luôn hiển thị đáp án đúng để soạn/nhập Excel thuận tiện; chế độ *Xem trước kiểu SV (`/preview`)* ẩn đáp án khi `answers_hidden=true`.
 - Server là nguồn thời gian; chặn PUT đáp án sau `expires_at` hoặc sau nộp.
 - Xáo câu/đáp án mỗi lượt (D4).
 - `attemptToken`: 32 byte ngẫu nhiên (SecureRandom, base64url); DB chỉ lưu SHA-256; gắn `device_id`; so khớp mỗi request.
@@ -67,7 +66,7 @@ Server: validate token + attempt đang IN_PROGRESS
 | Hạng mục | Quy định |
 |---|---|
 | Mật khẩu | BCrypt cost 10; tối thiểu 8 ký tự; bắt đổi lần đầu; khoá tạm luỹ tiến 1/3/5/10/20 phút sau mỗi 5 lần sai; admin khoá/mở thủ công (`02` §4) |
-| JWT | HS256, secret từ env `JWT_SECRET`, hết hạn 8 h; không lưu `localStorage` nếu có cách khác — chấp nhận `sessionStorage` cho local |
+| JWT | HS256, secret từ env `JWT_SECRET`, hết hạn 8 h; lưu ở `localStorage` (kèm đọc fallback `sessionStorage`) để giữ phiên đăng nhập chung giữa các tab |
 | Phân quyền | `@PreAuthorize` theo role + kiểm tra sở hữu ở service (`assertOwner`) |
 | Rate limit | `/public/**`: 10 req/phút/IP cho `join`/`check-in`; `events` ≤ 60 req/phút/attempt |
 | CORS | chỉ origin dev (`http://localhost:5173`) khi `dev`; prod local cùng origin |
@@ -85,7 +84,7 @@ Server: validate token + attempt đang IN_PROGRESS
 
 ---
 
-## 7. Đợt R — mô hình đe doạ & chống gian lận bổ sung (`PLANNED`)
+## 7. Đợt R — Mô hình đe doạ & chống gian lận bổ sung (`COMPLETED` — cập nhật 2026-11-25)
 > Nguồn: `AGENT_PROMPT_PHU_LUC_R.md`; luật ở `02` §7; API ở `04` §10. Nguyên tắc không đổi: **phát hiện, ghi nhận, cảnh báo, GV quyết định** — không hứa chống 100%.
 
 ### 7.1 Gian lận → lớp phòng vệ → rủi ro còn lại
@@ -95,7 +94,7 @@ Server: validate token + attempt đang IN_PROGRESS
 | Điểm danh hộ bằng MSSV + họ tên bạn | B1 (bắt buộc cả hai) + khuôn mặt (B6) + gắn thiết bị (B3) | Họ tên/MSSV là thông tin công khai trong lớp → B1 chỉ là rào cản nhỏ; **khuôn mặt là lớp chính**, nhưng không có liveness (ảnh in/màn hình có thể qua mặt) |
 | Dò MSSV/họ tên bằng thử hàng loạt (enumeration) | thông báo lỗi chung `IDENTITY_MISMATCH` + rate limit theo IP/mã (R2.4) | Qua tunnel phải lấy IP thật (R7.1–R7.2), nếu không cả lớp dùng chung `127.0.0.1` |
 | Giả GPS (mock location / devtools) | vùng đệm (R1.6), `OUT_OF_RANGE_NEAR`→`PENDING`, GV rà soát | Không chặn được ứng dụng giả GPS; geofence không đủ một mình khi đi qua internet — người ở xa chỉ cần giả toạ độ |
-| Đổi/thêm thiết bị để qua mặt | B3 xuyên buổi: `NEW_DEVICE` → khi `cross-session-enforce=true`: bắt buộc quét mặt + GV duyệt; **khi `false` (Quick Tunnel, D7)**: cờ thông tin + `DEVICE_ALERT`, dựa vào khuôn mặt | `deviceId` là UUID ở `localStorage` — xóa/giả được; chỉ là **tín hiệu**. Với `false`, đổi thiết bị không bị chặn nên lớp chính hoàn toàn là khuôn mặt (không liveness) |
+| Đổi/thêm thiết bị để qua mặt | B3 xuyên buổi (D20): thiết bị lạ gắn cờ thông tin `NEW_DEVICE` + WS `DEVICE_ALERT` + ghi lịch sử rà soát (`B7/R12`); vào lại thi yêu cầu quét mặt lại (trừ SV đang `FACE_EXEMPT` đổi thiết bị phải chờ GV mở khoá) | `deviceId` là UUID ở `localStorage` — xóa/giả được; chỉ là **tín hiệu**. Lớp chính là khuôn mặt (không liveness) |
 | Chiếm lượt thi bằng MSSV người khác | B1 + `first_join_ip/ua` + cảnh báo khi join lần 2 khác thiết bị (R5.3) + mặt | Phụ thuộc GV phản ứng khi có cảnh báo |
 | Người thứ hai thi hộ sau khi vào | **chưa có** (`face_recheck_count` 0–5 là tùy chọn, mặc định 0) | Chỉ giảm bớt khi GV bật quét lại; thất bại chỉ gắn cờ |
 | Chia sẻ đáp án/đề ngoài lề | đáp án đúng không rời server; xáo đề theo seed | Không chặn được chụp/chuyển đề sang thiết bị khác |
@@ -117,7 +116,7 @@ Server: validate token + attempt đang IN_PROGRESS
 | < 20 s | bình thường | — | không |
 | 20–45 s | "mất tín hiệu" (vàng) | — | không |
 | > 45 s | offline (xám) | `exam_event` `NETWORK` (INFO, `counted=0`, kèm số giây) | **không** |
-- Hiện trạng (đã đọc scheduler): `checkMissedHeartbeats` ngưỡng 20 s **hard-code**, chỉ đổi cờ `online` + phát `ATTEMPT_UPDATED`; **không** tạo vi phạm. Việc của R5.6: đọc ngưỡng từ cấu hình, thêm `NETWORK`, và **rà `useExamGuard`** (sự kiện `NETWORK_OFFLINE`/`WS_DISCONNECT` vẫn là INFO, không tính).
+- **Đã triển khai**: `ExamAttemptScheduler` đọc ngưỡng từ `application.properties` (`heartbeat-timeout-seconds=20`, `heartbeat-grace-seconds=45`), ghi sự kiện `NETWORK` (`INFO`, `counted=0`) khi mất kết nối > 45 s; `NETWORK_OFFLINE`/`WS_DISCONNECT` trên client đều là `INFO`, tuyệt đối không biến mất mạng thành vi phạm tính điểm.
 - Bài làm không mất khi mất mạng: outbox `localStorage` + `clientSeq` (`06` §9.5); nộp kèm `answers[]` nếu không flush được. Đồng hồ đếm ngược theo `serverTime` + hiệu chỉnh lệch; `expires_at` do server quyết (§3.4) — mất mạng **không** kéo dài thời gian.
 
 ### 7.4 Năng lực thiết bị (R3)

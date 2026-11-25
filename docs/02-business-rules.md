@@ -1,6 +1,6 @@
 # 02 — Luật nghiệp vụ
 
-> **Đợt R (2026-10-27, `PLANNED`)**: luật bất biến mới **B1–B6** và các luật liên quan nằm ở **§7**. Các mục §1.6 / §2.1 / §2.2 / §2.4 bên dưới đã được sửa tại chỗ, phần đổi đánh dấu **[R…]**. Phụ lục nguồn: `AGENT_PROMPT_PHU_LUC_R.md`.
+> **Đợt R, Đợt S & Đợt hoàn thiện vận hành (cập nhật 2026-11-25, `COMPLETED` — giữ khoá R9)**: luật bất biến **B1–B7** và các luật liên quan nằm ở **§7**. Các mục §1.6 / §2.1 / §2.2 / §2.3 / §2.4 bên dưới đã được đồng bộ 100% theo logic code thực tế hiện tại. Phụ lục nguồn: `AGENT_PROMPT_PHU_LUC_R.md`, `AGENT_PROMPT_PHU_LUC_S.md`, `ARCHITECTURE.md`.
 
 ## 1. Điểm danh
 
@@ -106,11 +106,11 @@ DRAFT ──open──► OPEN ──complete──► REVIEW ──finalize─�
 ```
 DRAFT ──publish──► PUBLISHED ──start──► RUNNING ──end──► ENDED ──(chấm)──► GRADING ──finalize──► FINALIZED
 ```
-- DRAFT: sửa tự do. PUBLISHED: có QR/lobby, **không sửa câu hỏi** (muốn sửa → *unpublish* nếu chưa có SV vào).
-- RUNNING: đồng hồ chạy; SV đã vào lobby bắt đầu làm; SV vào muộn được vào đến `started_at + late_join_minutes` (mặc định 5 phút) và trước `close_at`; sau đó `EXAM_NOT_OPEN`. **[B5]** Giới hạn này chỉ áp cho lượt **mới**; SV đã có lượt thi của đề thì vào lại làm tiếp không bị chặn (§7.5).
-- ENDED: tự động khi hết giờ tất cả hoặc GV bấm *Kết thúc*; mọi lượt chưa nộp bị `FORCED/TIME_UP` nộp; lượt còn `HOLD` → `DENIED`.
-- Bài thi **MCQ** sau ENDED chuyển thẳng GRADING (điểm đã tự tính, GV chỉ sửa nếu cần); **ESSAY** cần chấm.
-- FINALIZED: khoá điểm; sửa cần unlock + lý do (audit).
+- DRAFT: sửa tự do câu hỏi/đáp án (khi lưu kiểm tra tuần tự từ câu 1 → N, báo câu đầu tiên chưa chọn đáp án đúng; câu `ESSAY` không yêu cầu đáp án). PUBLISHED: có QR/lobby, **khoá sửa câu hỏi** (muốn sửa → *Thu hồi / unpublish* về `DRAFT`).
+- RUNNING: đồng hồ chạy; SV đã vào lobby bắt đầu làm; SV vào muộn được vào đến `started_at + late_join_minutes` (mặc định 5 phút) và trước `close_at`; sau đó `EXAM_LATE_ENTRY` / `EXAM_NOT_OPEN`. **[B5]** Giới hạn này chỉ áp cho lượt **mới**; SV đã có lượt thi của đề thì vào lại làm tiếp không bị chặn (§7.5).
+- ENDED / GRADING: tự động khi hết giờ tất cả hoặc GV bấm *Kết thúc thi*; mọi lượt chưa nộp bị `EXAM_ENDED/TIME_UP` thu bài (mỗi bài 1 tx `REQUIRES_NEW`); lượt còn `HOLD` → `DENIED`. Đề có thể kết hợp cả câu trắc nghiệm và tự luận: phần trắc nghiệm tự chấm ngay, phần tự luận chờ GV chấm.
+- **Chuyển giao Chốt điểm liền mạch (`finalize`)**: Nếu bài thi đang ở `RUNNING` nhưng toàn bộ thí sinh đã nộp bài (`IN_PROGRESS = 0`), khi GV bấm *Chốt điểm bài thi* tại màn Chấm điểm, server (`TeacherExamAttemptController.finalizeExam`) tự động gọi `endExam` đóng ca thi trước rồi khoá điểm sang `FINALIZED` ngay lập tức (nếu còn thí sinh đang làm dở thì chặn `409 STATE_INVALID`).
+- FINALIZED: khoá bảng điểm chính thức (hiển thị **Đã chốt điểm** khi `results_released=0`, và **Đã hoàn thành** khi `results_released=1`); muốn sửa lại phải *Mở khoá* kèm lý do bắt buộc (`audit_log`).
 
 ### 2.2 Vào thi (`join`)
 1. Token bài thi hợp lệ, trạng thái `PUBLISHED` hoặc `RUNNING`.
@@ -140,9 +140,9 @@ permute(ids, rng):
 8. **Giới hạn**: đề ≤ 3 câu có thể trùng thứ tự giữa 2 SV (xác suất 1/n!); không ép duy nhất.
 9. **Test**: hoán vị hợp lệ (đủ, không trùng, không thiếu) · cùng seed → cùng kết quả · khác seed → khác (n ≥ 8) · kiểm định đồng đều (20 000 lần xáo n=5, tần suất mỗi cặp (id, vị trí) ≈ 1/n, lệch ≤ 5%) · `pin_last` luôn ở cuối · reload không đổi · chấm đúng với các thứ tự khác nhau.
 
-**Ẩn đáp án**
-- DTO gửi SV **không** có `is_correct`, `reference_answer`.
-- Giao diện GV: đáp án đúng bị che sau khi lưu (`exam.answers_hidden=true`); *Hiện đáp án* → ghi `audit_log`, tự che lại sau 15 giây.
+**Bảo mật đáp án & Hiển thị trong Trình soạn đề (cập nhật 2026-11-19)**
+- DTO gửi SV (`/public/exams/**`, `/public/attempts/me/**`) **tuyệt đối không bao giờ** có `is_correct` hay `reference_answer`.
+- Giao diện Giảng viên soạn đề (`ExamEditor.vue`, `GET /api/v1/exams/{id}/questions`): **luôn hiển thị đầy đủ đáp án đúng** (`forceIncludeAnswers = true`) cho Giảng viên sở hữu bài thi (đã gỡ bỏ cơ chế che giấu & đếm ngược 15 giây gây cản trở khi nhập đề từ Excel). Cờ `exam.answers_hidden` chỉ dùng để ẩn đáp án trong màn *Xem trước kiểu SV (`GET /exams/{id}/preview`)*.
 
 ### 2.4 Chấm trắc nghiệm (server, ngay khi nộp)
 ```
@@ -291,21 +291,14 @@ Ví dụ `r = 20 m` (A = 40 m): 15 m → đạt; 35 m → PENDING; 60 m → UNEX
 
 **Đường vòng có chủ ý (ghi rõ)**: mã 6 số **không xoay**, nên ai nhận mã từ bạn bè vẫn vào được dù QR đã đổi. Chống chia sẻ dựa vào B1 + B3 + GPS + rate limit + khuôn mặt; GV có thể tắt `allow_manual_code` để chỉ cho vào bằng QR.
 
-### 7.4 B3 — Một SV một thiết bị (xuyên buổi)
+### 7.4 B3 — Một SV một thiết bị (xuyên buổi — cập nhật D20)
 - `deviceId` web (UUID ở `localStorage`) đổi/giả được → chỉ là **tín hiệu**; lớp chống gian lận chính là khuôn mặt (§7.6).
-- **Trong buổi/đề (R1.4)**: thiết bị khác cho cùng MSSV → 409 + sự kiện realtime cho GV. Một thiết bị nhiều MSSV → `DEVICE_DUP`. **Cờ cộng dồn** (sửa lỗi hiện tại: nâng cấp `PENDING→đạt` ghi đè mất `flags`).
-- **Xuyên buổi (R11.7)** bằng `student_device(student_code, teacher_id, device_id, first_session_id, approved, created_at)`, unique `(student_code, teacher_id, device_id)` (A18): buổi đầu thiết bị nào điểm danh cho MSSV → **gắn tự động** (`approved=1`). Hành vi khi gặp thiết bị lạ **phụ thuộc công tắc `app.device.cross-session-enforce`** (quyết định D7 của chủ dự án, 2026-10-27):
-
-| | `false` — **dùng khi chạy Quick Tunnel** (mặc định) | `true` — **chỉ bật khi có hostname cố định** |
-|---|---|---|
-| Điểm danh: thiết bị lạ cho MSSV đã có thiết bị | cờ `NEW_DEVICE` **chỉ để thông tin** + WS `DEVICE_ALERT`; **không** hạ `PENDING`, **không** bắt GV duyệt; `student_device` ghi nhận tự động (`approved=1`) | B3 gốc: `NEW_DEVICE` + **bắt buộc quét mặt** + bản ghi `PENDING` tới khi GV **Duyệt thiết bị mới** (A23) |
-| Thi: vào lại từ thiết bị/URL mới | **được phép** sau khi khớp B1 (MSSV + họ tên) và **quét mặt lại**; cấp token mới (vô hiệu token cũ); gắn cờ `NEW_DEVICE` + báo GV; **không** chặn | `DEVICE_MISMATCH` + "Yêu cầu giáo viên mở khoá thiết bị" `[NEW-018]` |
-| SV **đang được miễn quét** mà đổi thiết bị | **cần GV mở khoá** (thi: `DEVICE_MISMATCH` + yêu cầu mở khoá; điểm danh: `PENDING` + `NEW_DEVICE` chờ GV) — vì không còn lớp khuôn mặt bù lại `[ASSUMPTION A35]` cho nhánh điểm danh | như cột bên |
-| Giao diện duyệt thiết bị (`DeviceApprovalList`) | ẩn (trừ trường hợp miễn quét ở trên) | hiện |
-
-  **Lý do** (`ARCHITECTURE` §15 rủi ro 5): Quick Tunnel đổi origin mỗi lần chạy nên `localStorage` (gồm `deviceId`) bị xoá → nếu giữ `enforce=true` thì mỗi buổi **cả lớp** thành `NEW_DEVICE`. Khuôn mặt (lớp chính) lưu theo MSSV ở server nên **không** bị ảnh hưởng. Quét mặt lại khi vào lại từ thiết bị mới thất bại (`FACE_FAILED/FACE_MISSING`) → xử lý như §7.6 (thi → `HOLD`, GV *Cho phép vào / Từ chối*).
-- Trước R11 chỉ có phần "trong buổi/đề"; `NEW_DEVICE` xuyên buổi chờ R11.7 (và chỉ có hiệu lực chặn khi `cross-session-enforce=true`).
-- Lượt thi chưa có cột `flags`: cờ thiết bị của thi ghi bằng `exam_event` (`counted=0`) — A20.
+- **Trong cùng một buổi/đề (R1.4)**: thiết bị khác cho cùng MSSV → `409 DEVICE_MISMATCH` (điểm danh, kèm cờ `DEVICE_CONFLICT`) + sự kiện realtime cho GV. Một thiết bị nhiều MSSV → `DEVICE_DUP`. **Cờ cộng dồn** (nâng cấp `PENDING→đạt` không bao giờ ghi đè mất `flags`).
+- **Xuyên buổi (R11.7 / D20)** bằng bảng `student_device(student_code, device_id, device_class, user_agent, first_seen_at, last_seen_at)`, `UNIQUE(student_code, device_id)` (đã bỏ hoàn toàn nhánh duyệt thiết bị `cross-session-enforce`, màn `DeviceApprovalList`, `/devices/**` và cột `approved`):
+  - Buổi đầu tiên thiết bị điểm danh/vào thi cho MSSV → gắn tự động vào `student_device`.
+  - Khi SV dùng thiết bị khác hoặc đổi URL Quick Tunnel: tự ghi nhận thiết bị mới vào `student_device`, gắn cờ thông tin `NEW_DEVICE` ("Thiết bị đã thay đổi so với lần đầu") + WS `DEVICE_ALERT` + ghi lịch sử rà soát (`exam_attempt.device_changed=1` ở thi); **không** hạ xuống `PENDING` và **không** bắt GV duyệt thiết bị.
+  - Ở bài thi: vào lại từ thiết bị/URL mới được phép sau khi khớp B1 (MSSV + họ tên) và **quét mặt lại** (nếu quét mặt thất bại → `HOLD` chờ GV *Cho phép vào / Từ chối*).
+  - **Ngoại lệ duy nhất**: SV **đang được miễn quét mặt (`FACE_EXEMPT`)** mà đổi thiết bị thì **cần GV mở khoá** (thi: `403 DEVICE_MISMATCH` + nút "Yêu cầu giáo viên mở khoá thiết bị" `[NEW-018]`; điểm danh: `PENDING` + `NEW_DEVICE` chờ GV xử lý) vì không còn lớp khuôn mặt bù lại.
 
 ### 7.5 B5 — Vào lại bài thi không bị chặn
 Thứ tự trong `joinExam` (R5.1): (1) tìm lượt `(đề, MSSV)`; (2) nếu **chưa có** → lượt mới mới bị `late_join_minutes`, cấm thi, GPS, mặt chặn.
@@ -313,33 +306,32 @@ Thứ tự trong `joinExam` (R5.1): (1) tìm lượt `(đề, MSSV)`; (2) nếu 
 |---|---|---|---|---|
 | không | — | khớp | — | lượt mới: kiểm tra `late_join_minutes`, cấm thi, GPS, mặt → `JOINED`/`HOLD` |
 | có | `SUBMITTED` (kể cả hết giờ/ép nộp) | khớp | bất kỳ | báo "đã nộp", không cấp token |
-| có | `JOINED`/`IN_PROGRESS` | khớp | cùng | cấp **token mới** (vô hiệu token cũ), **bỏ qua** `late_join_minutes`, ghi `RESUME`/`PAGE_RELOAD` |
-| có | `JOINED`/`IN_PROGRESS` | khớp | khác, `cross-session-enforce=false` (Quick Tunnel) | **vào lại được** sau khi khớp B1 + **quét mặt lại**; token mới; cờ `NEW_DEVICE` + WS `DEVICE_ALERT` (không chặn). **Trừ** SV đang miễn quét → như dòng dưới |
-| có | `JOINED`/`IN_PROGRESS` | khớp | khác, `enforce=true` hoặc SV đang miễn quét | `DEVICE_MISMATCH`: SV bấm "Yêu cầu giáo viên mở khoá thiết bị" → GV chấp nhận → đặt lại thiết bị (`audit_log`) `[NEW-018]` |
-| có | `HOLD` | khớp | cùng | tiếp tục chờ / `Thử lại` vị trí |
+| có | `JOINED`/`IN_PROGRESS` | khớp | cùng | cấp **token mới** (vô hiệu token cũ), **bỏ qua** `late_join_minutes`, ghi `RESUME`/`PAGE_RELOAD` (`INFO`, `counted=0`) |
+| có | `JOINED`/`IN_PROGRESS` | khớp | khác (SV không miễn quét) | **vào lại được** sau khi khớp B1 + **quét mặt lại**; token mới; `device_changed=1` + cờ `NEW_DEVICE` + WS `DEVICE_ALERT` (quét mặt lỗi → `HOLD`) |
+| có | `JOINED`/`IN_PROGRESS` | khớp | khác, SV đang `FACE_EXEMPT` | `DEVICE_MISMATCH`: SV bấm "Yêu cầu giáo viên mở khoá thiết bị" → GV chấp nhận → đặt lại thiết bị (`audit_log`) `[NEW-018]` |
+| có | `HOLD` | khớp | cùng / khác | tiếp tục chờ tại phòng chờ; SV có thể bấm **Cập nhật lại khuôn mặt** hoặc **Thử lại vị trí GPS** ngay tại phòng chờ |
 | có | `DENIED` | — | — | từ chối |
 | có | — | **không khớp** | — | `IDENTITY_MISMATCH` |
-> Phụ lục nhắc trạng thái `EXPIRED`; schema hiện không có giá trị này — hết giờ được nộp với `submit_reason=TIME_UP` (`SUBMITTED`). Lưu IP/UA của lần join đầu (`first_join_ip/ua`); join thứ hai khác thiết bị → cảnh báo GV (R5.3).
+> Hết giờ được nộp với `submit_reason=TIME_UP` (`SUBMITTED`). Lưu IP/UA của lần join đầu (`first_join_ip/ua`); join thứ hai khác thiết bị → cảnh báo GV (R5.3).
 
 ### 7.6 B6 — Xác minh khuôn mặt (biện pháp răn đe)
 > **Ghi vào luật (R11.12)**: khuôn mặt là biện pháp **răn đe**, không phải bảo đảm tuyệt đối; **chủ dự án chấp nhận giới hạn** (không liveness/anti-spoof, có thể nhận nhầm/không nhận ra). Sai sót được xử lý bằng cách **GV sửa tay** sau khi SV báo trực tiếp (có `audit_log`).
 
-**Nguyên tắc riêng tư**: hệ thống tự động so khớp; **không ai (SV, GV, ADMIN) xem được ảnh hay vector** qua UI/API; ảnh không vào file xuất/log. Không giám sát video, không lưu video; chỉ giữ ảnh **lần đăng ký đầu** (mã hoá). Dòng thông báo cố định cho SV: "Việc quét mặt do hệ thống tự động xác nhận; giảng viên không xem được ảnh của bạn."
+**Nguyên tắc riêng tư**: hệ thống tự động so khớp; **không ai (SV, GV, ADMIN, MANAGER) xem được ảnh hay vector** qua UI/API; ảnh không vào file xuất/log. Không giám sát video, không lưu video; chỉ giữ ảnh **lần đăng ký đầu** (mã hoá AES-GCM). Dòng thông báo cố định cho SV: "Việc quét mặt do hệ thống tự động xác nhận; giảng viên không xem được ảnh của bạn."
 
 | Tình huống | `face_status` | Hệ quả |
 |---|---|---|
-| Lần đầu của cặp (MSSV, giảng viên), chất lượng đạt | `ENROLLED` | đăng ký tự động (`face_profile.status=ACTIVE`), điểm danh/vào thi bình thường |
-| Quét đạt, khớp mẫu | `OK` | luồng bình thường |
-| Không quét được (từ chối quyền camera, không có camera, trình duyệt không hỗ trợ, chất lượng kém quá `max-attempts`, `face-service` không chạy) | `FACE_MISSING` = "Thiếu quét khuôn mặt" | xử lý như `PENDING`; GV bắt buộc chọn thủ công mới *Chốt* được; thi → `HOLD` + lý do |
-| Quét nhưng không khớp | `FACE_FAILED` = "Khuôn mặt không khớp" | như trên; GV thấy **điểm số**, không thấy ảnh |
+| Lần đầu của `student_code`, chất lượng đạt | `ENROLLED` | đăng ký tự động vào `face_profile`, điểm danh/vào thi bình thường |
+| Quét đạt, khớp mẫu (`score ≥ match-threshold`) | `OK` | luồng bình thường |
+| Không quét được (từ chối quyền camera, không có camera, chất lượng kém quá `max-attempts`, hoặc `face-service` tạm ngưng `UNAVAILABLE`) | `FACE_MISSING` = "Thiếu quét khuôn mặt" | điểm danh → `PENDING` (GV chọn thủ công mới *Chốt* được); thi → `HOLD` (SV có thể chụp lại tại phòng chờ hoặc GV duyệt) |
+| Quét nhưng không khớp | `FACE_FAILED` = "Khuôn mặt không khớp" | như trên; GV thấy **điểm số cosine**, không thấy ảnh |
 | Được miễn | `FACE_EXEMPT` = "Miễn quét" | vẫn qua B1 + GPS + thiết bị, chỉ bỏ bước mặt |
 
-- Tối đa `app.face.max-attempts` lần thử/buổi (có giãn cách); vượt → `FACE_MISSING`.
-- `FACE_MISSING/FACE_FAILED`: file xuất ghi "Thiếu quét khuôn mặt" (hoặc nhãn tương ứng) **cho tới khi GV xử lý**; sửa → `audit_log` (ai, khi nào, SV nào, lý do).
+- Tối đa `app.face.max-attempts` (5) lần thử/buổi; vượt → `FACE_MISSING`.
+- `FACE_MISSING/FACE_FAILED`: file xuất ghi "Thiếu quét khuôn mặt" / "Khuôn mặt không khớp" **cho tới khi GV xử lý**; sửa → `audit_log` (ai, khi nào, SV nào, lý do).
 - **Thi**: bắt buộc khi vào thi; `face_recheck_count` 0–5 lần quét lại ngẫu nhiên trong giờ thi (mặc định 0); thất bại chỉ gắn cờ + báo GV, **không** đá khỏi bài.
-- **GV (chỉ chủ lớp; ADMIN không có quyền)**: (a) xem danh sách SV *Chưa đăng ký / Đã đăng ký / Đang được miễn*; (b) danh sách `FACE_MISSING/FACE_FAILED` của buổi/đề kèm điểm số + nút **đặt trạng thái thủ công** (lý do bắt buộc); (c) **Reset ảnh** — xoá ảnh + vector (`DELETED`), lần sau SV đăng ký lại như buổi đầu; (d) **Miễn quét** — phạm vi `UNTIL_REMOVED | SESSION | EXAM` (**mặc định `SESSION`/`EXAM` theo ngữ cảnh GV đang mở; `UNTIL_REMOVED` do GV chọn khi cần** — chốt 2026-10-27, A36), lý do bắt buộc, hạn tuỳ chọn, có nút **Bỏ miễn**; (e) duyệt thiết bị mới (§7.4; chỉ khi `cross-session-enforce=true` hoặc SV đang miễn quét). Mọi thao tác phá huỷ có hộp thoại xác nhận (§3.10) và ghi `audit_log` (§3.11), có tác dụng realtime.
-- Mẫu theo **giảng viên** (`face_profile` unique `(student_code, teacher_id)`); không dùng chung giữa giảng viên.
-- Ngưỡng `app.face.match-threshold`: agent **không tự bịa số**, đặt khởi đầu theo tài liệu mô hình + `[ASSUMPTION]`, hiệu chỉnh ở R11.10 và ghi kết quả thật vào `docs/09`.
+- **GV (chỉ chủ lớp học phần; ADMIN/MANAGER không có quyền)**: (a) xem danh sách SV *Chưa đăng ký / Đã đăng ký / Đang được miễn*; (b) danh sách `FACE_MISSING/FACE_FAILED` kèm điểm số + nút **đặt trạng thái thủ công** (lý do bắt buộc); (c) **Reset ảnh** — xoá file ảnh mã hoá + mẫu khuôn mặt để lần sau SV đăng ký lại như đầu; (d) **Miễn quét** (`face_exemption` theo `(student_code, course_section_id)`, phạm vi `TODAY | SEMESTER`, lý do bắt buộc) + nút **Bỏ miễn**; (e) xem **Lịch sử rà soát Thiết bị & Khuôn mặt** xuyên buổi điểm danh và các bài thi (`B7/R12`).
+- Mẫu lưu theo `student_code` duy nhất (`face_profile.student_code UNIQUE`); ngưỡng khớp mặc định `app.face.match-threshold=0.55` (với mô hình ONNX `w600k_mbf.onnx` 512 chiều hoặc fallback `DCT + HOG` 512 chiều).
 - **Đã chốt (2026-10-27)**: không làm thêm màn đồng ý/quy trình pháp lý riêng cho dữ liệu khuôn mặt vì ảnh không ai xem được; cơ chế xoá duy nhất là **Reset ảnh** của GV.
 
 ### 7.7 Rate limit & khoá luỹ tiến (R2.4)
@@ -356,11 +348,10 @@ Thứ tự trong `joinExam` (R5.1): (1) tìm lượt `(đề, MSSV)`; (2) nếu 
 - Nộp bài: flush ≤ 10 s; vẫn còn draft chưa đồng bộ → cho nộp kèm **toàn bộ đáp án trong body** (`answers[]` + `seq`), server upsert rồi chấm trong **cùng transaction** (có khoá attempt).
 - `attemptToken`, `deviceId`, MSSV, họ tên lưu `localStorage` khoá `qae:attempt:{examId}`; hết hạn `expiresAt + 10 phút`; xoá khi đã nộp.
 
-### 7.9 Thứ tự ưu tiên khi nhiều tín hiệu cùng xuất hiện `[ASSUMPTION A23]`
-Phụ lục nói `FACE_MISSING/FACE_FAILED/NEW_DEVICE` "xử lý như `PENDING`" nhưng chưa nêu khi gộp với kết quả GPS. Đề xuất để agent dùng thống nhất:
+### 7.9 Thứ tự ưu tiên khi nhiều tín hiệu cùng xuất hiện `[A23]`
 1. Tính `status` từ **GPS + giờ** (§7.2) như thường lệ.
-2. Nếu kết quả là `PRESENT/LATE` **và** (`face_status ∈ {FACE_MISSING, FACE_FAILED}` hoặc (thiết bị `NEW_DEVICE` chưa duyệt khi `cross-session-enforce=true`, hoặc SV đang miễn quét mà đổi thiết bị)) → hạ thành **`PENDING`** (cờ/nhãn giữ nguyên để GV thấy lý do).
+2. Nếu kết quả là `PRESENT/LATE` **và** (`face_status ∈ {FACE_MISSING, FACE_FAILED}` hoặc SV đang `FACE_EXEMPT` mà đổi thiết bị `NEW_DEVICE`) → hạ thành **`PENDING`** (cờ/nhãn giữ nguyên để GV thấy lý do).
 3. Nếu kết quả đã là `PENDING` hoặc `UNEXCUSED` (do GPS) → giữ nguyên `status`, **vẫn ghi** `face_status` / cờ để hiển thị.
-4. `FACE_EXEMPT` và `ENROLLED/OK` không đổi `status`. Cờ luôn **cộng dồn**; không bao giờ bị ghi đè khi nâng cấp.
+4. `FACE_EXEMPT` (không đổi thiết bị) và `ENROLLED/OK` không đổi `status`. Cờ luôn **cộng dồn**; không bao giờ bị ghi đè khi nâng cấp.
 5. Nhãn hiển thị/xuất: nếu `PENDING` do mặt → "Thiếu quét khuôn mặt" / "Khuôn mặt không khớp"; do GPS → "Chờ xác nhận vị trí".
 

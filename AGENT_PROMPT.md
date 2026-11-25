@@ -1,6 +1,6 @@
 # AGENT PROMPT — QR Attend & Exam
 
-> **⚠️ Đợt R (2026-10-27)**: file này có **phụ lục** `AGENT_PROMPT_PHU_LUC_R.md` **ghi đè** một số mục ở đây: §1 "Ngoài phạm vi" (internet nay được phép qua Cloudflare Quick Tunnel; khuôn mặt được phép như biện pháp răn đe), §3.12 "Không QR xoay" (điểm danh nay xoay; thi cố định) và mã 6 số (nay dùng để nhập tay). Khi làm task `R#.#` phải đọc phụ lục; **không làm R9 cho tới khi chủ dự án gõ đúng "KÍCH HOẠT R9"**. Prompt khởi động cho Đợt R nằm ở §0 của phụ lục.
+> **✅ Trạng thái đồng bộ (2026-11-25)**: Toàn bộ **Phase 0 → 11.5**, **Đợt R** (`R1–R8`, `R10–R12` theo `AGENT_PROMPT_PHU_LUC_R.md`), **Đợt S** và **đợt hoàn thiện vận hành thực tế tháng 11/2026** đã hoàn thành (`COMPLETED`). Các điểm đã được ghi đè/nâng cấp trong code hiện tại: chạy cổng `8088` qua LAN hoặc **Cloudflare Quick Tunnel HTTPS** (`--protocol http2`, 1 URL QR sạch tự tương thích mọi thiết bị); tự khởi tạo DB rỗng qua `SchemaPatch` (mật khẩu mặc định `123456`); QR điểm danh xoay HMAC + mã 6 số nhập tay; hỗ trợ đề hỗn hợp Trắc nghiệm + Tự luận; Giảng viên luôn thấy sẵn đáp án đúng trong trình soạn đề (`ExamEditor`, không che 15s) và chỉ ẩn đáp án ở màn `Xem trước kiểu SV`; chốt điểm bài thi tự động kết thúc phòng thi nếu không còn thí sinh làm dở. **Riêng `R9` (Go-live Security Gate) vẫn giữ khoá `🔒` cho tới khi chủ dự án gõ đúng `"KÍCH HOẠT R9"`.**
 
 ## 0. Prompt khởi động (dán vào MỖI phiên mới)
 ```
@@ -28,7 +28,7 @@ Vai trò: **ADMIN** (chỉ tạo tài khoản + phân quyền) · **TEACHER** (C
 ## 2. Stack bắt buộc
 - Backend: Java 17, Spring Boot 3.x, Spring Web, Spring Security (JWT stateless), Spring Data JPA, Spring WebSocket (STOMP + SockJS), Bean Validation, Lombok, Apache POI (xlsx/docx), OpenPDF (pdf, nhúng font Unicode cho tiếng Việt), ZXing (QR).
 - Frontend: Vue 3 + Vite + TypeScript, Pinia, Vue Router, Axios, @stomp/stompjs + sockjs-client, Element Plus, @vueuse/core + @vueuse/motion, qrcode, echarts (Dashboard).
-- DB: MySQL 8, kết nối `root` / mật khẩu `1234566` (xem `docs/09-run-and-test.md`).
+- DB: MySQL 8, kết nối mặc định `root` / mật khẩu `123456` (`DB_PASSWORD`, xem `docs/09-run-and-test.md` và `database/SQL-NOTES.md`).
 
 ## 3. Quy tắc CỨNG (vi phạm = sai)
 1. **SQL**: chỉ có đúng 2 file `database/schema.sql` (chỉ cấu trúc) và `database/sample-data.sql` (chỉ dữ liệu mẫu) + `database/SQL-NOTES.md`. Đổi schema → **sửa trực tiếp** `schema.sql`, ghi 1–2 dòng vào `SQL-NOTES.md`. **Cấm** tạo `schema_v2.sql`, `1.sql`, `2.sql`, migration rải rác. **Cấm** Flyway/Liquibase, `ddl-auto=update|create`, `data.sql` tự chạy, seed khi khởi động. Dùng `spring.jpa.hibernate.ddl-auto=validate`. Người dùng tự chạy SQL thủ công. Agent **không** tự điền `sample-data.sql` trừ khi được yêu cầu — chỉ giữ skeleton đồng bộ với schema.

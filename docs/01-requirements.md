@@ -37,13 +37,13 @@
 - FR-29 **Chốt buổi**: GV phải **chọn thủ công trạng thái cho mọi ô trống** (`PENDING`) rồi mới *Chốt* được; chốt = cộng buổi đó vào **điểm danh toàn phần của môn** (bảng tổng hợp, điểm chuyên cần, vàng/đỏ, cấm thi).
 
 ### 2.4 Đề thi & thi
-- FR-30 CRUD bài thi (thuộc lớp học phần): loại **MCQ** hoặc **ESSAY**, thời lượng, giờ mở/đóng, tuỳ chọn bảo mật.
-- FR-31 CRUD câu hỏi + đáp án. Sau khi lưu/xuất bản: **tự xáo câu & đáp án (mỗi SV một thứ tự ngẫu nhiên riêng — Fisher–Yates theo seed, `02` §2.3)**, **ẩn đáp án đúng** trên giao diện GV (nút *Hiện đáp án* có ghi log).
+- FR-30 CRUD bài thi (thuộc lớp học phần): hình thức chính **MCQ** hoặc **ESSAY** (cho phép kết hợp cả câu trắc nghiệm và tự luận trong cùng đề thi), thời lượng, giờ mở/đóng, tuỳ chọn bảo mật.
+- FR-31 CRUD câu hỏi + đáp án. Giao diện Giảng viên soạn đề (`ExamEditor`) **luôn hiển thị đầy đủ đáp án đúng** (kể cả khi nhập từ Excel), kiểm tra lưu câu hỏi tuần tự từ Câu 1 → N (câu tự luận `ESSAY` không bắt buộc đáp án). Khi xuất bản/vào thi: **tự xáo câu & đáp án (mỗi SV một thứ tự ngẫu nhiên riêng — Fisher–Yates theo seed, `02` §2.3)** và tuyệt đối không gửi đáp án đúng xuống client SV.
 - FR-32 *Xuất bản* → sinh QR + mã 6 số; phòng chờ (lobby) hiển thị SV vào live.
 - FR-33 GV *Bắt đầu* → SV nhận đề; đồng hồ đếm ngược theo server; tự lưu đáp án.
-- FR-34 SV nộp bài / hết giờ tự nộp / GV ép nộp. **MCQ: tự chấm và hiện điểm cho SV ngay.** **ESSAY: SV chỉ thấy "Đã nộp", không có điểm.**
+- FR-34 SV nộp bài / hết giờ tự nộp / GV ép nộp. **MCQ: tự chấm và hiện điểm cho SV ngay.** **Đề có câu ESSAY: phần trắc nghiệm tự chấm, tổng điểm chờ GV chấm tự luận.**
 - FR-35 Tra cứu kết quả bằng MSSV + mã tra cứu khi GV công bố `[AGENT-ADDED]`.
-- FR-36 Hết thi → GV vào màn **Chấm điểm**: chấm từng câu tự luận (điểm + nhận xét), **sửa điểm** cả trắc nghiệm nếu cần, **Chốt điểm** (khoá, có audit).
+- FR-36 Hết thi → GV vào màn **Chấm điểm**: chấm từng câu tự luận (điểm + nhận xét), **sửa điểm** cả trắc nghiệm nếu cần, **Chốt điểm** (nếu đề đang `RUNNING` mà thí sinh đã nộp hết thì tự động kết thúc thi rồi chốt điểm sang `FINALIZED`, phân biệt trạng thái *Đã chốt điểm* và *Đã hoàn thành* khi công bố kết quả).
 - FR-37 Xuất kết quả Excel/PDF/Word (điểm, vi phạm, thời gian nộp).
 - FR-38 `[AGENT-ADDED]` Xem trước đề dưới góc nhìn SV; nhập hàng loạt câu hỏi từ Excel.
 - FR-39 **GPS khi vào thi** (cùng cơ chế, bán kính 20 m): không đạt (ngoài phạm vi / không bật GPS) → SV chờ ở trạng thái `HOLD`, không nhận đề; GV chọn *Cho phép vào* hoặc *Từ chối*. Chỉ kiểm tra lúc vào thi.
@@ -77,16 +77,16 @@
   - Drill-down: Click xem chi tiết danh sách sinh viên ứng với từng tiêu chí/phân khúc.
 - FR-82 Xem chi tiết thông tin các lớp dạy, sinh viên, danh sách điểm danh, cấm thi và điểm thi của khoa. Xuất file báo cáo khoa (Excel/PDF/Word). Tài khoản có tính chất CHỈ ĐỌC (read-only), không chỉnh sửa hay xóa dữ liệu.
 
-## 2.10 Đợt R — Review · Vào phòng · Đồng thời · Go-live qua Cloud Tunnel · Khuôn mặt (`PLANNED`)
-> Nguồn: `AGENT_PROMPT_PHU_LUC_R.md` (quyết định D1–D6 của chủ dự án ghi đè một phần §5 "ngoài phạm vi" và `AGENT_PROMPT.md` §3.12). Luật chi tiết: `docs/02` §7.
+## 2.10 Đợt R — Review · Vào phòng · Đồng thời · Go-live qua Cloud Tunnel · Khuôn mặt (`COMPLETED` — giữ khoá R9, cập nhật 2026-11-25)
+> Nguồn: `AGENT_PROMPT_PHU_LUC_R.md` (quyết định D1–D9 của chủ dự án ghi đè một phần §5 "ngoài phạm vi" và `AGENT_PROMPT.md` §3.12). Luật chi tiết: `docs/02` §7.
 - FR-90 **Định danh bắt buộc (B1)**: điểm danh và vào thi đều nhập **MSSV + họ tên khớp danh sách** (chuẩn hoá Unicode, bỏ dấu, không phân biệt hoa/thường). Sai → một thông báo chung, không tạo bản ghi, không lộ MSSV có tồn tại.
 - FR-91 **Sức chứa (B2)**: ≤ 1 bản ghi/buổi, ≤ 1 lượt/đề, tổng ≤ sĩ số; gửi lặp là idempotent. Không còn SV vãng lai.
 - FR-92 **Mã phòng 6 số** duy nhất toàn hệ thống để nhập tay; trang `/join` và link ngắn `/j/{code}`; SV xác nhận **Môn – Lớp – Ca/Phòng** trước khi nhập MSSV (B4); GV đặt `room_label` và công tắc `allow_manual_code`; hỗ trợ nhiều ca cùng lúc.
-- FR-93 **QR điểm danh xoay vòng** (mặc định 30 s, GV cấu hình, `0` = tắt); **thi dùng link/QR cố định**.
+- FR-93 **QR điểm danh xoay vòng** (mặc định 30 s, GV cấu hình, `0` = tắt); **thi dùng link/QR cố định**; mọi mã QR xuất ra 1 URL HTTPS sạch duy nhất tự thích nghi thiết bị theo `User-Agent`.
 - FR-94 **Giới hạn tần suất thật** theo IP và theo mã, khoá luỹ tiến 1/3/5/10 phút (429 + `Retry-After`).
 - FR-95 **Vùng đệm GPS**: `d ≤ r` đạt · `r < d ≤ 2r` chờ GV · `d > 2r` vắng không phép; sai số tối đa mặc định = 2×bán kính; GV xem thống kê `accuracy_m`/`distance_m` sau buổi.
 - FR-96 **Thích nghi thiết bị** (laptop/Android/iPhone): màn chặn khi không HTTPS / trình duyệt nhúng (Zalo, Facebook…) / thiếu quyền vị trí-camera, hướng dẫn tiếng Việt theo hệ điều hành; chính sách GPS cho laptop (`desktop_policy`); giao diện responsive.
-- FR-97 **Một SV một thiết bị xuyên buổi (B3)**: gắn thiết bị lần đầu, thiết bị lạ → `NEW_DEVICE` (khi `app.device.cross-session-enforce=true`: bắt buộc quét mặt + GV duyệt; **mặc định `false` với Quick Tunnel [D7]**: chỉ là cờ thông tin + báo GV, không chặn; SV đang miễn quét đổi thiết bị thì cần GV mở khoá); một thiết bị nhiều MSSV → `DEVICE_DUP` (cờ cộng dồn).
+- FR-97 **Một SV một thiết bị xuyên buổi (B3 / D20)**: gắn thiết bị lần đầu vào `student_device`; khi dùng thiết bị khác lần đầu → gắn cờ thông tin `NEW_DEVICE` + báo GV qua WS `DEVICE_ALERT` + ghi lịch sử rà soát (không chặn, không bắt duyệt thiết bị); ngoại lệ duy nhất: SV đang được miễn quét mặt (`FACE_EXEMPT`) mà đổi thiết bị thì cần GV mở khoá; một thiết bị nhiều MSSV → `DEVICE_DUP` (cờ cộng dồn).
 - FR-98 **Vào lại bài thi không bị chặn (B5)**; SV bị khoá thiết bị có thể **yêu cầu GV mở khoá** `[AGENT-ADDED NEW-018]`.
 - FR-99 **Lưu nháp & khôi phục**: đáp án ghi `localStorage` + gửi lại có thứ tự (`clientSeq`); nộp kèm toàn bộ đáp án nếu không đồng bộ được; đóng/mở lại tab không mất bài.
 - FR-100 **Xác minh khuôn mặt (B6) — biện pháp răn đe**: đăng ký tự động lần đầu, quét mỗi lần điểm danh/vào thi, tuỳ chọn quét lại giữa giờ thi; trạng thái *Thiếu quét khuôn mặt* / *Khuôn mặt không khớp* / *Miễn quét*; GV xem danh sách, đặt trạng thái thủ công, **Reset ảnh**, **Miễn quét**; **không ai xem được ảnh**.
@@ -110,7 +110,7 @@
 
 ## 4. Use case chính (tóm tắt luồng)
 **UC-A Điểm danh**: GV tạo buổi → *Mở* → chiếu QR → SV quét/nhập → GV thấy live → *Hoàn thành* → rà soát/CRUD → *Chốt* → xuất file.
-**UC-E Thi**: GV tạo đề → thêm câu (đáp án ẩn) → *Xuất bản* → QR/lobby → *Bắt đầu* → SV làm (bị giám sát) → nộp (MCQ có điểm ngay) → *Kết thúc* → chấm/sửa → *Chốt điểm* → xuất/lưu lịch sử.
+**UC-E Thi**: GV tạo đề → thêm câu / nhập Excel (hiển thị sẵn đáp án đúng cho GV) → *Xuất bản* → QR/lobby → *Bắt đầu* → SV làm (bị giám sát) → nộp (MCQ có điểm ngay) → *Kết thúc* → chấm/sửa → *Chốt điểm* (hoặc tự kết thúc + chốt liền mạch khi SV đã nộp hết) → công bố kết quả (*Đã hoàn thành*) → xuất/lưu lịch sử.
 
 ## 5. Ngoài phạm vi (không tự làm)
 Đăng nhập sinh viên · chấm tự luận bằng AI · tích hợp hệ thống nhà trường · trọng số điểm chuyên cần vào điểm tổng kết.

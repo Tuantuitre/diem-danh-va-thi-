@@ -45,7 +45,7 @@ Câu hỏi, đáp án SV, đúng/sai (MCQ), điểm + nhận xét (TL). Dùng kh
 - 300 dòng xuất < 3 s; mở được bằng Excel/LibreOffice/Word/Acrobat.
 - Màu vàng/đỏ khớp bảng tổng hợp trên UI.
 
-## 4. Đợt R — thay đổi xuất file (`PLANNED`)
+## 4. Đợt R — Xuất file kèm trạng thái Khuôn mặt & Thiết bị (`COMPLETED` — cập nhật 2026-11-25)
 > Nguồn: `AGENT_PROMPT_PHU_LUC_R.md` R11.6 + `docs/02` §7.2, §7.6, §7.9. Quy tắc riêng tư: **file xuất chỉ chứa nhãn trạng thái — không ảnh, không vector, không điểm số khuôn mặt** (`docs/05` §7.5); điểm số chỉ GV chủ lớp thấy trên UI.
 
 ### 4.1 Nhãn hiển thị (UI, Excel, PDF, Word dùng **cùng** bảng nhãn)
@@ -58,7 +58,7 @@ Câu hỏi, đáp án SV, đúng/sai (MCQ), điểm + nhận xét (TL). Dùng kh
 | `PENDING` + `OUT_OF_RANGE_NEAR` | **Chờ xác nhận vị trí (hơi xa)** | |
 | `PENDING` + `NO_GPS` / `LOW_ACCURACY` | **Chờ xác nhận vị trí** | |
 | `UNEXCUSED` + `OUT_OF_RANGE` | Nghỉ không phép *(ngoài phạm vi)* | |
-| cờ `NEW_DEVICE` | Thiết bị mới *(chưa duyệt / đã duyệt)* — khi `cross-session-enforce=false` (D7) luôn tự ghi nhận nên chỉ in "Thiết bị mới" | cột Cờ |
+| cờ `NEW_DEVICE` | Thiết bị mới *(tự ghi nhận theo D20, in nhãn "Thiết bị mới")* | cột Cờ |
 | cờ `DEVICE_DUP`, `DEVICE_CONFLICT`, `NOT_IN_ROSTER` | Trùng thiết bị · Xung đột thiết bị · Không còn trong danh sách | cột Cờ |
 - Khi GV đã đặt trạng thái thủ công cho ô `PENDING`: cột **Trạng thái** hiển thị trạng thái GV chọn; cột **Ghi chú** ghi lý do (từ `audit_log`/`note`), vẫn giữ nhãn gốc ở cột Khuôn mặt/Cờ để truy vết.
 

@@ -25,4 +25,9 @@
   ```
 - **Lưu ý kiểu dữ liệu**: Trong Java Entity `Student.java`, `cohort` được ánh xạ kiểu `Short` để khớp hoàn toàn với `SMALLINT` của MySQL/MariaDB khi Hibernate 6 chạy validation (`SchemaManagementException`).
 
+## 3. Tự động khởi tạo DB 1-click khi chuyển máy mới (2026-11-12 — đồng bộ 2026-11-25)
+- Kết nối mặc định trong `backend/src/main/resources/application.properties`: `localhost:3306/qr_attend_exam`, user `root`, mật khẩu mặc định `123456` (`DB_PASSWORD`), bật `createDatabaseIfNotExist=true`.
+- Khi khởi chạy ứng dụng trên máy mới chưa có bảng `users`, `DatabaseConfig` và `SchemaPatch` sẽ **tự động thực thi** `db/schema.sql` + `db/sample-data.sql` trước bước `ddl-auto=validate` của Hibernate.
+- Nhật ký thay đổi schema chi tiết xem tại `database/SQL-NOTES.md`.
+
 ---

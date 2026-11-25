@@ -1,31 +1,39 @@
-# QR Attend & Exam — Bộ tài liệu thiết kế cho AI Agent
+# QR Attend & Exam — Hệ thống Điểm danh QR & Thi trực tuyến
 
-Hệ thống web chạy local (LAN): **điểm danh bằng QR** + **thi trắc nghiệm / tự luận** có giám sát chống gian lận.
-Stack: Java 17 + Spring Boot 3 (REST + WebSocket/STOMP) · Vue 3 + Vite + Pinia · MySQL 8.
+Hệ thống web chạy trên **LAN** hoặc qua **Cloudflare Quick Tunnel HTTPS** (cổng `8088`): **điểm danh bằng QR xoay / mã 6 số** + **thi trắc nghiệm / tự luận / hỗn hợp** có giám sát chống gian lận, kiểm tra vị trí GPS và xác thực khuôn mặt ẩn danh (`face-service` cục bộ).
+Stack: Java 17 + Spring Boot 3 (REST + WebSocket/STOMP) · Vue 3 + Vite + Pinia + Element Plus · Python FastAPI (`face-service`) · MySQL 8 (tự động tạo DB & nạp schema/dữ liệu mẫu khi khởi chạy lần đầu trên DB trống).
 
-
-
-## Cấu trúc
+## Cấu trúc thư mục
 ```
 qr-attend-exam/
-├─ README.md                  # file này
-├─ AGENT_PROMPT.md            # prompt chính cho AI agent (quy tắc + quy trình)
-├─ ARCHITECTURE.md            # kiến trúc SỐNG — agent cập nhật mỗi lần thêm chức năng
-├─ CHANGELOG.md               # lịch sử thay đổi ngắn gọn — agent ghi sau mỗi chức năng
+├─ README.md                    # tổng quan dự án & cấu trúc tài liệu
+├─ AGENT_PROMPT.md              # quy tắc gốc cho AI agent
+├─ AGENT_PROMPT_PHU_LUC_R.md    # phụ lục đặc tả Đợt R (Quick Tunnel, Concurrency, Face, Device)
+├─ ARCHITECTURE.md              # kiến trúc SỐNG — phản ánh chính xác code hiện tại (cập nhật 2026-11-25)
+├─ CHANGELOG.md                 # lịch sử thay đổi đầy đủ từ Phase 0 → 2026-11-25
+├─ process.md                   # kế hoạch điều phối thực thi liên phiên Đợt R
+├─ SQL-NOTES.md                 # ghi chú vận hành CSDL nhanh ở thư mục gốc
+├─ run-local.bat / .ps1 / .sh   # chạy nhanh 1-jar trên LAN + tự in QR trên CMD
+├─ run-tunnel.bat / .ps1 / .sh  # chạy kèm Cloudflare Quick Tunnel HTTPS (--protocol http2)
+├─ run-face-service.bat / .sh   # khởi chạy dịch vụ xác thực khuôn mặt Python (127.0.0.1:8099)
+├─ backend/                     # Spring Boot 3 (Java 17, kèm Maven Wrapper mvnw / mvnw.cmd)
+├─ frontend/                    # Vue 3 + TypeScript + Vite + Pinia + ECharts
+├─ face-service/                # FastAPI trích xuất vector 512 chiều trên RAM (ONNX / DCT+HOG fallback)
 ├─ docs/
-│  ├─ 01-requirements.md      # vai trò, use case, FR/NFR có mã
-│  ├─ 02-business-rules.md    # công thức chuyên cần, cấm thi, chấm điểm, vòng đời
-│  ├─ 03-database-design.md   # ERD + mô tả bảng (DDL nằm ở database/schema.sql)
-│  ├─ 04-api-design.md        # REST + WebSocket topics
-│  ├─ 05-exam-security.md     # chống gian lận, sự kiện, ngưỡng, giới hạn
-│  ├─ 06-frontend-design.md   # cấu trúc Vue, route, store, realtime, animation
-│  ├─ 07-export-reports.md    # xuất Excel / PDF / Word
-│  ├─ 08-development-plan.md  # kế hoạch phase + checklist (agent tick ✅)
-│  └─ 09-run-and-test.md      # cấu hình, chạy LAN, kịch bản kiểm thử
+│  ├─ 01-requirements.md        # vai trò, use case, FR/NFR
+│  ├─ 02-business-rules.md      # chuyên cần, cấm thi, chấm điểm, vòng đời bài thi, luật B1–B7 & D20
+│  ├─ 03-database-design.md     # ERD + mô tả 24 bảng (DDL chuẩn tại database/schema.sql)
+│  ├─ 04-api-design.md          # REST endpoints + WebSocket topics
+│  ├─ 05-exam-security.md       # chống gian lận, sự kiện thi, bảo vệ đáp án, riêng tư khuôn mặt
+│  ├─ 06-frontend-design.md     # cấu trúc Vue, route, store, outbox đáp án, responsive
+│  ├─ 07-export-reports.md      # xuất báo cáo Excel / PDF / Word
+│  ├─ 08-development-plan.md    # lộ trình Phase 0→11, Phase R, Phase S & đợt hoàn thiện 11/2026
+│  ├─ 09-run-and-test.md        # cấu hình cổng 8088, LAN/Tunnel, kịch bản kiểm thử
+│  └─ 10-tunnel-setup.md        # đề cương cài đặt cloudflared thủ công
 └─ database/
-   ├─ SQL-NOTES.md            # ghi chú SQL + nhật ký đổi schema (1 file duy nhất)
-   ├─ schema.sql              # CHỈ cấu trúc (code) — sửa trực tiếp, không tạo file mới
-   └─ sample-data.sql         # CHỈ dữ liệu mẫu — bạn tự làm thủ công
+   ├─ SQL-NOTES.md              # quy tắc SQL + nhật ký thay đổi schema đầy đủ
+   ├─ schema.sql                # DDL duy nhất của toàn hệ thống (đồng bộ cùng bản ở backend/src/main/resources/db/)
+   └─ sample-data.sql           # dữ liệu mẫu khởi tạo tự động khi DB trống
 ```
 
 ## Quy ước tag trong tài liệu

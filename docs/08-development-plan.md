@@ -45,12 +45,12 @@ Agent tick `✅` khi **xong + đã cập nhật ARCHITECTURE.md/CHANGELOG.md/SQL
 
 ## Phase 5 — Soạn đề thi
 - [x] P5.1 Entity exam/question/option; CRUD exam (soft delete) + câu hỏi bulk + reorder; chỉ sửa khi DRAFT.
-- [x] P5.2 **Ẩn đáp án**: DTO GV che `isCorrect` khi `answers_hidden`; `answers/reveal` + audit `[AGENT-ADDED]`; FE tự che lại sau 15 s.
+- [x] P5.2 **Bảo mật đáp án *(cập nhật 2026-11-19)***: DTO phía SV tuyệt đối không bao giờ chứa `isCorrect`/`referenceAnswer`; phía Giảng viên soạn đề (`ExamEditor`, `GET /exams/{id}/questions`) luôn trả đầy đủ đáp án đúng (`forceIncludeAnswers=true`) để nhập Excel và soạn đề trực quan (bỏ cơ chế tự che 15 s phía GV; `answers_hidden` chỉ áp cho `/preview`).
 - [x] P5.3 `publish/unpublish` (sinh token, code; **bắt buộc có toạ độ nếu `geo_required`**), `/qr`, `PUT /exams/{id}/location`; bán kính GV chọn khi xuất bản (5–500 m).
-- [x] P5.4 FE: danh sách đề, editor câu (kéo-thả), che/hiện đáp án, cấu hình bảo mật, QR.
+- [x] P5.4 FE: danh sách đề (`ExamList`), editor câu (`ExamEditor`, kiểm tra tuần tự Câu 1→N, câu `ESSAY` không bắt buộc đáp án), cấu hình bảo mật, QR.
 - [x] P5.5 Xem trước đề kiểu SV (`/preview`) `[AGENT-ADDED]`.
-- [x] P5.6 Import câu hỏi từ Excel (validate từng dòng) `[AGENT-ADDED]`.
-- **Test**: response cho GV khi `answers_hidden=true` không chứa `isCorrect`.
+- [x] P5.6 Import câu hỏi từ Excel (validate từng dòng, hiển thị sẵn đáp án đúng sau khi nhập) `[AGENT-ADDED]`.
+- **Test**: response cho SV (`/public/attempts/me`) không bao giờ chứa `isCorrect`/`referenceAnswer`; response cho GV soạn đề trả đủ `isCorrect`.
 
 
 ## Phase 6 — Làm bài
@@ -111,7 +111,7 @@ Agent tick `✅` khi **xong + đã cập nhật ARCHITECTURE.md/CHANGELOG.md/SQL
 
 ---
 
-# Phase R — Đợt R: Review · Vào phòng · Đồng thời · Go-live qua Cloud Tunnel · Khuôn mặt (`PLANNED`, chưa có dòng code nào)
+# Phase R — Đợt R: Review · Vào phòng · Đồng thời · Go-live qua Cloud Tunnel · Khuôn mặt (`COMPLETED` — giữ khoá R9, cập nhật 2026-11-25)
 
 > Nguồn chuẩn: `AGENT_PROMPT_PHU_LUC_R.md` (ghi đè `AGENT_PROMPT.md` §1 "internet", §3.12 "không QR xoay", D1–D6). Bản đồ kiến trúc: `ARCHITECTURE.md` §9–§18. Luật: `02` §7. DB: `03` §5. API: `04` §10. Bảo mật: `05` §7–§8. Frontend: `06` §9. Xuất file: `07` §4. Chạy/kiểm thử: `09` §5–§8.
 > Mọi quy tắc cứng `AGENT_PROMPT.md` §3, quy trình tài liệu §4, DoD §5 **vẫn áp dụng**. Chỉ **tick `[x]`** khi code chạy + test đạt + đã cập nhật ARCHITECTURE/CHANGELOG (+ `SQL-NOTES.md`, `schema.sql`, `SchemaPatch` nếu đổi DB).
@@ -183,7 +183,7 @@ R1 → R2 → R3 → R4 → R5 → R6 → R11 → R7 → R8 → R10          (R9
 
 ## R5 — Luồng thi (nghiệp vụ)
 - [x] R5.1 `joinExam` theo B5 (`02` §7.5): (1) đã có lượt → B1, `deviceId`; `SUBMITTED` → báo đã nộp; `IN_PROGRESS` → token mới (vô hiệu token cũ), **bỏ qua `late_join_minutes`**; (2) chỉ lượt **mới** bị `late_join_minutes`.
-- [x] R5.2 `DEVICE_MISMATCH`: thông báo rõ + nút "Yêu cầu giáo viên mở khoá thiết bị" (`POST /public/attempts/me/device-unlock-request`) → WS `DEVICE_UNLOCK_REQUESTED`; GV chấp nhận → đặt lại thiết bị + `audit_log`. `[AGENT-ADDED NEW-018]`. **[D7]** Chỉ phát sinh khi `cross-session-enforce=true` hoặc SV đang `FACE_EXEMPT`; với `false` SV thường vào lại được sau B1 + quét mặt lại (cờ `NEW_DEVICE` + `DEVICE_ALERT`).
+- [x] R5.2 `DEVICE_MISMATCH`: thông báo rõ + nút "Yêu cầu giáo viên mở khoá thiết bị" (`POST /public/attempts/me/device-unlock-request`) → WS `DEVICE_UNLOCK_REQUESTED`; GV chấp nhận (`unlock-device`) → đặt lại thiết bị + `audit_log`. `[AGENT-ADDED NEW-018]`. **[D20]** Ở thi chỉ phát sinh khi SV đang `FACE_EXEMPT` đổi thiết bị; còn SV thường vào lại được sau B1 + quét mặt lại (cờ `NEW_DEVICE` + `DEVICE_ALERT`).
 - [x] R5.3 Lưu `first_join_ip/first_join_ua` (lần join đầu); join lần 2 khác thiết bị → cảnh báo GV (phát hiện chiếm lượt bằng MSSV người khác).
 - [x] R5.4 `public/results`: rate limit (R2.4); kiểm tra entropy `lookup_code` (cột `CHAR(8)`; **chưa xác minh bảng ký tự của bộ sinh** — nếu < ~40 bit thì tăng độ dài, đổi `CHAR(12)`).
 - [x] R5.5 **Đã chốt**: `MULTIPLE` giữ tất cả-hoặc-không; không `scoring_mode`, không chấm từng phần.
@@ -206,7 +206,7 @@ R1 → R2 → R3 → R4 → R5 → R6 → R11 → R7 → R8 → R10          (R9
 - [x] R11.4 Chụp & gửi (`composables/useFaceCapture`): camera trước, ~3 khung/~2 s, **không yêu cầu hành động**, JPEG ~480 px, gửi cùng request kèm `captureNonce`/`attemptToken` (A16). Server chọn khung tốt nhất.
 - [x] R11.5 Xác minh mỗi lần: điểm danh = so với mẫu; thi = bắt buộc khi vào; `face_recheck_count` 0–5 lần ngẫu nhiên trong giờ thi (mặc định 0; thất bại chỉ gắn cờ + báo GV). `match-threshold`: **không tự bịa số** — đặt **giá trị khởi đầu** theo tài liệu mô hình + `[ASSUMPTION]` (chủ dự án chốt cách làm 2026-10-27), hiệu chỉnh ở R11.10. Cột `exam.face_recheck_count` (A26).
 - [x] R11.6 Trạng thái & nhãn đúng trên UI/Excel/PDF/Word (`07` §4); `FACE_MISSING/FACE_FAILED` = `PENDING` (GV chọn thủ công mới *Chốt*; thi → `HOLD`); tối đa `app.face.max-attempts` lần/buổi (có giãn cách).
-- [x] R11.7 `device/` + bảng `student_device`: buổi đầu gắn tự động; thiết bị lạ cho MSSV đã có thiết bị → `NEW_DEVICE` + bắt buộc quét mặt + GV duyệt (thấy nhãn thiết bị, lần dùng đầu). **[D7]** Chỉ bắt buộc khi `app.device.cross-session-enforce=true` (hostname cố định). Với `false` (**Quick Tunnel, mặc định**): `NEW_DEVICE` chỉ là cờ thông tin + WS `DEVICE_ALERT`; `student_device` tự ghi nhận thiết bị mới (`approved=1`); **không** hạ `PENDING`, **không** có giao diện duyệt; vào lại thi từ thiết bị/URL mới được sau B1 + quét mặt lại; SV đang `FACE_EXEMPT` đổi thiết bị → cần GV mở khoá (thi: `DEVICE_MISMATCH` + NEW-018; điểm danh: `PENDING` + `NEW_DEVICE` — A35). Test: cả hai chế độ `enforce=true/false`.
+- [x] R11.7 `device/` + bảng `student_device` (`UNIQUE(student_code, device_id)`, không có cột `approved` — **D20**): buổi đầu gắn tự động; khi SV dùng thiết bị mới → tự ghi nhận vào `student_device`, gắn cờ thông tin `NEW_DEVICE` + WS `DEVICE_ALERT`, **không** hạ `PENDING` và **không** có màn duyệt thiết bị; vào lại thi từ thiết bị/URL mới được sau B1 + quét mặt lại; ngoại lệ duy nhất: SV đang `FACE_EXEMPT` đổi thiết bị → cần GV mở khoá (thi: `DEVICE_MISMATCH` + NEW-018; điểm danh: `PENDING` + `NEW_DEVICE` — A35).
 - [x] R11.8 UI quét mặt (SV): hướng dẫn ngắn; dùng `DeviceGate` cho HTTPS/trình duyệt nhúng/**quyền camera**; hạ độ phân giải máy yếu; không ghi video; `track.stop()` ngay khi xong; thông báo cố định (`06` §9.4).
 - [x] R11.9 Màn **"Khuôn mặt"** cho GV (không ảnh): danh sách SV + trạng thái (*Chưa đăng ký / Đã đăng ký / Đang được miễn*); danh sách `FACE_MISSING/FACE_FAILED` + điểm + đặt trạng thái thủ công (lý do bắt buộc); **Reset ảnh**; **Miễn quét** (`UNTIL_REMOVED|SESSION|EXAM`, lý do, hạn; **mặc định `SESSION`/`EXAM` theo ngữ cảnh, GV chọn `UNTIL_REMOVED` khi cần** — A36) + **Bỏ miễn**; thao tác ngay từ dòng SV; hộp thoại xác nhận (§3.10), `audit_log` (§3.11), realtime (§3.2); chỉ GV chủ lớp, ADMIN không có quyền (§3.6).
 - [x] R11.10 Hiệu chỉnh ngưỡng: 1–2 buổi thử với người thật (**LAN/localhost, tự nguyện** — A22), ghi kết quả THẬT vào `docs/09` §8.
@@ -247,5 +247,27 @@ Chi tiết kiểm chứng từng mục ở `docs/05` §8. **Bắt buộc xong tr
 - [ ] R9.6 Header bảo mật (`X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors 'none'`, CSP cơ bản); lỗi API không lộ stack trace; tắt Swagger/actuator nhạy cảm.
 - [ ] R9.7 Cloudflare dashboard (rate limiting `/api/v1/public/*`, Bot Fight Mode, tuỳ chọn Turnstile, tuỳ chọn Access cho GV/Admin) — hướng dẫn ở `docs/10`.
 - [ ] R9.8 Sao lưu: `mysqldump` hằng ngày + trước mỗi kỳ thi; kịch bản khôi phục đã thử một lần; sao lưu `FACE_DATA_KEY` **tách** khỏi dữ liệu.
+
+---
+
+# Phase S & Đợt hoàn thiện vận hành thực tế (`COMPLETED` — cập nhật 2026-11-25)
+
+## Đợt S — Sửa lỗi thực địa, Chấm điểm, Khóa K & Cloudflare Tunnel (`2026-10-29` → `2026-10-30`)
+- [x] S0–S5 Sửa lỗi self-invocation `@Transactional` trong `TxRetry` bằng `TransactionTemplate(REQUIRES_NEW)`; nộp bài retry luỹ tiến kèm toàn bộ `answers[]`, không dừng sớm đồng hồ/heartbeat.
+- [x] S1–S2 Chuẩn hoá URL HTTPS từ server (`PUBLIC_BASE_URL` → `runtime/public-url.txt` → `X-Forwarded-*` → LAN IP) + tiện ích `clipboard.ts` đa nền tảng.
+- [x] S3–S4 Phát sự kiện `EVENT` sau commit, API `/public/attempts/me/client-error`, bỏ phạt oan `PAGE_RELOAD` (`INFO`, `counted=0`), không dùng `unload`.
+- [x] S6–S8 Chuẩn hoá `ApiError` (`errorId`, `hint`, `path`), modal chặn thông báo ép nộp/hết giờ đếm ngược 3 s, `ScoreResolver`, sửa điểm trắc nghiệm (`OVERRIDE_MCQ_SCORE`) & chấm lại hàng loạt (`/regrade-mcq`).
+- [x] S9–S13 Tinh gọn bảng Lớp dạy, lọc đa chiều Khoa–Tín chỉ ở Môn học, thêm cột `student.cohort` (Khóa K) + import Excel + lọc đa chiều ở Sinh viên, sửa tải dữ liệu khi chuyển tab `HistoryView`.
+- [x] S-Phase2 (P1–P5) Nút lấy GPS trực quan, đồng bộ động URL Cloudflare Tunnel (`/public/tunnel-url`), kênh đôi nhận cảnh báo GV (WS động + heartbeat `pendingMessage`), silent polling 3 s, sao chép mã biên nhận `lookupCode` trên di động.
+
+## Đợt hoàn thiện tháng 11/2026 (`2026-11-07` → `2026-11-25`)
+- [x] M11.1 Lưu phiên đăng nhập JWT ở `localStorage` dùng chung giữa các tab; không redirect `/login` trên route công khai.
+- [x] M11.2 Sửa lỗi giao tiếp `FaceClient` (`HTTP_1_1` + `/embed-base64`), tinh chỉnh `face-service` (`w600k_mbf.onnx` + fallback `DCT+HOG`, `match-threshold=0.55`), tách trạng thái `UNAVAILABLE`, hỗ trợ chụp lại (`retake`) và cập nhật lại khuôn mặt/GPS tại phòng chờ thi (`HOLD`).
+- [x] M11.3 Tự động khởi tạo DB trống (`SchemaPatch` chạy `db/schema.sql` + `db/sample-data.sql`), `AsyncAppender` log chống treo Tomcat, tắt QuickEdit CMD, in QR LAN ra console, `run-tunnel.ps1` tự tải `tools/cloudflared.exe` (`--protocol http2`), bổ sung Maven Wrapper (`mvnw`).
+- [x] M11.4 Phân trang 50 dòng/trang cho `ActivityLog.vue`, sửa phân trang `Users.vue`, giữ `checkInTicket` khi F5 trang điểm danh QR, thêm bộ lọc đa chiều 5 tiêu chí **Môn học ↔ Học kỳ ↔ Khóa ↔ Lớp ↔ Buổi** trên `AttendanceList.vue`.
+- [x] M11.5 Chuẩn hoá `RotatingQrCard.vue` xuất 1 URL HTTPS sạch duy nhất tự thích nghi thiết bị theo `User-Agent` (bỏ nút chọn thiết bị thủ công `?device=...`) và nối sự kiện `@present` mở màn Chiếu QR điểm danh (`/attendance/:id/present`).
+- [x] M11.6 Bỏ hoàn toàn cơ chế ẩn đáp án & đếm ngược 15 s phía Giảng viên soạn đề (`ExamEditor.vue`, `forceIncludeAnswers=true`); kiểm tra câu hỏi tuần tự Câu 1 → N (câu `ESSAY` không bắt buộc đáp án); hỗ trợ đề kết hợp TN + TL.
+- [x] M11.7 Khoá cố định cột `Nhật ký vi phạm & Hoạt động` (`340px`, `sticky`) trên `ExamRoom.vue` khi zoom trình duyệt máy tính; hoàn thiện giao diện `ExamGrading.vue` không tràn viền; tự động kết thúc ca thi (`TeacherExamAttemptController.finalizeExam` gọi `endExam`) khi bấm Chốt điểm bài thi đang `RUNNING` mà thí sinh đã nộp hết; đồng bộ trạng thái *Đã chốt điểm* / *Đã hoàn thành* và nút *Xem đề*.
+
 
 

@@ -47,7 +47,7 @@ frontend/src/
 | `/e/:joinToken` | ExamJoin → Lobby → Take → Done | public (attempt token) |
 | `/result` | ResultLookup | public |
 
-> QR chứa URL `https://<LAN-IP>:8080/a/{token}` hoặc `/e/{token}` (history mode). Nếu server không cấu hình fallback, dùng hash `/#/a/{token}`. Lần đầu SV phải chấp nhận cảnh báo chứng chỉ tự ký (xem `09` §3).
+> QR chứa 1 URL HTTPS sạch duy nhất `https://<domain-tunnel-hoặc-LAN:8088>/a/{token}` hoặc `/e/{token}` (history mode, không gắn query `?device=...`; thiết bị quét tự động thích nghi giao diện theo `User-Agent` và `useDeviceProfile`).
 
 ## 4. Cập nhật không reload (nguyên tắc)
 1. **Mutation**: gọi REST → dùng response cập nhật Pinia ngay (upsert/remove theo `id`) → UI phản ứng tức thì (optimistic nhẹ cho đổi trạng thái, rollback khi lỗi).
@@ -66,21 +66,23 @@ frontend/src/
 **Phòng điểm danh (`/attendance/:id`)**
 - Thanh trạng thái: DRAFT/OPEN/REVIEW/FINALIZED + nút hành động (Mở · Hoàn thành · Chốt · Mở lại · Xuất).
 - Hộp thoại **Mở điểm danh**: **Lấy vị trí của tôi** (lấy mẫu ~10 s, hiện sai số; khuyên dùng điện thoại trong phòng) hoặc nhập tay lat/lng; **ô bán kính** (preset 20/30/50/100 m hoặc nhập 5–500 m; mặc định lấy từ lớp học phần); *Lưu làm mặc định lớp học phần*; công tắc `geo_required` (tắt cần xác nhận). Khi buổi đang OPEN có nút đổi nhanh bán kính.
-- OPEN: QR + mã 6 số dưới QR (ghi chú "chưa dùng nhập"), bộ đếm Có mặt / Muộn / Ngoài phạm vi / Chờ xác nhận / Chưa quét (CountUp), bảng SV live (dòng mới trượt vào + highlight 1 s; dòng **cam "Ngoài phạm vi (xxx m)"**; dòng **vàng với ô trạng thái trống** cho SV chưa xác minh được GPS).
-- REVIEW: bảng CRUD inline (đổi status bằng select, ghi chú, thêm/xoá), lọc theo trạng thái, cờ `DEVICE_DUP`/ngoài danh sách; **ô trạng thái trống (`PENDING`) tô vàng + banner "Còn n ô chưa quyết định"**; nút *Chốt* bị khoá tới khi n = 0; hộp thoại chốt ghi rõ "Chốt sẽ cộng buổi này vào điểm danh toàn phần của môn".
+- OPEN: QR xoay vòng + mã phòng 6 số dưới QR (dùng để nhập tay trên `/join` khi bật `allow_manual_code`), nút **Chiếu QR** (`@present` điều hướng tới `/attendance/:id/present`), bộ đếm Có mặt / Muộn / Ngoài phạm vi / Chờ xác nhận / Chưa quét (CountUp), bảng SV live + silent polling 3 s.
+- REVIEW: bảng CRUD inline (đổi status bằng select, ghi chú, thêm/xoá) + nút **Duyệt hàng loạt SV chờ xử lý (`NEW-019`)**, lọc theo trạng thái, cờ `DEVICE_DUP`/`NEW_DEVICE`; **ô trạng thái trống (`PENDING`) tô vàng + banner "Còn n ô chưa quyết định"**; nút *Chốt* bị khoá tới khi n = 0; hộp thoại chốt ghi rõ "Chốt sẽ cộng buổi này vào điểm danh toàn phần của môn".
 - Tổng hợp lớp học phần: ma trận SV × buổi, cột điểm trừ/điểm chuyên cần, nền **vàng/đỏ** theo luật `02`.
 
 **Soạn đề (`/exams/:id/edit`)**
-- Danh sách câu kéo-thả sắp xếp; editor câu (SINGLE/MULTIPLE/ESSAY), đáp án đúng đánh dấu; sau lưu: đáp án đúng **bị che** (••••) + nút *Hiện đáp án* (ghi log, tự che lại sau 15 giây). Badge "Sẽ xáo cho mỗi SV".
-- Cấu hình: thời lượng, max_violations, auto-submit, fullscreen, hiện điểm ngay, giờ mở/đóng, **vị trí phòng thi (mặc định lấy từ lớp học phần); bán kính GV chọn trong hộp thoại *Xuất bản* (mặc định 20 m)**, xáo câu/đáp án; mỗi đáp án có tuỳ chọn *Ghim cuối*.
+- Danh sách câu hỏi hỗ trợ cả trắc nghiệm (`SINGLE`, `MULTIPLE`) và tự luận (`ESSAY`) trong cùng đề thi; **đáp án đúng luôn hiển thị trực tiếp cho Giảng viên** (kể cả ngay sau khi nhập từ file Excel — đã gỡ bỏ hoàn toàn cơ chế che giấu & đếm ngược 15 giây phía GV).
+- Khi bấm **Lưu đề thi**: kiểm tra tuần tự từ thấp đến cao (`Câu 1 → Câu N`), báo chính xác câu đầu tiên thiếu đáp án và tự cuộn tới câu đó; câu tự luận (`ESSAY`) không bắt buộc nhập đáp án mẫu hay phương án trả lời.
+- Khi mở đề khác trạng thái `DRAFT`, hiển thị thanh thông báo chế độ chỉ xem đúng nghiệp vụ theo từng trạng thái (`PUBLISHED`, `RUNNING`, `ENDED/GRADING`, `FINALIZED` — *Đã chốt điểm* / *Đã hoàn thành*).
 
 **Phòng thi GV (`/exams/:id/room`)**
-- Lobby: QR + mã số, danh sách vào live, nút *Bắt đầu*; dòng **cam** cho SV `HOLD` (không GPS / sai số lớn / ngoài 20 m) với nút *Cho phép vào* · *Từ chối*.
-- Giám sát: thẻ số liệu (Đã vào · Đang làm · Đã nộp · Vi phạm), bảng attempts (online chấm xanh, tiến độ progress bar, badge vi phạm, hành động), feed sự kiện bên phải, bộ lọc "chỉ vi phạm"; click 1 SV → timeline hành động (xem câu, đổi đáp án, nhàn rỗi > 60 s) lẫn vi phạm. Dòng vi phạm mới nháy đỏ 1.5 s + âm báo tuỳ chọn.
-- Hành động: Cảnh báo (dialog nhập nội dung) · Ép nộp · Ép nộp tất cả · Gia hạn · Cho vào lại · Kết thúc.
+- Lobby: QR + mã 6 số, danh sách vào live, nút *Bắt đầu thi*; dòng **cam** cho SV `HOLD` (không GPS / sai số lớn / ngoài bán kính / khuôn mặt chưa khớp) với nút *Cho phép vào*, *Cho phép tất cả (`NEW-021`)*, *Từ chối*, *Reset lượt*.
+- Giám sát: bố cục 2 cột `.cockpit-layout` **khoá cố định** trên máy tính (`minmax(0, 1fr) 340px`: bảng thí sinh bên trái cuộn ngang độc lập `overflow-x: auto`, cột `Nhật ký vi phạm & Hoạt động` bên phải rộng `340px` `position: sticky; top: 20px` không bị trôi xa hay tụt xuống đáy khi zoom trình duyệt `Ctrl +`/`Ctrl -`; chỉ gập 1 cột ở điện thoại `≤ 640px`).
+- Hành động: Cảnh báo (kèm mẫu câu nhanh) · Ép nộp · Ép nộp tất cả · Gia hạn · Đặt lại lượt thi · Kết thúc thi.
 
 **Chấm điểm (`/exams/:id/grading`)**
-- Danh sách SV bên trái (trạng thái: chưa chấm/đã chấm), bài làm bên phải: từng câu — nội dung, trả lời SV, điểm tối đa, ô nhập điểm + nhận xét (autosave); tổng điểm tự cộng; *Sửa điểm tổng* (lý do); *Chốt điểm*.
+- Danh sách SV bên trái (kèm điều hướng `← SV trước / SV kế tiếp →`), bài làm bên phải: chấm câu tự luận với các mốc điểm nhanh (`0đ / 25% / 50% / 75% / 100%`, `NEW-022`), hỗ trợ điều chỉnh điểm câu trắc nghiệm kèm lý do (`OVERRIDE_MCQ_SCORE`) và chấm lại trắc nghiệm tự động; khối tổng kết điểm đặt gọn dưới cuối bài tránh tràn viền; KPI *Đã hoàn thành chấm* tính cả `GRADED` và `FINAL`; nút *Quay lại danh sách*.
+- **Chốt điểm bài thi**: nếu bài thi đang `RUNNING` nhưng toàn bộ thí sinh đã nộp bài (`IN_PROGRESS = 0`), bấm *Chốt điểm bài thi* sẽ tự động kết thúc ca thi và khoá bảng điểm sang `FINALIZED` ngay tại chỗ; hiển thị rõ trạng thái *Đã chốt điểm* hoặc *Đã hoàn thành* (khi đã bật công bố kết quả).
 
 **Nhật ký hoạt động (`/admin/activity-log`)**
 - 3 tab phân loại: *Lịch sử đăng nhập*, *Thao tác Quản trị*, *Thao tác Giảng viên*.
@@ -107,13 +109,13 @@ frontend/src/
 - Xem chi tiết lớp dạy, sinh viên, điểm danh, điểm thi và xuất báo cáo tổng hợp cấp khoa.
 
 **Phía SV (mobile-first)**
-- `AttendanceJoin`: card thông tin buổi → nhập MSSV (tự điền tên nếu có trong roster) → bấm *Điểm danh* → trình duyệt xin quyền vị trí (có giải thích lý do) → thành công: màn có giờ + animation tick; **ngoài phạm vi**: màn cảnh báo cam "Bạn cách lớp xxx m, bị ghi vắng" + nút *Thử lại*; **không GPS / sai số lớn**: màn "Đang chờ giảng viên xác nhận" + hướng dẫn bật vị trí chính xác cao + nút *Thử lại*.
-- `ExamJoin/Lobby`: nhập thông tin + cho phép vị trí → "Đang chờ giảng viên bắt đầu" (pulse); nếu `HOLD`: màn "Chưa xác minh vị trí / chờ giảng viên cho phép" + *Thử lại*.
-- `ExamTake`: thanh đồng hồ cố định (server-synced), thanh điều hướng câu (đã làm/chưa làm), nội dung câu, nút Trước/Sau/Nộp (xác nhận). Modal cảnh báo vi phạm. Yêu cầu fullscreen khi bật (nút "Vào chế độ thi").
-- `ExamDone`: MCQ hiện điểm (CountUp); ESSAY: "Đã nộp bài — điểm sẽ được thông báo sau". Hiện mã tra cứu `[AGENT-ADDED]`.
+- `AttendanceJoin`: xác nhận Môn – Lớp – Ca/Phòng → `DeviceGate` → nhập MSSV + Họ và tên (khớp chuẩn hoá B1; `checkInTicket` giữ nguyên khi `F5` trong ~3 phút) → lấy GPS → quét khuôn mặt (`FaceCaptureDialog` có nút chụp lại) → kết quả: thành công có giờ + animation tick; **ngoài phạm vi**: cảnh báo cam khoảng cách + nút *Thử lại*; **không GPS / sai số lớn / lỗi mặt**: màn chờ giảng viên xác nhận + hướng dẫn theo thiết bị + nút *Thử lại*.
+- `ExamJoin/Lobby`: xác nhận ca/phòng + nhập MSSV + Họ tên + GPS + khuôn mặt → sảnh chờ ("Đang chờ giảng viên bắt đầu"); nếu `HOLD` (vị trí hoặc khuôn mặt chưa đạt): hỗ trợ nút **Cập nhật lại khuôn mặt / vị trí** ngay tại Lobby hoặc chờ GV *Cho phép vào*.
+- `ExamTake`: thanh đồng hồ cố định (`useServerClock`), thanh điều hướng câu (đã làm/chưa làm), nội dung câu (hỗ trợ đề hỗn hợp cả Trắc nghiệm + Tự luận), outbox lưu nháp đáp án cục bộ, nút Trước/Sau/Nộp (xác nhận, thông báo thành công tức thì). Modal cảnh báo vi phạm. Yêu cầu fullscreen khi trình duyệt hỗ trợ (iPhone Safari miễn fullscreen).
+- `ExamDone`: MCQ đơn thuần hiện điểm (CountUp); đề có câu tự luận (ESSAY hoặc hỗn hợp): "Đã nộp bài — điểm sẽ được thông báo sau khi giảng viên chấm". Hiện mã tra cứu `[AGENT-ADDED]`.
 
 ## 6. `useExamGuard` (tóm tắt)
-Đăng ký listener khi vào `ExamTake`, gỡ khi nộp; gom sự kiện → hàng đợi → `POST /events` (gửi ngay với WARN/CRITICAL, batch 5 s với INFO); phát `onViolation` để hiện modal cục bộ ngay (không chờ server); chặn `copy/cut/paste/contextmenu/selectstart` trên vùng đề; `beforeunload` cảnh báo rời trang. Chi tiết sự kiện: `05`.
+Đăng ký listener khi vào `ExamTake`, gỡ khi nộp; gom sự kiện → hàng đợi → `POST /events` (gửi ngay với WARN/CRITICAL, batch 5 s với INFO); phát `onViolation` để hiện modal cục bộ ngay (không chờ server); chặn `copy/cut/paste/contextmenu/selectstart` trên vùng đề; dùng `pagehide` (thay `unload`) và navigation entry để ghi nhận `PAGE_RELOAD` ở mức `INFO` (`counted=0`, không trừ lượt vi phạm); `beforeunload` cảnh báo khi còn đáp án chưa đồng bộ. Chi tiết sự kiện: `05`.
 
 ## 7. Animation (hiệu năng trước, đẹp sau)
 - Chỉ animate `transform` + `opacity`; 150–300 ms; easing `cubic-bezier(.2,.8,.2,1)`.
@@ -124,14 +126,12 @@ frontend/src/
 - Không animate từng dòng khi cập nhật > 50 dòng cùng lúc (batch, bỏ hiệu ứng).
 
 ## 8. Quản lý token & trạng thái
-- JWT GV: `sessionStorage` (xoá khi đóng tab) — axios interceptor gắn header; 401 → về `/login`.
-- SV: `attemptToken` + `deviceId` (UUID, `localStorage`) + hàng đợi sự kiện chưa gửi (`sessionStorage`).
-- Đồng hồ: `useCountdown(expiresAt, serverNow)` tính `offset = serverNow − Date.now()` lúc nhận dữ liệu; đồng bộ lại khi nhận `TIME_SYNC` (mỗi 60 s).
-- **[Đợt R]** `attemptToken`/`deviceId`/bản nháp đáp án chuyển sang `localStorage` (bảng khoá ở §9.5); đồng hồ dùng `useServerClock` (§9.2). JWT GV vẫn `sessionStorage`.
+- JWT GV / Admin / Manager: lưu ở **`localStorage`** (kèm đọc fallback `sessionStorage`) để giữ phiên đăng nhập chung ổn định giữa các tab — axios interceptor tự gắn header `Authorization: Bearer`; khi gặp `401` trên route nội bộ mới xoá token và chuyển về `/login` (không redirect trên các route công khai `/a/`, `/e/`, `/join`, `/j/`, `/result`, `/diag`).
+- SV: `attemptToken`, `deviceId` (UUID), bản nháp đáp án (`qae:draft:{attemptId}`) lưu ở `localStorage` (§9.5); đồng hồ đếm ngược dùng `useServerClock` (§9.2).
 
 ---
 
-## 9. Đợt R — Frontend (`PLANNED`)
+## 9. Đợt R — Frontend (`COMPLETED` — cập nhật 2026-11-25)
 > Nguồn: `AGENT_PROMPT_PHU_LUC_R.md`; luật `02` §7; API `04` §10; task `08` Phase R. UI tiếng Việt, identifier tiếng Anh (§3.8). Chuỗi hiển thị dưới đây là **bản nháp copy**, phải kiểm lại trên thiết bị thật (T9).
 
 ### 9.1 Route mới / thay đổi
@@ -155,9 +155,8 @@ SPA fallback phải phục vụ `/join`, `/j/**`, `/diag`, `/exam/**` (`SpaWebMv
 | `useJoinFlow` | state machine luồng SV (§9.3), tự thử lại khi 503/429 | R2, R11 |
 | `DeviceGate.vue` | màn chặn trước form (HTTPS, trình duyệt nhúng, quyền vị trí, quyền camera) | R3.2 |
 | `RoomBadge.vue` | tên ca/phòng **lớn** cạnh QR/mã (GV) và trên màn xác nhận (SV) | R2.3 |
-| `RotatingQrCard.vue` | QR tự đổi + vòng đếm ngược; poll `GET …/qr` tại `validUntil` | R2.5 |
-| `FaceCaptureDialog.vue` | khung xem trước camera + hướng dẫn + "đang xử lý…" | R11.8 |
-| `DeviceApprovalList.vue` | thiết bị mới chờ GV duyệt (chỉ hiện khi `cross-session-enforce=true`, D7) | R11.7 |
+| `RotatingQrCard.vue` | 1 URL HTTPS sạch duy nhất tự tương thích mọi thiết bị quét + vòng đếm ngược; poll `GET …/qr` tại `validUntil`; phát `@present` mở `/attendance/:id/present` | R2.5 |
+| `FaceCaptureDialog.vue` | khung xem trước camera + chụp nhiều frame + nút chụp lại ngay khi ảnh lỗi + thông báo thân thiện khi mất kết nối tunnel (502/504/530) | R11.8 |
 | `GeoStatsChart.vue` | phân bố `accuracy_m`/`distance_m` (ECharts) | R7.11 |
 
 ### 9.3 State machine luồng SV
@@ -197,9 +196,8 @@ Mất mạng khi gửi điểm danh → nút **Thử lại** (đã idempotent �
 | `FACE_FAILED` | "Hệ thống chưa nhận ra bạn. Hãy báo giảng viên để xác nhận trực tiếp." |
 | `OUT_OF_RANGE_NEAR` | "Bạn hơi xa vị trí lớp ({d} m, cho phép {r} m); điểm danh đang chờ giảng viên xác nhận." |
 | `OUT_OF_RANGE` | "Bạn cách lớp {d} m (cho phép {r} m) nên bị ghi vắng. Nếu đang trong lớp, hãy bật GPS chính xác cao và điểm danh lại." |
-| `NEW_DEVICE` (`enforce=true`) | "Đây là thiết bị mới của bạn. Cần quét khuôn mặt và giảng viên xác nhận thiết bị." |
-| `NEW_DEVICE` (`enforce=false`, Quick Tunnel — D7) | "Bạn đang dùng thiết bị hoặc địa chỉ mới. Hãy quét lại khuôn mặt để tiếp tục; giảng viên sẽ được thông báo." |
-| Đổi thiết bị khi đang được miễn quét | "Bạn đang được miễn quét mặt nên cần giảng viên xác nhận khi đổi thiết bị." + (thi) nút **Yêu cầu giáo viên mở khoá thiết bị** / (điểm danh) màn chờ GV |
+| `NEW_DEVICE` (D20) | "Bạn đang dùng thiết bị hoặc địa chỉ mới. Hãy quét lại khuôn mặt để tiếp tục; giảng viên sẽ được thông báo." |
+| Đổi thiết bị khi đang được miễn quét (`FACE_EXEMPT`) | "Bạn đang được miễn quét mặt nên cần giảng viên xác nhận khi đổi thiết bị." + (thi) nút **Yêu cầu giáo viên mở khoá thiết bị** / (điểm danh) màn chờ GV |
 | `DEVICE_MISMATCH` (thi) | "Lượt thi này đang gắn với thiết bị khác." + nút **Yêu cầu giáo viên mở khoá thiết bị** |
 | `DEVICE_NOT_ALLOWED` | "Buổi này yêu cầu dùng điện thoại." |
 | 429 | "Bạn thao tác quá nhanh. Thử lại sau mm:ss." (đếm ngược từ `Retry-After`) |
@@ -231,19 +229,18 @@ restore(): gộp draft local unsynced với GET /attempts/me theo seq; bản loc
 ```
 Trạng thái chỉ báo: `saved` (tất cả synced) · `saving` (có unsynced + đang gửi) · `offline` (unsynced + mạng lỗi). `beforeunload` cảnh báo khi còn unsynced.
 
-### 9.6 WebSocket phía client (R7.5)
+### 9.6 WebSocket & đồng bộ ngầm phía client (R7.5, A31)
 - URL **tương đối** `/ws`; scheme suy từ `location.protocol` (https → wss). Không hard-code host/port.
-- STOMP heartbeat ≤ 25 s mỗi chiều (cần cấu hình `TaskScheduler` ở server); reconnect backoff **có jitter** 1→10 s; **resync REST sau mỗi lần nối lại** (`monitor`, `records`, `attempts/me`).
-- Giữ SockJS fallback. **Dự phòng (A31)**: nếu T9 cho thấy WS/SockJS hỏng qua Quick Tunnel → SV poll `GET attempts/me` 3 s, GV poll `/monitor` 3 s (công tắc cấu hình, không phải mặc định).
+- STOMP heartbeat ≤ 25 s mỗi chiều (`TaskScheduler` ở server); reconnect backoff **có jitter** 1→10 s; **resync REST sau mỗi lần nối lại** (`monitor`, `records`, `attempts/me`).
+- Giữ SockJS fallback kết hợp **silent polling định kỳ 3 s** ở phòng giám sát và trang làm bài SV (kèm heartbeat 5 s) để trạng thái luôn cập nhật mượt ngay cả khi WebSocket qua Cloudflare Quick Tunnel bị gián đoạn tạm thời.
 
 ### 9.7 Màn hình Giảng viên thay đổi
-- **Hộp thoại *Mở điểm danh* / *Xuất bản*** thêm: **Tên ca/phòng** (≤ 80 ký tự) · **QR xoay** (`0` = tắt; mặc định 30 s; chỉ điểm danh) · **Cho phép nhập mã 6 số** (mặc định bật; lưu ý "mã không xoay") · **Máy tính/laptop** (`PENDING`/`RELAXED`/`BLOCK`) · **Sai số GPS tối đa** (gợi ý = 2× bán kính, tự đổi khi đổi bán kính, sửa tay được 5–500) · (thi) **Quét lại mặt giữa giờ** 0–5.
-- **Panel "Vào phòng" / chế độ chiếu**: `RoomBadge` lớn + **địa chỉ (host)** + QR + **mã 6 số** rất lớn (SV dùng laptop phải gõ tay địa chỉ Quick Tunnel) + nút **Sao chép địa chỉ**; `RotatingQrCard` có vòng đếm ngược. **Banner đỏ + chặn nút "Hiện QR cho sinh viên"** khi `warnings` có `QR_BASE_URL_LOCALHOST` (có công tắc dev).
+- **Hộp thoại *Mở điểm danh* / *Xuất bản*** thêm: **Tên ca/phòng** (≤ 80 ký tự) · **QR xoay** (`0` = tắt; mặc định 30 s; chỉ điểm danh) · **Cho phép nhập mã 6 số** (mặc định bật; lưu ý "mã không xoay") · **Máy tính/laptop** (`PENDING`/`RELAXED`/`BLOCK`) · **Sai số GPS tối đa** (mặc định 40 m hoặc gợi ý = 2× bán kính, sửa tay được 5–500) · (thi) **Quét lại mặt giữa giờ** 0–5.
+- **Panel "Vào phòng" / chế độ chiếu**: `RoomBadge` lớn + **địa chỉ HTTPS công khai / LAN** + **1 mã QR sạch duy nhất** (tự tương thích mọi thiết bị quét, không gắn query string cưỡng bức) + **mã 6 số** lớn + nút **Sao chép địa chỉ** + nút **Chế độ trình chiếu** (`/attendance/:id/present`); `RotatingQrCard` có vòng đếm ngược. **Banner cảnh báo** khi `warnings` có `QR_BASE_URL_LOCALHOST`.
 - **Thống kê GPS** (sau buổi): histogram `accuracy_m` và `distance_m`, vạch dọc tại `r`, `2r` và `A`; dòng gợi ý bán kính (chỉ gợi ý).
-- **Thiết bị & mặt trong bảng live**: huy hiệu `Thiết bị mới`, `Thiết bị trùng`, `Thiếu quét mặt`, `Mặt không khớp`, `Hơi xa`; cột `Thiết bị` (`phone/tablet/desktop`); ô `PENDING` do mặt/GPS tô vàng + nhãn lý do ("Thiếu quét khuôn mặt" / "Khuôn mặt không khớp" / "Chờ xác nhận vị trí"). Banner `ROSTER_CHANGED` ("SV này đã bị xoá khỏi danh sách lớp"). Banner `face-service` không chạy ("Quét mặt tạm không khả dụng — mọi SV sẽ ghi *Thiếu quét khuôn mặt*").
-- **Màn "Khuôn mặt" (`/face`)** — **không avatar, không xem trước ảnh ở bất kỳ đâu**: 3 tab *Sinh viên* (Chưa đăng ký / Đã đăng ký / Đang được miễn) · *Cần xử lý* (`FACE_MISSING`/`FACE_FAILED` + **điểm số** + nút đặt trạng thái thủ công, lý do bắt buộc) · *Miễn quét* (danh sách + **Bỏ miễn**). Menu từng dòng: **Reset ảnh** (hộp thoại xác nhận: "Xóa ảnh và dữ liệu khuôn mặt đã đăng ký của {tên}? Sinh viên sẽ đăng ký lại ở lần điểm danh/vào thi tiếp theo.") · **Miễn quét** (phạm vi `Đến khi bỏ miễn` / `Chỉ buổi này` / `Chỉ đề này`, lý do, hạn tùy chọn; **chọn sẵn `Chỉ buổi này`/`Chỉ đề này` theo ngữ cảnh đang mở, `Đến khi bỏ miễn` phải chọn tay; mở từ danh sách SV không có buổi/đề hiện tại thì GV phải chọn tường minh** — A36) · **Đặt trạng thái**. Thao tác cũng có ngay từ dòng SV ở bảng điểm danh/lượt thi. Cập nhật realtime qua `/topic/teacher/{id}/face` (§3.2). Banner trạng thái `face-service`.
-- **Duyệt thiết bị mới** (`DeviceApprovalList`): nhãn thiết bị + lần dùng đầu; nút **Duyệt** (xác nhận) / **Thu hồi**. Chỉ hiện khi `cross-session-enforce=true`; với `false` (Quick Tunnel, D7) GV chỉ thấy huy hiệu `Thiết bị mới` + toast `DEVICE_ALERT` (không cần thao tác); riêng SV đang miễn quét đổi thiết bị vẫn cần GV xử lý.
-- **Yêu cầu mở khoá thiết bị** (thi): thẻ/toast realtime `DEVICE_UNLOCK_REQUESTED` với nút **Chấp nhận** (xác nhận, ghi `audit_log`).
+- **Thiết bị & mặt trong bảng live**: huy hiệu `Thiết bị mới`, `Thiết bị trùng`, `Thiếu quét mặt`, `Mặt không khớp`, `Tạm ngưng dịch vụ mặt (UNAVAILABLE)`, `Hơi xa`; cột `Thiết bị` (`phone/tablet/desktop`); ô `PENDING` do mặt/GPS tô vàng + nhãn lý do + chọn nhiều dòng xử lý hàng loạt (`batch-resolve`) hoặc duyệt nhanh toàn bộ (`approve-all`). Banner `ROSTER_CHANGED` ("SV này đã bị xoá khỏi danh sách lớp"). Banner `face-service` không chạy.
+- **Màn "Khuôn mặt & Thiết bị" (`/face`)** — **không avatar, không xem trước ảnh ở bất kỳ đâu**: các tab *Hàng đợi cần xử lý* (`FACE_MISSING`/`FACE_FAILED` + điểm số + đặt trạng thái thủ công có lý do) · *Hồ sơ khuôn mặt* (Chưa đăng ký / Đã đăng ký / Đang được miễn + Reset mẫu khuôn mặt) · *Miễn quét* (`TODAY` trong ngày hoặc `SEMESTER` cả học kỳ + Bỏ miễn) · *Lịch sử rà soát* (`review-history`). Cập nhật qua `/topic/teacher/{id}/face`.
+- **Theo dõi thiết bị mới (D20)**: không khoá cứng thiết bị gián đoạn giữa các buổi (vì origin Quick Tunnel thay đổi); tự động ghi nhận `student_device`, gắn cờ `NEW_DEVICE` và cảnh báo thông tin cho GV. Riêng SV đang được miễn quét mặt (`FACE_EXEMPT`) đổi thiết bị giữa giờ thi hoặc khác thiết bị cùng buổi vẫn cần GV bấm **Mở khoá thiết bị** (`unlock-device`, ghi `audit_log`).
 
 ### 9.8 Responsive & thiết bị (R3.5)
 | Breakpoint | Layout |

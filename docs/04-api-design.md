@@ -39,29 +39,32 @@ Bổ sung:
 |---|---|---|
 | GET | `/classes` | TEACHER | `?facultyId&q&term&subjectId&page&size`; `term`/`subjectId` chỉ giữ lớp mà GV có lớp học phần khớp |
 | GET | `/classes/filter-options` | TEACHER | `?facultyId&term&subjectId` → `{terms[],subjects[]}` còn hợp lệ |
-| GET | `/students` | TEACHER | `?q&classId&term&subjectId&page&size` |
-| GET | `/students/filter-options` | TEACHER | `?classId&term&subjectId` → `{terms[],subjects[],classes[]}` còn hợp lệ |
+| GET | `/subjects/filter-options` | TEACHER | `?facultyId&credits` → `{faculties[],credits[]}` còn hợp lệ (S10) |
+| GET | `/students` | TEACHER | `?q&classId&term&subjectId&cohort&page&size` |
+| GET | `/students/filter-options` | TEACHER | `?classId&term&subjectId&cohort` → `{terms[],subjects[],classes[],cohorts[]}` còn hợp lệ (S12) |
+| GET/POST/DELETE | `/teaching-faculties` | TEACHER | quản lý các khoa đang dạy bổ sung của GV (P11.4) |
 | GET/POST/DELETE | `/classes/{id}/students` | thêm/xoá SV vào lớp |
-| POST | `/classes/{id}/students/import` | multipart xlsx (cột: MSSV, Họ tên) → `{created,updated,errors[]}` |
+| POST | `/classes/{id}/students/import` | multipart xlsx (cột: MSSV, Họ tên, Khóa) → `{created,updated,errors[]}` |
 | GET | `/course-sections/{id}/attendance-summary` | bảng chuyên cần + màu + `examBanned` |
 | PUT/DELETE | `/course-sections/{id}/ban-override/{studentId}` | `[AGENT-ADDED]` `{reason}` |
-| PUT | `/course-sections/{id}/location` | `{geoLat,geoLng,geoRadiusM}` lưu vị trí lớp học mặc định |
 
 ## 4. Điểm danh (TEACHER)
 | Method | Path | Ghi chú |
 |---|---|---|
-| GET | `/attendance/sessions?courseSectionId&status` | |
-| POST | `/attendance/sessions` | `{courseSectionId,sessionNo,title,lateAfter,allowUnlisted,geoRequired,geoLat,geoLng,geoRadiusM}` (mặc định lấy từ lớp học phần) |
+| GET | `/attendance/sessions` | lọc `?courseSectionId&subjectId&term&cohort&classId&sessionNo&status` |
+| GET | `/attendance/sessions/filter-options` | lọc đa chiều 5 tiêu chí **Môn học ↔ Học kỳ ↔ Khóa ↔ Lớp ↔ Buổi** (2026-11-15) |
+| POST | `/attendance/sessions` | `{courseSectionId,sessionNo,title,lateAfter,geoRequired,geoLat,geoLng,geoRadiusM}` |
 | GET/PUT/DELETE | `/attendance/sessions/{id}` | DELETE = xoá mềm |
-| POST | `/attendance/sessions/{id}/open` | `{geoRadiusM?,geoLat?,geoLng?}` — GV chọn bán kính (5–500, mặc định từ lớp học phần) → `{qrToken,joinCode,joinUrl}` |
+| POST | `/attendance/sessions/{id}/open` | `{geoRadiusM?,geoLat?,geoLng?,roomLabel?,allowManualCode?,qrRotateSeconds?,desktopPolicy?}` → `{qrToken,joinCode,joinUrl}` |
 | PUT | `/attendance/sessions/{id}/location` | `{geoRadiusM,geoLat?,geoLng?}` — đổi khi `DRAFT`/`OPEN`, áp dụng cho các lần quét sau |
-| GET | `/attendance/sessions/{id}/qr` | `{joinUrl,joinCode}` (`https://…`); PNG: `?format=png&size=600` |
+| GET | `/attendance/sessions/{id}/qr` | `{joinUrl,joinCode,validUntil,warnings[]}` (1 URL HTTPS sạch duy nhất); PNG: `?format=png&size=600` |
 | POST | `/attendance/sessions/{id}/complete` | OPEN→REVIEW |
 | POST | `/attendance/sessions/{id}/reopen` | REVIEW→OPEN |
 | POST | `/attendance/sessions/{id}/finalize` | REVIEW→FINALIZED; 409 `STATE_INVALID` + `pendingRecordIds[]` nếu còn ô trống (`PENDING`) |
 | POST | `/attendance/sessions/{id}/unlock` | `{reason}` FINALIZED→REVIEW |
 | GET | `/attendance/sessions/{id}/records` | + `status` filter |
-| POST | `/attendance/sessions/{id}/records` | thêm tay `{studentCode,fullName,status,note}` |
+| POST | `/attendance/sessions/{id}/records` | thêm tay `{studentCode,fullName,status,note}` (bắt buộc thuộc roster) |
+| POST | `/attendance/sessions/{id}/records/batch-resolve` | `[NEW-019]` duyệt hàng loạt bản ghi `PENDING` 1-Click kèm lý do & `audit_log` |
 | PUT | `/attendance/records/{id}` | sửa `status`, `note`, `fullName` |
 | DELETE | `/attendance/records/{id}` | |
 | GET | `/attendance/sessions/{id}/export?format=xlsx\|pdf\|docx` | stream file |
@@ -82,31 +85,34 @@ Bổ sung:
 | GET/POST | `/exams` | lọc `courseSectionId,status,q` |
 | GET/PUT/DELETE | `/exams/{id}` | DELETE = xoá mềm |
 | PUT | `/exams/{id}/location` | `{geoRequired,geoLat,geoLng,geoRadiusM}` (mặc định lấy từ lớp học phần); publish bắt buộc có toạ độ nếu `geoRequired` |
-| GET/POST | `/exams/{id}/questions` | POST nhận mảng (bulk); đáp án `isCorrect` nằm trong `options[]` |
+| GET/POST | `/exams/{id}/questions` | GET luôn trả đầy đủ `isCorrect` và `referenceAnswer` (`forceIncludeAnswers=true`) cho GV chủ đề thi; POST lưu mảng câu hỏi, kiểm tra tuần tự Câu 1→N (câu `ESSAY` không bắt buộc đáp án) |
 | PUT/DELETE | `/exams/{id}/questions/{qid}` | chỉ khi DRAFT |
 | PUT | `/exams/{id}/questions/reorder` | `[qid,...]` |
-| POST | `/exams/{id}/questions/import` | multipart xlsx `[AGENT-ADDED]` |
-| GET | `/exams/{id}/preview` | xem trước đề kiểu SV, không tạo lượt thi `[AGENT-ADDED]` |
-| POST | `/exams/{id}/answers/reveal` | trả đáp án đúng (ghi audit) |
+| POST | `/exams/{id}/questions/import` | multipart xlsx `[AGENT-ADDED NEW-010]` — trả về danh sách câu hỏi kèm đầy đủ `isCorrect` |
+| GET | `/exams/{id}/preview` | xem trước đề kiểu SV (ẩn đáp án nếu `answersHidden=true`), không tạo lượt thi `[AGENT-ADDED NEW-011]` |
+| POST | `/exams/{id}/answers/reveal` | endpoint tương thích cũ có ghi `audit_log` *(UI `ExamEditor` hiện đã hiển thị trực tiếp đáp án cho GV)* |
 | POST | `/exams/{id}/publish` · `/unpublish` | publish nhận `{geoRadiusM?}` (5–500); sinh/xoá token+code |
 | GET | `/exams/{id}/qr` | PNG hoặc `{joinUrl,joinCode}` |
 | POST | `/exams/{id}/start` · `/end` · `/extend` | `/extend` `{minutes}` gia hạn cả bài, đẩy `TIME_SYNC` `[AGENT-ADDED]` |
 | GET | `/exams/{id}/lobby` | danh sách SV đã vào |
 | GET | `/exams/{id}/monitor` | snapshot: attempts + đếm + sự kiện gần nhất |
+| POST | `/exams/{id}/monitor/hold/approve-all` | `[NEW-021]` duyệt tất cả thí sinh đang `HOLD` vào thi 1-Click |
 | GET | `/exams/{id}/attempts/{aid}/events` | timeline vi phạm |
 | POST | `/exams/{id}/attempts/{aid}/warn` | `{message}` |
 | POST | `/exams/{id}/attempts/{aid}/force-submit` | |
 | POST | `/exams/{id}/force-submit-all` | |
 | POST | `/exams/{id}/attempts/{aid}/extend` | `{minutes}` `[AGENT-ADDED]` |
-| POST | `/exams/{id}/attempts/{aid}/reset` | cho vào lại `[AGENT-ADDED]` |
+| POST | `/exams/{id}/attempts/{aid}/reset` | cho vào lại & dọn sự kiện/tin nhắn cũ `[AGENT-ADDED]` |
 | POST | `/exams/{id}/attempts/{aid}/allow-entry` | SV `HOLD` → `JOINED` (`geo_override=1`, audit) |
 | POST | `/exams/{id}/attempts/{aid}/deny-entry` | SV `HOLD` → `DENIED` |
 | GET | `/exams/{id}/grading` | danh sách lượt + trạng thái chấm |
 | GET | `/exams/{id}/attempts/{aid}` | chi tiết bài làm (đáp án SV + đúng/sai) |
-| PUT | `/exams/{id}/attempts/{aid}/answers/{qid}/grade` | `{score,comment}` |
-| PUT | `/exams/{id}/attempts/{aid}/score` | `{totalScore,reason}` sửa điểm |
-| POST | `/exams/{id}/finalize` · `/unlock` `{reason}` | |
-| POST | `/exams/{id}/release-results` | `[AGENT-ADDED]` |
+| PUT | `/exams/{id}/attempts/{aid}/answers/{qid}/grade` | `{score,comment}` (hỗ trợ cả tự luận và can thiệp điểm trắc nghiệm `OVERRIDE_MCQ_SCORE`) |
+| POST | `/exams/{id}/regrade-mcq` | chấm lại hàng loạt câu trắc nghiệm tự động (S8) |
+| PUT | `/exams/{id}/attempts/{aid}/score` | `{totalScore,reason}` sửa điểm tổng |
+| POST | `/exams/{id}/finalize` · `/unlock` `{reason}` | `finalize`: nếu đề đang `RUNNING` và `IN_PROGRESS=0`, controller tự động gọi `endExam` trước rồi khoá điểm sang `FINALIZED` |
+| POST | `/exams/{id}/release-results` | công bố kết quả (`resultsReleased=true` → trạng thái *Đã hoàn thành*) `[AGENT-ADDED]` |
+| GET | `/exams/{id}/review-history` | lịch sử rà soát Thiết bị & Khuôn mặt của đề thi (B7/R12) |
 | GET | `/exams/{id}/export?format=xlsx\|pdf\|docx` | |
 | GET | `/exams/history` | `facultyId,classId,subjectId,from,to,q` → cây hoặc phẳng (`?view=tree\|flat`) |
 | GET | `/attendance/history` | tương tự |
@@ -175,7 +181,7 @@ Bổ sung:
 
 ---
 
-## 10. Đợt R — hợp đồng API mới (`PLANNED`, chưa có code)
+## 10. Đợt R — Hợp đồng API đang vận hành thực tế (`COMPLETED` — cập nhật 2026-11-25)
 > Nguồn: `AGENT_PROMPT_PHU_LUC_R.md`; luật ở `02` §7; DB ở `03` §5; task ở `08` Phase R. Khi code thực tế khác tài liệu → **code là sự thật, sửa lại đây** (`AGENT_PROMPT` §6). Các mục `[A…]` là giả định của agent (`ARCHITECTURE.md` §7). Quy ước chung không đổi: lỗi dạng `ApiError` (`{timestamp,status,code,message,fieldErrors,extra}`); `X-Attempt-Token` cho SV; không bao giờ trả đáp án đúng / ảnh / vector khuôn mặt.
 
 ### 10.1 Mã lỗi & tiêu đề mới
@@ -189,7 +195,7 @@ Bổ sung:
 | `FACE_BUSY` | 503 | vượt `app.face.max-concurrency` | `Retry-After`; UI "đang xử lý…" rồi tự thử lại. **Chưa ghi bản ghi nào** |
 | `FACE_UNAVAILABLE` | 503 | chỉ dành cho API GV/`face-recheck` khi `face-service` tắt | **Điểm danh/join KHÔNG trả lỗi này**: vẫn nhận và ghi `FACE_MISSING` |
 | `DEVICE_NOT_ALLOWED` | 403 | `desktop_policy=BLOCK` và `device_class=desktop` | "Vui lòng dùng điện thoại để điểm danh/vào thi" |
-| `DEVICE_MISMATCH` (mở rộng) | 403 (thi) / 409 (điểm danh `[A32]`) | cùng MSSV, `deviceId` khác | thi: `extra.canRequestUnlock=true`. **[D7]** Ở thi chỉ trả khi `cross-session-enforce=true` hoặc SV đang `FACE_EXEMPT`; với `false` SV thường vào lại được (`resumed:true`, cờ `NEW_DEVICE`). Bản 409 của điểm danh là trường hợp **trong cùng buổi** (A32), không đổi theo công tắc |
+| `DEVICE_MISMATCH` (mở rộng) | 403 (thi) / 409 (điểm danh `[A32]`) | cùng MSSV, `deviceId` khác | thi: `extra.canRequestUnlock=true`. **[D20]** Ở thi chỉ trả khi SV đang được miễn quét mặt (`FACE_EXEMPT`) đổi thiết bị giữa giờ thi; còn SV thường vào lại được sau B1 + quét mặt lại (`resumed:true`, cờ `NEW_DEVICE`). Bản 409 của điểm danh là trường hợp **trong cùng buổi** (A32) |
 
 **Idempotent** (B2): gửi lặp check-in/join cùng (buổi/đề, MSSV, `deviceId`) → **200** trả bản ghi hiện có (`idempotent:true`), **không 500**, không tạo bản ghi thứ hai, không ghi đè `flags`.
 
@@ -203,7 +209,7 @@ Bổ sung:
 | GET | `/public/attendance/{token}` | mở rộng: `+ roomLabel, qrRotateSeconds, desktopPolicy, geoMaxAccuracyM, faceRequired, faceServiceState (AVAILABLE\|UNAVAILABLE\|DISABLED), checkInTicket, captureNonce`. Token xoay hết hạn → 401 `TOKEN_INVALID` |
 | POST | `/public/attendance/{token}/check-in` | **ghi đè**. Body: `{studentCode, fullName (bắt buộc), deviceId, lat?, lng?, accuracyM?, deviceProfile{os,formFactor,browser,inAppBrowser,isSecureContext,hasGeolocation,hasCamera,fullscreenSupported}, checkInTicket, captureNonce, faceFrames[] (base64 JPEG, ~3 khung)}`. Trả 200: `{status, checkedInAt, studentCode, fullName, locationStatus, distanceM?, warning?, flags[], faceStatus?, faceMessage?, idempotent}`; `status` ∈ `PRESENT\|LATE\|UNEXCUSED\|PENDING`; `locationStatus` ∈ `OK\|OUT_OF_RANGE_NEAR\|OUT_OF_RANGE\|MISSING\|INACCURATE`. Lỗi: 422 `IDENTITY_MISMATCH`, 401 `TOKEN_INVALID`, 403 `DEVICE_NOT_ALLOWED`, 409 `DEVICE_MISMATCH`, 429, 503 `FACE_BUSY`/`SERVER_BUSY` |
 
-**Thứ tự xử lý phía server** (A16): rate limit → token/ticket/nonce → **B1** → thiết bị/`desktop_policy` → GPS → **mặt** → ghi **một lần**. Thiếu GPS/mặt **không** là lỗi HTTP (ghi `PENDING` + cờ). Hạ cấp `PRESENT/LATE → PENDING` khi `FACE_MISSING/FACE_FAILED/NEW_DEVICE` theo `02` §7.9 `[A23]` (`NEW_DEVICE` chỉ hạ khi `cross-session-enforce=true`, hoặc SV đang miễn quét đổi thiết bị — D7/A35).
+**Thứ tự xử lý phía server** (A16): rate limit → token/ticket/nonce → **B1** → thiết bị/`desktop_policy` → GPS → **mặt** → ghi **một lần**. Thiếu GPS/mặt **không** là lỗi HTTP (ghi `PENDING` + cờ). Hạ cấp `PRESENT/LATE → PENDING` khi `FACE_MISSING/FACE_FAILED` hoặc khi SV đang miễn quét (`FACE_EXEMPT`) đổi thiết bị (`NEW_DEVICE`, D20/A35).
 
 Phản hồi `faceStatus`: `OK` \| `ENROLLED` \| `FACE_MISSING` \| `FACE_FAILED` \| `FACE_EXEMPT` (`null` khi `app.face.enabled=false`); `faceMessage` là câu tiếng Việt cố định — **không bao giờ** kèm ảnh/điểm số cho SV.
 
@@ -211,7 +217,7 @@ Phản hồi `faceStatus`: `OK` \| `ENROLLED` \| `FACE_MISSING` \| `FACE_FAILED`
 | Method | Path | Ghi chú |
 |---|---|---|
 | GET | `/public/exams/{joinToken}` | mở rộng: `+ roomLabel, desktopPolicy, faceRequired, faceServiceState, captureNonce`; `requireFullscreen` **hiệu lực** do client bỏ qua trên thiết bị không hỗ trợ (R3.4) |
-| POST | `/public/exams/{joinToken}/join` | **ghi đè**. Body như check-in (`fullName` bắt buộc, `deviceProfile`, `captureNonce`, `faceFrames[]`). Trả: `{attemptToken, attempt{status: JOINED\|HOLD\|IN_PROGRESS\|SUBMITTED, geoFlag?, faceStatus?, flags[]}, resumed}`. `resumed=true` = vào lại (B5): cấp **token mới**, vô hiệu token cũ, **bỏ qua** `late_join_minutes`. **[D7]** Khác thiết bị/URL + `cross-session-enforce=false`: vẫn `resumed=true`, `flags` có `NEW_DEVICE`, yêu cầu `faceFrames[]` (thiếu/không khớp → `HOLD`); SV đang `FACE_EXEMPT` → 403 `DEVICE_MISMATCH`. Lỗi: 422 `IDENTITY_MISMATCH`, 403 `EXAM_BANNED`/`DEVICE_MISMATCH` (`extra.canRequestUnlock`)/`DEVICE_NOT_ALLOWED`, 400 `EXAM_LATE_ENTRY` (chỉ lượt mới) |
+| POST | `/public/exams/{joinToken}/join` | **ghi đè**. Body như check-in (`fullName` bắt buộc, `deviceProfile`, `captureNonce`, `faceFrames[]`). Trả: `{attemptToken, attempt{status: JOINED\|HOLD\|IN_PROGRESS\|SUBMITTED, geoFlag?, faceStatus?, flags[]}, resumed}`. `resumed=true` = vào lại (B5): cấp **token mới**, vô hiệu token cũ, **bỏ qua** `late_join_minutes`. **[D20]** Khác thiết bị/URL: vẫn `resumed=true`, `flags` có `NEW_DEVICE`, yêu cầu `faceFrames[]` (thiếu/không khớp → `HOLD`); riêng SV đang `FACE_EXEMPT` đổi thiết bị → 403 `DEVICE_MISMATCH`. Lỗi: 422 `IDENTITY_MISMATCH`, 403 `EXAM_BANNED`/`DEVICE_MISMATCH` (`extra.canRequestUnlock`)/`DEVICE_NOT_ALLOWED`, 400 `EXAM_LATE_ENTRY` (chỉ lượt mới) |
 | POST | `/public/attempts/me/device-unlock-request` | token cũ không còn → **không dùng `X-Attempt-Token`**: body `{joinToken, studentCode, fullName, deviceId}`; rate limit; trả **202** (không lộ lượt có tồn tại). WS `DEVICE_UNLOCK_REQUESTED` tới GV `[NEW-018]` |
 | PUT | `/public/attempts/me/answers/{questionId}` | body thêm `clientSeq` (đơn điệu theo từng câu). Trả `{saved:true, stale:boolean, serverSeq}`; `seq ≤ client_seq` hiện có → 200 `stale:true` (không ghi). 400 nếu `questionId` không thuộc lượt / option không thuộc câu / `essayText` > `app.exam.essay-max-chars`; 409 `ALREADY_SUBMITTED`; 503 `SERVER_BUSY` |
 | POST | `/public/attempts/me/submit` | body tùy chọn `{answers:[{questionId, selectedOptionIds?, essayText?, seq}]}` (R6.6): upsert + chấm trong **cùng tx**; idempotent |
@@ -238,11 +244,11 @@ Phản hồi `faceStatus`: `OK` \| `ENROLLED` \| `FACE_MISSING` \| `FACE_FAILED`
 | GET | `/face/issues?sessionId\|examId` | `[{kind, refId, studentCode, fullName, faceStatus, faceScore, flags[], handled}]` (`FACE_MISSING`/`FACE_FAILED`). `handled` = GV đã đặt thủ công (`source=MANUAL` hoặc `geo_override`) `[A30]` |
 | POST | `/face/issues/{kind}/{refId}/resolve` | `{decision: PRESENT\|LATE\|EXCUSED\|UNEXCUSED (điểm danh) \| ALLOW\|DENY (thi), reason}` — lý do **bắt buộc**; `audit_log`; WS realtime |
 | POST | `/face/students/{studentCode}/reset` | `{reason}` — **Reset ảnh** (xoá ảnh + vector, `DELETED`); lần sau SV đăng ký lại. Hiện hộp thoại xác nhận ở UI |
-| GET/POST | `/face/exemptions` | GET `?active=true`; POST `{studentCode, scope: UNTIL_REMOVED\|SESSION\|EXAM, refId?, reason, expiresAt?}`; `refId` bắt buộc khi `scope` ≠ `UNTIL_REMOVED`. UI chọn sẵn `SESSION`/`EXAM` theo ngữ cảnh, `UNTIL_REMOVED` do GV chọn tay (A36, chốt 2026-10-27) |
-| DELETE | `/face/exemptions/{id}` | **Bỏ miễn** (đặt `removed_at`) |
-| GET | `/devices/pending?sessionId\|examId` | thiết bị mới chờ duyệt: `{id, studentCode, deviceLabel, firstSeenAt, approved:false}` — **chỉ có dữ liệu khi `cross-session-enforce=true`** (với `false` thiết bị mới tự `approved=1`, GV chỉ thấy cờ + WS `DEVICE_ALERT`; D7) |
-| POST | `/devices/{id}/approve` | duyệt thiết bị mới (đổi điện thoại hợp lệ); `audit_log` |
-| DELETE | `/devices/{id}` | thu hồi thiết bị `[A]` |
+| GET/POST | `/face/exemptions` | tạo miễn quét theo `(studentCode, courseSectionId)` với `scope` (`TODAY \| SEMESTER`) và `reason` bắt buộc |
+| DELETE | `/face/exemptions/{id}` | **Bỏ miễn** |
+| GET | `/face/review/course-sections/{courseSectionId}` | ma trận lịch sử rà soát Thiết bị & Khuôn mặt theo các buổi điểm danh của lớp học phần (B7/R12; chỉ đọc nếu lớp `COMPLETED`) |
+| GET | `/face/review/exams/{examId}` | lịch sử rà soát Thiết bị & Khuôn mặt của bài thi (gồm cả `EXAM_RECHECK`) |
+| GET | `/face/review/students/{studentCode}` | lịch sử rà soát tổng hợp Điểm danh + Các bài thi của một sinh viên |
 
 - Quyền: **chỉ TEACHER sở hữu lớp học phần** (`assertOwner`); **ADMIN và MANAGER bị 403** (MANAGER chỉ đọc thống kê khoa, không đụng dữ liệu khuôn mặt). Test T18 quét tự động mọi `@RestController`/DTO: không trường nào chứa ảnh/vector/embedding.
 - Mọi thao tác phá huỷ (reset, miễn, bỏ miễn, resolve) có hộp thoại xác nhận ở UI (§3.10) và `audit_log` (ai, khi nào, SV nào, lý do — §3.11).

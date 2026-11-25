@@ -31,16 +31,17 @@ erDiagram
 | Nhóm | Bảng | Ghi chú |
 |---|---|---|
 | Tài khoản | `users` | vai trò ADMIN / TEACHER / MANAGER (gắn khoa); SV không có |
-| Danh mục | `faculty`, `class_group`, `subject`, `student`, `class_student`, `course_section`, `ban_override` | `student` = danh sách SV (roster), không đăng nhập |
+| Danh mục | `faculty`, `teacher_faculty`, `class_group`, `subject`, `student`, `class_student`, `course_section`, `ban_override` | `student` = danh sách SV (roster, có `cohort` khóa K), không đăng nhập |
 | Điểm danh | `attendance_session`, `attendance_record` | unique `(session_id, student_code)`; soft delete session |
-| Đề thi | `exam`, `question`, `question_option` | `is_correct` chỉ ở server; soft delete exam |
-| Lượt thi | `exam_attempt`, `attempt_question`, `attempt_answer` | unique `(exam_id, student_code)`; snapshot xáo câu |
+| Đề thi | `exam`, `question`, `question_option` | `is_correct` chỉ ở server (hiển thị cho GV, ẩn tuyệt đối với SV); soft delete exam |
+| Lượt thi | `exam_attempt`, `attempt_question`, `attempt_answer` | unique `(exam_id, student_code)`; snapshot xáo câu; `client_seq` chống đảo thứ tự |
 | Giám sát | `exam_event`, `exam_message` | sự kiện + cảnh báo gửi SV |
-| Truy vết | `audit_log`, `activity_log` | `audit_log`: sửa sau chốt, hiện đáp án; `activity_log`: nhật ký hoạt động hệ thống (đăng nhập, thao tác admin, thao tác GV) |
+| Vào phòng, Thiết bị & Khuôn mặt | `active_join_code`, `student_device`, `face_profile`, `face_check`, `face_exemption` | mã 6 số toàn cục; thiết bị xuyên buổi; mẫu khuôn mặt AES-GCM ẩn danh |
+| Truy vết | `audit_log`, `activity_log` | `audit_log`: sửa sau chốt, mở khoá, reset/miễn quét mặt; `activity_log`: nhật ký hoạt động hệ thống |
 
 ## 3. Nguyên tắc
 - **Snapshot tên SV** (`full_name`, `student_code`) trong `attendance_record`/`exam_attempt` — sửa roster sau này không làm đổi lịch sử.
-- `student_id` nullable: ~~SV ngoài danh sách (`is_guest=1`) vẫn có bản ghi; GV có thể "gộp" vào SV thật khi rà soát.~~ **[Đã đổi]** Từ 2026-10-26 không còn SV vãng lai ở điểm danh (khởi động tự xoá `is_guest=1` cũ); từ Đợt R, B1 áp cho cả thi nên cột `is_guest` không còn được ghi `1` (giữ cột để tương thích).
+- **Không còn SV vãng lai (B1/D21)**: 3 cột vãng lai cũ (`exam.allow_unlisted`, `attendance_record.is_guest`, `exam_attempt.is_guest`) đã bị `DROP COLUMN` hoàn toàn trong `schema.sql` và `SchemaPatch`; `student_id` cho phép `ON DELETE SET NULL` để giữ lịch sử khi xoá SV.
 - Xoá cứng bị chặn bằng FK khi đã có dữ liệu con; UI dùng xoá mềm cho `exam`, `attendance_session`.
 - Index quan trọng: `attendance_record(session_id,status)`, `exam_attempt(exam_id,status)`, `exam_event(attempt_id,server_ts)`, `exam_event(exam_id,server_ts)`.
 - Tải đồng thời lớn: ghi `exam_event` có thể batch (agent cân nhắc `saveAll` theo lô 20 sự kiện/lần từ client).
@@ -53,100 +54,89 @@ WHERE exam.created_by = :teacher AND exam.deleted_at IS NULL
 ```
 Nhóm ở tầng service/DTO thành cây; bài thi → danh sách `exam_attempt` kèm `violation_count`, `total_score`.
 
-## 5. Đợt R — thay đổi DB đã lên kế hoạch (`PLANNED`, chưa đổi `schema.sql`)
-> Nguồn: `AGENT_PROMPT_PHU_LUC_R.md` §4. **Không sửa `schema.sql` cho tới khi làm task tương ứng** (`08` Phase R). Quy tắc DB không đổi: chỉ `schema.sql` + `sample-data.sql` + `SQL-NOTES.md`; không Flyway; `ddl-auto=validate`. Mỗi cột/bảng mới phải đi cùng một khối trong `SchemaPatch` (kiểm `information_schema`, đã có thì bỏ qua) để **DB cũ tự cập nhật khi khởi động** — xem 5.5. Các dòng đánh dấu `[A…]` là phần agent bổ sung/suy ra, chờ chủ dự án xác nhận (`ARCHITECTURE.md` §7).
+## 5. Đợt R & Đợt S — Cấu trúc DB mở rộng đã triển khai (`COMPLETED` — đồng bộ `database/schema.sql` & `SchemaPatch.java`, cập nhật 2026-11-25)
+> Nguồn duy nhất: `database/schema.sql`. Khi ứng dụng khởi động trên DB mới trống (chưa có bảng `users`), `SchemaPatch.java` tự động tạo cấu trúc từ `db/schema.sql` và nạp `db/sample-data.sql` nếu chưa có tài khoản `gv01`; trên DB cũ đã có dữ liệu, `SchemaPatch` tự kiểm tra `information_schema` và vá từng cột/bảng thiếu (mỗi khối 1 `try/catch` riêng) trước khi Hibernate chạy `ddl-auto=validate`.
 
-### 5.1 Cột mới
+### 5.1 Các cột đã bổ sung / gỡ bỏ
 | Bảng | Cột | Kiểu / mặc định | Task | Ghi chú |
 |---|---|---|---|---|
-| `attendance_session` | `qr_rotate_seconds` | `INT NOT NULL DEFAULT 30` | R2.5 | `0` = QR cố định; hợp lệ `0` hoặc 10–300 `[A25]` |
+| `student` | `cohort` | `SMALLINT NULL` | S11 | Khóa tuyển sinh (1–99, hiển thị K18, K19…) |
+| `attendance_session` | `qr_rotate_seconds` | `INT NOT NULL DEFAULT 30` | R2.5 | `0` = QR cố định; hợp lệ `0` hoặc 10–300 |
 | `attendance_session`, `exam` | `allow_manual_code` | `TINYINT(1) NOT NULL DEFAULT 1` | R2.3 | tắt → chỉ vào bằng QR |
 | `attendance_session`, `exam` | `room_label` | `VARCHAR(80) NULL` | R2.3 | tên ca/phòng, hiển thị lớn |
 | `attendance_session`, `exam` | `desktop_policy` | `VARCHAR(10) NOT NULL DEFAULT 'PENDING'` | R3.3 | `PENDING` \| `RELAXED` \| `BLOCK` |
-| `exam` | `face_recheck_count` | `TINYINT NOT NULL DEFAULT 0` | R11.5 | 0–5 `[A26]` — phụ lục nhắc tính năng nhưng chưa liệt kê cột |
+| `exam` | `face_recheck_count` | `TINYINT NOT NULL DEFAULT 0` | R11.5 | 0–5 lần quét lại ngẫu nhiên trong giờ thi |
 | `attendance_record`, `exam_attempt` | `device_class` | `VARCHAR(10) NULL` | R3.1 | `phone` \| `tablet` \| `desktop` \| `unknown`, **server** suy từ User-Agent |
-| `attendance_record`, `exam_attempt` | `version` | `BIGINT NOT NULL DEFAULT 0` | R4.1 | `@Version` |
-| `attendance_record`, `exam_attempt` | `face_status` | `VARCHAR(16) NULL` | R11.6 | `OK` \| `ENROLLED` \| `FACE_MISSING` \| `FACE_FAILED` \| `FACE_EXEMPT`; `NULL` khi `app.face.enabled=false` `[A27]` |
+| `attendance_record`, `exam_attempt` | `version` | `BIGINT NOT NULL DEFAULT 0` | R4.1 | `@Version` optimistic locking |
+| `attendance_record`, `exam_attempt` | `face_status` | `VARCHAR(16) NULL` | R11.6 | `OK` \| `ENROLLED` \| `FACE_MISSING` \| `FACE_FAILED` \| `FACE_EXEMPT` |
 | `attendance_record`, `exam_attempt` | `face_score` | `DECIMAL(5,4) NULL` | R11.6 | điểm cosine của lần khớp gần nhất; GV thấy số, **không** thấy ảnh |
-| `attendance_record` | `flags` | `VARCHAR(100)` → `VARCHAR(160)` | R1.4 | cờ cộng dồn: `OUT_OF_RANGE_NEAR`, `NO_GPS`, `LOW_ACCURACY`, `DEVICE_DUP`, `DEVICE_CONFLICT`, `NEW_DEVICE`, `NOT_IN_ROSTER`, `OUT_OF_RANGE` |
-| `exam_attempt` | `first_join_ip`, `first_join_ua` | `VARCHAR(45)`, `VARCHAR(255)` | R5.3 | lần join đầu, để phát hiện chiếm lượt |
-| `exam_attempt` | `lookup_code` | `CHAR(8)` → `CHAR(12)` *(chỉ khi cần)* | R5.4 | tuỳ entropy bộ sinh hiện tại (chưa xác minh) |
+| `attendance_record` | `flags` | `VARCHAR(160)` | R1.4 | cờ cộng dồn: `OUT_OF_RANGE_NEAR`, `NO_GPS`, `LOW_ACCURACY`, `DEVICE_DUP`, `DEVICE_CONFLICT`, `NEW_DEVICE`, `NOT_IN_ROSTER`, `OUT_OF_RANGE` |
+| `exam_attempt` | `first_join_ip`, `first_join_ua` | `VARCHAR(45)`, `VARCHAR(255)` | R5.3 | lần join đầu, phát hiện đổi thiết bị |
+| `exam_attempt` | `device_changed` | `TINYINT(1) NOT NULL DEFAULT 0` | R12.2 | `1` khi thiết bị thay đổi so với lần đầu |
 | `attempt_answer` | `client_seq` | `BIGINT NOT NULL DEFAULT 0` | R6.4 | chống đảo thứ tự khi gửi lại |
+| *(Đã xoá)* | `exam.allow_unlisted`, `attendance_record.is_guest`, `exam_attempt.is_guest` | `DROP COLUMN` | R1.3, R1.8 | Gỡ hoàn toàn chế độ vãng lai qua `SchemaPatch` |
 
-`exam.scoring_mode` **không** thêm (R5.5 đã chốt: `MULTIPLE` tất cả-hoặc-không).
-`exam.allow_unlisted` **bị bỏ** (R1.3, A19; chủ dự án chốt 2026-10-27): xoá khỏi `schema.sql`; DB cũ → khối `SchemaPatch` `ALTER TABLE exam DROP COLUMN allow_unlisted` khi cột còn tồn tại (`try/catch` riêng). Agent xác minh định nghĩa cột thật trong code/`schema.sql` trước khi xoá.
-
-### 5.2 Bảng mới (phác thảo — DDL chính thức viết vào `schema.sql` khi làm task)
+### 5.2 Năm bảng mới thực tế trong `database/schema.sql` (Mục 7)
 ```sql
--- R2.2 · mã phòng 6 số duy nhất toàn hệ thống (PK = nguồn bảo đảm duy nhất)
 CREATE TABLE IF NOT EXISTS active_join_code (
   code        CHAR(6)     NOT NULL PRIMARY KEY,
   kind        VARCHAR(12) NOT NULL,                 -- ATTENDANCE | EXAM
   ref_id      BIGINT      NOT NULL,
   created_at  DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  UNIQUE KEY uq_ajc_ref (kind, ref_id)              -- [A] mỗi buổi/đề đúng một mã
+  UNIQUE KEY uq_ajc_ref (kind, ref_id)
 ) ENGINE=InnoDB;
 
--- R11.7 · gắn thiết bị – MSSV xuyên buổi (theo giảng viên, A18)
 CREATE TABLE IF NOT EXISTS student_device (
-  id               BIGINT AUTO_INCREMENT PRIMARY KEY,
-  student_code     VARCHAR(30) NOT NULL,
-  teacher_id       BIGINT      NOT NULL,
-  device_id        VARCHAR(64) NOT NULL,
-  first_session_id BIGINT      NULL,
-  approved         TINYINT(1)  NOT NULL DEFAULT 0,   -- enforce=false: server tự ghi 1 (D7/A35); enforce=true: 0 tới khi GV duyệt
-  device_label     VARCHAR(100) NULL,               -- [A28] "iPhone · Safari" suy từ UA, để GV nhận ra
-  last_seen_at     DATETIME(3) NULL,                -- [A28]
-  created_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  UNIQUE KEY uq_sd (student_code, teacher_id, device_id),
-  KEY ix_sd_device (device_id)                      -- tra DEVICE_DUP: 1 thiết bị nhiều MSSV
+  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+  student_code  VARCHAR(32) NOT NULL,
+  device_id     VARCHAR(64) NOT NULL,
+  device_class  VARCHAR(16) NOT NULL DEFAULT 'unknown',
+  user_agent    VARCHAR(255) NULL,
+  first_seen_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  last_seen_at  DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  note          VARCHAR(255) NULL,
+  UNIQUE KEY uq_student_device_code_dev (student_code, device_id),
+  KEY ix_sd_device (device_id)
 ) ENGINE=InnoDB;
 
--- R11.1 · mẫu khuôn mặt — KHÔNG có API nào trả ảnh/vector
 CREATE TABLE IF NOT EXISTS face_profile (
-  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
-  student_code  VARCHAR(30)  NOT NULL,
-  teacher_id    BIGINT       NOT NULL,
-  image_path    VARCHAR(255) NULL,                  -- file .enc (AES-GCM) dưới data/face/; NULL khi DELETED
-  template_enc  VARBINARY(4096) NULL,               -- vector đã mã hoá; NULL khi DELETED
-  enc_iv        VARBINARY(16)   NULL,
-  model_version VARCHAR(40)  NOT NULL,
-  status        VARCHAR(10)  NOT NULL DEFAULT 'ACTIVE',   -- ACTIVE | DELETED
-  enrolled_at   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  UNIQUE KEY uq_fp (student_code, teacher_id)       -- reset = UPDATE về DELETED; đăng ký lại = UPDATE về ACTIVE (dùng lại dòng)
+  id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+  student_code    VARCHAR(32)  NOT NULL UNIQUE,
+  template_enc    VARBINARY(2500) NOT NULL,         -- IV + vector 512d mã hoá AES-GCM
+  ref_image_enc   VARCHAR(255) NULL,                -- đường dẫn file .enc dưới data/face/
+  enrolled_at     DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  enrolled_source VARCHAR(32)  NOT NULL DEFAULT 'FIRST_ATTENDANCE',
+  reset_by        BIGINT       NULL,
+  reset_at        DATETIME(3)  NULL
 ) ENGINE=InnoDB;
 
--- R11.5 · kết quả từng lần quét (KHÔNG lưu ảnh)
 CREATE TABLE IF NOT EXISTS face_check (
-  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
-  kind          VARCHAR(12) NOT NULL,               -- ATTENDANCE | EXAM | EXAM_RECHECK
-  ref_id        BIGINT      NOT NULL,               -- session_id hoặc attempt_id
-  student_code  VARCHAR(30) NOT NULL,
-  result        VARCHAR(16) NOT NULL,               -- OK | ENROLLED | FAILED | MISSING | EXEMPT | UNAVAILABLE | LOW_QUALITY
-  face_score    DECIMAL(5,4) NULL,
-  flags         VARCHAR(60) NULL,
-  model_version VARCHAR(40) NULL,
-  created_at    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  KEY ix_fc_ref (kind, ref_id, student_code)        -- đếm số lần thử/buổi (max-attempts)
+  id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+  kind            VARCHAR(16) NOT NULL,             -- ATTENDANCE | EXAM | EXAM_RECHECK
+  ref_id          BIGINT      NOT NULL,             -- session_id hoặc attempt_id
+  student_code    VARCHAR(32) NOT NULL,
+  status          VARCHAR(16) NOT NULL,             -- ENROLLED | VERIFIED | MISMATCH | MISSING | EXEMPT
+  score           DECIMAL(5,4) NULL,
+  reason          VARCHAR(64) NULL,
+  override_by     BIGINT      NULL,
+  override_action VARCHAR(16) NULL,
+  override_note   VARCHAR(255) NULL,
+  checked_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY ix_fc_ref (kind, ref_id, student_code)
 ) ENGINE=InnoDB;
 
--- R11.9 · miễn quét
 CREATE TABLE IF NOT EXISTS face_exemption (
-  id            BIGINT AUTO_INCREMENT PRIMARY KEY,
-  student_code  VARCHAR(30) NOT NULL,
-  teacher_id    BIGINT      NOT NULL,
-  scope         VARCHAR(16) NOT NULL,               -- UNTIL_REMOVED | SESSION | EXAM  (mặc định theo ngữ cảnh: SESSION/EXAM — A36)
-  ref_id        BIGINT      NULL,                   -- session_id / exam_id khi scope != UNTIL_REMOVED
-  reason        VARCHAR(255) NOT NULL,
-  created_by    BIGINT      NOT NULL,
-  created_at    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  expires_at    DATETIME(3) NULL,
-  removed_at    DATETIME(3) NULL,
-  KEY ix_fe_student (teacher_id, student_code)
+  id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+  student_code      VARCHAR(32) NOT NULL,
+  course_section_id BIGINT      NOT NULL,
+  scope             VARCHAR(16) NOT NULL DEFAULT 'SEMESTER', -- TODAY | SEMESTER
+  expires_at        DATETIME(3) NULL,
+  reason            VARCHAR(255) NOT NULL,
+  created_by        BIGINT      NOT NULL,
+  created_at        DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_face_exemption (student_code, course_section_id)
 ) ENGINE=InnoDB;
 ```
-- `teacher_id` của các bảng khuôn mặt/thiết bị = **`course_section.teacher_id`** của buổi/đề (giảng viên sở hữu lớp học phần) `[A29]`; mẫu **không dùng chung** giữa giảng viên.
-- Kiểu `VARBINARY(4096)`: vector 512 chiều × 4 byte = 2048 byte + thẻ GCM 16 byte → đủ chỗ; nếu mô hình chọn có chiều khác thì chỉnh khi làm R11.2.
 
 ### 5.3 Index cần rà (R4.10) và index đã có
 Đã có trong `schema.sql`: `uq_ar (session_id, student_code)`, `uq_attempt (exam_id, student_code)`, `uq_answer (attempt_id, question_id)`, `attempt_question PK (attempt_id, question_id)`, `exam_attempt.token_hash UNIQUE`, `ix_ar_status`, `ix_attempt_exam`, `ix_ev_attempt`. Việc của R4.10 là **đo** (T3/T4/T10) rồi mới thêm index; cần chú ý: `attendance_record.device_id` chưa có index (truy vấn `existsOtherStudentWithSameDevice` quét theo `session_id` nên chấp nhận được), `student_device.ix_sd_device` ở trên phục vụ DEVICE_DUP xuyên buổi.

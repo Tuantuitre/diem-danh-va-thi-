@@ -11,70 +11,75 @@ server.ssl.key-store-type=PKCS12
 server.ssl.key-store-password=${SSL_PASSWORD:changeit}
 spring.application.name=qr-attend-exam
 
-# --- MySQL (tài khoản root theo yêu cầu) ---
-spring.datasource.url=jdbc:mysql://localhost:3306/qr_attend_exam?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Ho_Chi_Minh&allowPublicKeyRetrieval=true&useSSL=false
+# --- MySQL (tài khoản root; tự tạo DB rỗng nếu chưa có) ---
+spring.datasource.url=jdbc:mysql://localhost:3306/qr_attend_exam?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Ho_Chi_Minh&allowPublicKeyRetrieval=true&useSSL=false
 spring.datasource.username=${DB_USER:root}
-spring.datasource.password=${DB_PASSWORD:123456}   # đúng với application.properties thực tế; SQL-NOTES cũ ghi 1234566 → dùng DB_PASSWORD khớp máy bạn
+spring.datasource.password=${DB_PASSWORD:123456}
 spring.datasource.hikari.maximum-pool-size=60
 
-# --- JPA: KHÔNG tự tạo/sửa bảng (SQL chạy thủ công) ---
+# --- JPA: ddl-auto=validate; SchemaPatch tự khởi tạo db/schema.sql + db/sample-data.sql khi DB trống ---
 spring.jpa.hibernate.ddl-auto=validate
 spring.jpa.open-in-view=false
 spring.jpa.properties.hibernate.jdbc.time_zone=Asia/Ho_Chi_Minh
 spring.sql.init.mode=never
 
 # --- Bảo mật ---
-app.jwt.secret=${JWT_SECRET:<chuỗi hex mặc định trong application.properties — R9.1 sẽ bỏ>}
+app.jwt.secret=${JWT_SECRET:<chuỗi hex mặc định trong application.properties — R9.1 sẽ bỏ khi KÍCH HOẠT R9>}
 app.jwt.expire-hours=8
 
 # --- Ứng dụng ---
-app.public-base-url=${PUBLIC_BASE_URL:}        # trống = tự dò IPv4 LAN + server.port
-app.join-by-code-enabled=false                  # mã 6 số chỉ hiển thị (D8)
+app.public-base-url=${PUBLIC_BASE_URL:}        # trống = ưu tiên runtime tunnel URL → Origin/Forwarded → IPv4 LAN :8088
+app.join-by-code-enabled=true                   # cho phép vào phòng bằng mã 6 số (/join, /j/:code)
 app.attendance.penalty.late=0.5
 app.attendance.penalty.excused=0.5
 app.attendance.penalty.unexcused=1.0
 app.attendance.default-sessions-per-credit=5
 app.exam.heartbeat-timeout-seconds=20
-app.attendance.geo.default-radius-m=20     # dùng chung cho điểm danh và thi
-app.attendance.geo.max-accuracy-m=30
+app.exam.heartbeat-grace-seconds=45
+app.attendance.geo.default-radius-m=20          # dùng chung cho điểm danh và thi
+app.attendance.geo.max-accuracy-m=40
 app.attendance.geo.min-radius-m=5
 app.attendance.geo.max-radius-m=500
 app.auth.max-failed-attempts=5
 app.auth.lock-minutes=1,3,5,10,20
 app.rate-limit.public-per-minute=10
+app.face.enabled=true
+app.face.service-url=${FACE_SERVICE_URL:http://127.0.0.1:8099}
+app.face.match-threshold=${FACE_MATCH_THRESHOLD:0.55}
 ```
-> Mật khẩu DB/secret là giá trị dev local. Nếu đưa ra ngoài LAN, đổi bằng biến môi trường.
+> Mật khẩu DB/secret là giá trị dev local. Khi triển khai thật ngoài LAN/Tunnel công cộng, đổi bằng biến môi trường và kích hoạt R9.
 
-> **Đã đối chiếu code (2026-10-27)**: mẫu trên đã sửa cho khớp `application.properties` thật (cổng `8088`, SSL mặc định **tắt**, DB mật khẩu mặc định `123456`, pool 60, JWT secret là chuỗi hex). Ba dòng còn đúng với **trước Đợt R**: `app.join-by-code-enabled=false` (R2.1 sẽ đổi thành `true`, chú thích "D8" ở dòng đó đã lỗi thời — xem D12), `app.attendance.geo.max-accuracy-m=30` (R7.11: mặc định UI = 2×r), `app.rate-limit.public-per-minute=10` (hiện **chưa ai đọc**, R2.4). §3 dùng cổng `8080` là ví dụ cũ — thực tế `8088`. Thuộc tính mới của Đợt R: §6.1.
+> **Đã đồng bộ code thực tế (2026-11-25)**: cổng mặc định `8088`, DB mật khẩu mặc định `123456`, tự động tạo schema + nạp dữ liệu mẫu qua `DatabaseConfig` & `SchemaPatch` khi DB trống, `app.join-by-code-enabled=true`, `app.attendance.geo.max-accuracy-m=40`, `app.face.match-threshold=0.55`, `RateLimitService` hoạt động trên toàn bộ endpoint công khai.
 
 ## 2. Chạy
 ```bash
-# 1) DB (thủ công): xem database/SQL-NOTES.md
+# 1) DB: tự động khởi tạo khi chạy backend lần đầu trên MySQL trống (hoặc chạy tay xem database/SQL-NOTES.md)
 # 2) Dev
-cd backend  && mvn spring-boot:run          # :8080
-cd frontend && npm i && npm run dev         # :5173 (host 0.0.0.0, proxy /api /ws)
-# 3) Local chạy lớp học (1 jar)
-cd frontend && npm run build                # → copy dist/ vào backend/src/main/resources/static
-cd backend  && mvn -DskipTests package && java -jar target/qr-attend-exam.jar
+cd backend  && ./mvnw spring-boot:run       # :8088 (Windows: .\mvnw.cmd spring-boot:run)
+cd frontend && npm i && npm run dev         # :5173 (host 0.0.0.0, proxy /api /ws → :8088)
+# 3) Local chạy lớp học (1 jar + tự in QR LAN trên CMD)
+run-local.bat                               # hoặc build lại: run-local.bat build
+# 4) Chạy kèm Cloudflare Quick Tunnel HTTPS cho điện thoại (4G / khác Wi-Fi)
+run-tunnel.bat
 ```
-SPA fallback: controller chuyển mọi đường dẫn không phải `/api`, `/ws`, file tĩnh về `index.html`.
+SPA fallback: `SpaWebMvcConfig` chuyển mọi đường dẫn giao diện (không phải `/api`, `/ws`, file tĩnh) về `index.html`.
 
-## 3. LAN cho điện thoại (HTTPS bắt buộc để dùng GPS)
-1. Máy GV và điện thoại SV cùng Wi-Fi/LAN (tắt "AP isolation" trên router nếu SV không vào được).
-2. Mở firewall cổng `8080` (Windows: *Inbound rule* TCP 8080, profile Private).
-3. Tạo chứng chỉ tự ký (1 lần; tạo lại khi đổi IP LAN) bằng `tools/gen-cert.sh|bat` (agent viết ở P0.5), tương đương:
-   `keytool -genkeypair -alias qrae -keyalg RSA -keysize 2048 -validity 825 -storetype PKCS12 -keystore config/keystore.p12 -storepass changeit -dname "CN=qr-attend-exam" -ext "SAN=ip:<IP-LAN>,dns:localhost"`
-4. QR chứa `https://<IP-LAN>:8080/a/{token}`; nếu dò IP sai (nhiều card mạng), đặt `PUBLIC_BASE_URL=https://192.168.x.x:8080`.
-5. Lần đầu mỗi điện thoại báo "kết nối không riêng tư" → *Nâng cao / Hiển thị chi tiết → Tiếp tục truy cập*. Sau đó trình duyệt hỏi quyền vị trí → *Cho phép* (nên bật "vị trí chính xác").
-6. Kiểm tra: điện thoại mở `https://<IP>:8080/api/v1/public/time` thấy JSON.
-7. **Rủi ro cần thử thật (P0.5)**: Geolocation chỉ chạy ở secure context. Chưa có bằng chứng trong dự án này rằng chứng chỉ tự ký + ngoại lệ do người dùng chấp nhận cho phép lấy vị trí trên cả iPhone Safari và Android Chrome. Nếu một nền tảng thất bại → báo người dùng để chọn phương án khác (cài chứng chỉ gốc tin cậy lên máy SV, hoặc dùng tên miền + chứng chỉ hợp lệ).
-8. SV quét QR bằng app Camera mặc định (không cần camera trong trang web).
+## 3. LAN & HTTPS cho điện thoại (bắt buộc HTTPS để dùng GPS & Camera)
+- **Cách 1 — Khuyến nghị (Cloudflare Quick Tunnel, chứng chỉ HTTPS hợp lệ ngay trên cả iPhone Safari & Android Chrome)**: chạy `run-tunnel.bat` (gọi `run-tunnel.ps1`). Script tự tải `tools/cloudflared.exe` nếu chưa có, chạy `--protocol http2` trỏ vào `http://localhost:8088`, ghi `runtime/public-url.txt` và đăng ký động với backend để mọi mã QR điểm danh / thi trả về **1 URL HTTPS sạch duy nhất** tự tương thích mọi thiết bị quét.
+- **Cách 2 — Thuần LAN nội bộ (HTTPS tự ký trên cổng `8088`)**:
+  1. Máy GV và điện thoại SV cùng Wi-Fi/LAN (tắt "AP isolation" trên router nếu SV không vào được).
+  2. Mở firewall cổng `8088` (Windows: *Inbound rule* TCP 8088, profile Private).
+  3. Tạo chứng chỉ tự ký bằng `tools/gen-cert.sh|bat`, tương đương:
+     `keytool -genkeypair -alias qrae -keyalg RSA -keysize 2048 -validity 825 -storetype PKCS12 -keystore config/keystore.p12 -storepass changeit -dname "CN=qr-attend-exam" -ext "SAN=ip:<IP-LAN>,dns:localhost"`
+  4. Bật `SERVER_SSL_ENABLED=true`; QR chứa `https://<IP-LAN>:8088/a/{token}` (hoặc đặt `PUBLIC_BASE_URL=https://192.168.x.x:8088`).
+  5. Lần đầu điện thoại báo chứng chỉ tự ký → *Nâng cao → Tiếp tục truy cập*, sau đó cấp quyền Vị trí & Camera.
+  6. Kiểm tra nhanh bằng `https://<IP>:8088/diag` hoặc `/api/v1/public/time`.
 
 ## 4. Kịch bản kiểm thử chấp nhận
 **Điểm danh**
 | # | Kịch bản | Kỳ vọng |
 |---|---|---|
-| A1 | SV quét QR, nhập MSSV có trong roster | Tên tự điền; GV thấy dòng mới < 1 s; trạng thái PRESENT |
+| A1 | SV quét QR, nhập MSSV + Họ tên khớp danh sách lớp (chuẩn hoá B1) | GV thấy dòng mới < 1 s; trạng thái PRESENT |
 | A2 | SV quét sau `late_after` | LATE |
 | A3 | Quét 2 lần cùng MSSV | Không tạo bản ghi mới, báo "đã điểm danh" |
 | A4 | MSSV ngoài roster | Luôn từ chối (không có SV vãng lai); thêm tay SV ngoài lớp cũng bị từ chối |
@@ -108,13 +113,13 @@ SPA fallback: controller chuyển mọi đường dẫn không phải `/api`, `/
 **Thi**
 | # | Kịch bản | Kỳ vọng |
 |---|---|---|
-| E1 | Thêm câu MCQ rồi lưu | Đáp án đúng bị che trên UI GV; API không trả `isCorrect` |
+| E1 | Nhập đề từ Excel hoặc thêm câu MCQ/ESSAY trong `ExamEditor` | Giảng viên luôn thấy sẵn đáp án đúng (`forceIncludeAnswers=true`); lưu đề kiểm tra tuần tự từ câu 1 → N (câu tự luận không bắt buộc đáp án) |
 | E2 | 2 SV vào cùng đề | Thứ tự câu/đáp án khác nhau; reload giữ nguyên |
-| E3 | Response `/public/attempts/me` | Không có `isCorrect`/`referenceAnswer` (test tự động) |
-| E4 | Nộp MCQ | Hiện điểm ngay đúng thang |
-| E5 | Nộp tự luận | Chỉ "Đã nộp"; GV chấm sau |
+| E3 | Response `/public/attempts/me` và `/exams/{id}/preview` (khi `answers_hidden=true`) | Tuyệt đối không có `isCorrect`/`referenceAnswer` cho SV (test tự động) |
+| E4 | Nộp đề thuần MCQ | Hiện điểm ngay đúng thang + thông báo nộp thành công |
+| E5 | Nộp đề tự luận hoặc hỗn hợp (MCQ + ESSAY) | Hiện "Đã nộp bài — chờ giảng viên chấm"; GV chấm xong và bấm *Chốt điểm* (nếu bài đang `RUNNING` mà hết SV làm bài thì tự động chuyển `ENDED` rồi `FINALIZED`) |
 | E6 | SV chuyển tab / thoát fullscreen / copy | GV thấy VIOLATION < 1 s; SV thấy modal n/N |
-| E7 | Reload khi đang thi | Tiếp tục đúng chỗ, +1 `PAGE_RELOAD`, đồng hồ không reset |
+| E7 | Reload (`F5`) khi đang thi | Tiếp tục đúng chỗ, ghi sự kiện `PAGE_RELOAD` mức `INFO` (`counted=0`, không tăng vi phạm), đồng hồ không reset |
 | E8 | Mở bài ở tab thứ 2 | `MULTI_TAB` CRITICAL |
 | E9 | GV ép nộp 1 SV / tất cả | Máy SV nộp ngay, vào màn Done |
 | E10 | Đạt `max_violations` + auto-submit | Tự nộp `VIOLATION_LIMIT` |
@@ -125,7 +130,7 @@ SPA fallback: controller chuyển mọi đường dẫn không phải `/api`, `/
 | E15 | SV chuyển câu, đổi đáp án, ngồi im > 60 s | GV thấy timeline hành động; không có nội dung bài làm trong `meta` |
 | E16 | SV copy/chuột phải (mặc định) | Có cảnh báo + log, `violation_count` **không** tăng; bật `count_soft_events` thì tăng |
 | E17 | Vào thi sau `started_at + late_join_minutes` | `EXAM_NOT_OPEN` |
-| E18 | Bấm *Hiện đáp án* | Hiện, ghi audit, tự che sau 15 s |
+| E18 | Mở *Xem trước kiểu SV* (`/preview`) khi `answers_hidden=true` | Ẩn hoàn toàn đáp án đúng trên màn chiếu để tránh lộ đề trước lớp; còn trong trình soạn đề (`ExamEditor`) GV luôn thấy đáp án đúng |
 | E19 | SV trong 20 m vào thi | `JOINED` bình thường |
 | E20 | SV tắt GPS hoặc ngoài 20 m vào thi | `HOLD`: không nhận đề; GV thấy dòng cam; *Cho phép vào* → vào được (audit); *Từ chối* → `DENIED` |
 | E21 | SV `HOLD` bật GPS, vào phạm vi, bấm *Thử lại* | Tự chuyển `JOINED` |
@@ -141,33 +146,32 @@ SPA fallback: controller chuyển mọi đường dẫn không phải `/api`, `/
 ## 6. Đợt R — chạy qua Cloudflare Quick Tunnel (R7)
 > **Đọc trước**: Quick Tunnel đưa app ra internet ngay từ R7 trong khi cấu hình bảo mật hoãn tới R9 (D15). Cho tới khi R9 xong, URL tunnel **chỉ dùng thử với người tin cậy**: không điểm danh/thi thật, không đăng ký khuôn mặt thật qua internet (`ARCHITECTURE.md` §15, `docs/05` §8). Hướng dẫn cài `cloudflared` từng bước: `docs/10-tunnel-setup.md` (hiện chỉ có mục lục rỗng — sẽ được cung cấp riêng).
 
-### 6.1 Thuộc tính / biến môi trường mới
+### 6.1 Thuộc tính / biến môi trường Đợt R & vận hành thực tế
 | Thuộc tính | Mặc định | Task | Ghi chú |
 |---|---|---|---|
-| `app.join-by-code-enabled` | `true` | R2.1 | hiện `false` |
-| `app.rate-limit.public-per-minute` | `10` | R2.4 | đã có trong config, **chưa được dùng** |
-| `app.rate-limit.join-fail-per-minute` | `10` `[A]` | R2.4 | T6: sai lần thứ 11/phút → 429 |
+| `app.join-by-code-enabled` | `true` | R2.1 | cho phép vào phòng qua `/join`, `/j/:code` |
+| `app.rate-limit.public-per-minute` | `10` | R2.4 | thực thi qua `RateLimitService` |
+| `app.rate-limit.join-fail-per-minute` | `10` | R2.4 | T6: sai lần thứ 11/phút → 429 |
 | `app.exam.essay-max-chars` | `20000` | R4.9 | |
-| `app.exam.heartbeat-timeout-seconds` | `20` | R5.6 | scheduler hiện hard-code 20 → đọc từ đây (A33) |
-| `app.exam.heartbeat-grace-seconds` | `45` | R5.6 | mất tín hiệu < 45 s không thành vi phạm |
-| `app.qr.rotate-default-seconds` | `30` | R2.5 | `0` = QR cố định; hợp lệ `0` hoặc 10–300 (A25) |
-| `app.qr.grace-seconds` | `5` `[A15]` | R2.5 | |
-| `app.checkin-ticket-ttl-seconds` | `180` | R2.5 | `checkInTicket` ~3 phút |
+| `app.exam.heartbeat-timeout-seconds` | `20` | R5.6 | đọc cấu hình động trong scheduler |
+| `app.exam.heartbeat-grace-seconds` | `45` | R5.6 | mất tín hiệu < 45 s không tạo log mạng |
+| `app.qr.rotate-default-seconds` | `30` | R2.5 | `0` = QR cố định; hợp lệ `0` hoặc 10–300 |
+| `app.qr.grace-seconds` | `5` | R2.5 | |
+| `app.checkin-ticket-ttl-seconds` | `180` | R2.5 | `checkInTicket` ~3 phút (bảo toàn qua `F5`) |
 | `app.public.allowed-hosts` | trống (dev) | R7.3 | R9.3 siết: `*.trycloudflare.com` |
-| `app.public.allow-localhost-qr` | `false` `[A]` | R7.3 | công tắc dev cho banner `QR_BASE_URL_LOCALHOST` |
-| `PUBLIC_BASE_URL` | trống | R7.3 | trống → suy từ request GV |
+| `app.public.allow-localhost-qr` | `false` | R7.3 | công tắc dev cho banner `QR_BASE_URL_LOCALHOST` |
+| `PUBLIC_BASE_URL` | trống | R7.3 | trống → ưu tiên runtime tunnel URL → Origin/Forwarded → LAN IP |
 | `BIND_ADDRESS` | `127.0.0.1` (profile `tunnel`) | R7.1 | |
-| `app.device.cross-session-enforce` | `false` (**đã chốt D7**) | R11.7 | `true` chỉ khi có hostname cố định; profile `tunnel` đặt `false` (A34) |
-| `app.face.enabled` | `true` | R11 | tắt → `face_status = NULL` (A27) |
-| `app.face.service-url` / `service-secret` | `http://127.0.0.1:8099` / env | R11.2 | secret nội bộ |
+| `app.face.enabled` | `true` | R11 | tắt → `face_status = NULL` |
+| `app.face.service-url` / `service-secret` | `http://127.0.0.1:8099` / env | R11.2 | giao tiếp qua HTTP/1.1 `/embed-base64` |
 | `FACE_DATA_KEY` | env; thiếu → tự sinh `data/face/.key` | R11.1 | **sao lưu khoá tách dữ liệu** |
-| `app.face.match-threshold` | **không đặt số khi viết tài liệu** | R11.5/R11.10 | **giá trị khởi đầu** theo tài liệu mô hình + `[ASSUMPTION]`, hiệu chỉnh ở §8.2 (chốt cách làm 2026-10-27) |
+| `app.face.match-threshold` | `0.55` | R11.5 | ngưỡng cosine similarity thực tế (`FACE_MATCH_THRESHOLD`) |
 | `app.face.max-attempts` | `5` | R11.6 | |
 | `app.face.max-concurrency` | số core | R11.2 | vượt → 503 `FACE_BUSY` |
 | `app.face.python-workers` | `2` | R11.2 | |
 | `app.face.recheck-default` | `0` | R11.5 | `exam.face_recheck_count` |
 
-### 6.2 `application-tunnel.properties` (mẫu theo R7.1)
+### 6.2 `application-tunnel.properties` (R7.1)
 ```properties
 server.address=${BIND_ADDRESS:127.0.0.1}
 server.ssl.enabled=false
@@ -176,16 +180,15 @@ server.tomcat.remoteip.remote-ip-header=CF-Connecting-IP
 server.tomcat.remoteip.protocol-header=X-Forwarded-Proto
 server.tomcat.remoteip.internal-proxies=127\\.0\\.0\\.1|::1|0:0:0:0:0:0:0:1
 spring.servlet.multipart.max-file-size=5MB
-app.device.cross-session-enforce=false
 ```
 Header chuyển tiếp **chỉ được tin khi kết nối đến từ loopback** (cloudflared chạy cùng máy). Test bắt buộc: gửi `CF-Connecting-IP: 1.2.3.4` từ nguồn không phải loopback → bị bỏ qua (`ClientIpResolverTest`).
 
-### 6.3 Luồng `run-tunnel.bat` / `.sh` (R7.9)
-1. Kiểm tra `cloudflared` có trong PATH — thiếu → in hướng dẫn trỏ `docs/10`, dừng.
-2. Kiểm tra MySQL (3306). Nếu `app.face.enabled=true` → khởi động `face-service` bằng `run-face-service.*` (tự tạo venv).
-3. Chạy backend profile `tunnel` (bind `127.0.0.1:${PORT}`); chờ `GET /api/v1/public/health` trả `UP`.
-4. Chạy `cloudflared tunnel --url http://localhost:${PORT}`; **đọc URL `https://….trycloudflare.com` từ log, in thật to** và ghi `runtime/public-url.txt`.
-5. `Ctrl+C` tắt tất cả (cloudflared, backend, face-service). Không ghi bí mật vào repo; `runtime/`, `data/face/`, `.env` nằm trong `.gitignore`.
+### 6.3 Luồng `run-tunnel.bat` / `run-tunnel.ps1` / `run-tunnel.sh` (R7.9, cập nhật 2026-11-25)
+1. Kiểm tra `cloudflared` trong `tools/cloudflared.exe` hoặc `PATH` — nếu thiếu trên Windows, `run-tunnel.ps1` **tự động tải** bản chính thức từ GitHub Releases về `tools/cloudflared.exe`.
+2. Kiểm tra MySQL (3306); nếu `app.face.enabled=true` → tự khởi động `face-service` (`127.0.0.1:8099`).
+3. Khởi động backend cổng `8088` nếu chưa chạy; chờ `GET /api/v1/public/health` trả `UP`.
+4. Chạy `cloudflared tunnel --url http://localhost:8088 --protocol http2` (tránh lỗi QUIC/UDP dẫn tới HTTP 530); trích xuất URL `https://….trycloudflare.com`, ghi `runtime/public-url.txt`, đồng thời đẩy sang `POST /api/v1/public/tunnel-url` để backend tự động cập nhật toàn bộ link QR sang HTTPS công khai.
+5. `Ctrl+C` dọn sạch tiến trình. `runtime/`, `data/face/`, `tools/cloudflared.exe`, `.env` đều nằm trong `.gitignore`.
 
 ### 6.4 Checklist cho GV trước mỗi buổi (qua tunnel)
 - [ ] Chạy `run-tunnel.*`, chờ URL hiện; **chỉ sau đó** mới mở điểm danh/xuất bản đề (URL cũ đã hết hiệu lực).
@@ -195,11 +198,10 @@ Header chuyển tiếp **chỉ được tin khi kết nối đến từ loopback
 - [ ] Banner `face-service` không báo "không khả dụng" (nếu bật khuôn mặt).
 - [ ] Đã đổi mật khẩu tài khoản mẫu; URL không bị lộ trên màn chiếu khi chưa cần.
 
-### 6.5 Nếu tunnel đứt / đổi URL giữa buổi
-- `localStorage` gắn với **origin** → ở URL mới `deviceId`, `attemptToken` và bản nháp chưa đồng bộ **không dùng được** (§`ARCHITECTURE` 15 rủi ro 5). Đáp án đã `synced` lên server **không mất**.
-- **Quy trình (D7, `cross-session-enforce=false` — cần kiểm chứng ở E28/T9)**: GV phát URL mới → SV vào lại bằng MSSV + họ tên (B5, bỏ qua `late_join_minutes`) → server nhận `deviceId` mới nhưng **không chặn**: yêu cầu **quét mặt lại**, gắn cờ `NEW_DEVICE`, GV thấy cảnh báo `DEVICE_ALERT` (không phải duyệt). Nếu quét mặt lại thất bại → `HOLD` chờ GV *Cho phép vào / Từ chối*.
-- **Ngoại lệ**: SV **đang được miễn quét** mà đổi thiết bị → `DEVICE_MISMATCH` + nút "Yêu cầu giáo viên mở khoá" → GV chấp nhận (`audit_log`) — vì không còn lớp khuôn mặt bù lại.
-- `enforce=true` (chỉ khi có hostname cố định) thì quay về B3 gốc: mọi thiết bị mới đều `DEVICE_MISMATCH` + yêu cầu mở khoá.
+### 6.5 Nếu tunnel đứt / đổi URL giữa buổi (D20)
+- `localStorage` gắn với **origin** → ở URL mới `deviceId`, `attemptToken` và bản nháp chưa đồng bộ ở origin cũ không đọc sang được. Đáp án đã `synced` lên server **không mất**.
+- **Quy trình khôi phục (D20)**: GV phát URL mới (hoặc chạy lại `run-tunnel.bat` để QR tự cập nhật HTTPS mới) → SV vào lại bằng MSSV + họ tên (B5, bỏ qua `late_join_minutes`) → server nhận `deviceId` mới nhưng **không chặn cứng**: yêu cầu **quét mặt lại**, tự ghi nhận thiết bị, gắn cờ `NEW_DEVICE` và báo thông tin cho GV. Nếu quét mặt lại thất bại → `HOLD` chờ GV *Cho phép vào / Reset lượt*.
+- **Ngoại lệ**: SV **đang được miễn quét mặt (`FACE_EXEMPT`)** mà đổi thiết bị giữa giờ thi → `DEVICE_MISMATCH` + nút "Yêu cầu giáo viên mở khoá" → GV chấp nhận (`unlock-device`, ghi `audit_log`).
 - Nên gia hạn thời gian cho cả bài (`/extend`) bù thời gian mất kết nối; `expires_at` vẫn do server quyết định.
 
 ### 6.6 Giới hạn Quick Tunnel cần đo (không tự mặc định con số)

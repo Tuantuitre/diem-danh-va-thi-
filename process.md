@@ -23,7 +23,7 @@ Khi bắt đầu bất kỳ phiên làm việc mới nào, Agent **BẮT BUỘC*
 ### 1.1 Mục tiêu thật & Bối cảnh
 - **Mục tiêu thật**: Nâng cấp hệ thống điểm danh QR & thi trực tuyến từ bản chạy LAN demo lên bản chịu tải cao (200–300 SV đồng thời không deadlock, không mất bài khi rớt mạng), chống gian lận đa lớp (khớp MSSV + Họ tên chuẩn hoá B1, gắn thiết bị B3/D7, vùng đệm GPS 2×r, QR xoay HMAC cho điểm danh, mã phòng 6 số toàn cục B4, xác minh khuôn mặt tự động ẩn danh B6 bằng Python `face-service`) và sẵn sàng chạy qua **Cloudflare Quick Tunnel** (1 origin duy nhất trên cổng `8088`).
 - **Loại yêu cầu**: Hệ thống tính năng lớn đa tầng (Database + Backend Concurrency/Security + Python Microservice + Vue 3 SPA Mobile/Desktop Responsive + Load/Integration Testing).
-- **Bối cảnh**: Codebase đã hoàn thành Phase 0 → Phase 11.5. Tài liệu Đợt R (`R10.0`, `R10.1`) đã được đồng bộ 100% và chốt mọi câu hỏi mở (§16 câu 1–8), nhưng **chưa có dòng code nào của Đợt R** (`R1.1` → `R8` đều đang `[ ]`).
+- **Bối cảnh & Trạng thái (cập nhật 2026-11-25)**: Toàn bộ Phase 0 → Phase 11.5, **Đợt R (`R1–R8`, `R10–R12`)**, **Đợt S** và **đợt hoàn thiện vận hành thực tế tháng 11/2026** đã triển khai hoàn tất (`COMPLETED`). Tài liệu kiến trúc (`ARCHITECTURE.md` §1–§21, `CHANGELOG.md`, `docs/01`–`09`) đã được đồng bộ 100% với code hiện tại. Riêng **`R9` (Go-live Security Gate)** vẫn giữ khoá `🔒` cho tới khi chủ dự án gõ `"KÍCH HOẠT R9"`.
 
 ### 1.2 Yêu cầu tường minh (R) & Yêu cầu ngầm (N)
 - **R1 (Định danh & Sức chứa - B1, B2, B3, R1.1–R1.7)**:
@@ -65,7 +65,7 @@ Khi bắt đầu bất kỳ phiên làm việc mới nào, Agent **BẮT BUỘC*
 - **R11 (Xác minh khuôn mặt ẩn danh - B6, D5, D7, R11.1–R11.13)**:
   - Mã hoá AES-GCM cho ảnh đăng ký (`data/face/*.enc`) và vector (`face_profile.template_enc`); **tuyệt đối không có API/DTO/Export nào trả ảnh hay vector**.
   - Dịch vụ `face-service/` (Python FastAPI + ONNX Runtime CPU trên `127.0.0.1:8099`) kèm chế độ graceful degradation (`UNAVAILABLE` → vẫn nhận điểm danh/thi với `FACE_MISSING`).
-  - Bảng `student_device` gắn thiết bị xuyên buổi theo công tắc `app.device.cross-session-enforce` (D7: mặc định `false` cho Quick Tunnel).
+  - Bảng `student_device` gắn thiết bị xuyên buổi theo D20 (bỏ nhánh duyệt thiết bị, chỉ gắn cờ thông tin `NEW_DEVICE` trừ ngoại lệ SV đang `FACE_EXEMPT`).
   - Màn quản lý Khuôn mặt cho GV (`/face` + thao tác tại bảng live): xem trạng thái, duyệt thủ công `FACE_MISSING/FACE_FAILED`, Reset ảnh, Miễn quét (`SESSION/EXAM/UNTIL_REMOVED`).
 - **R7 (Chạy thật qua Cloudflare Quick Tunnel - R7.1–R7.11)**:
   - `application-tunnel.properties`, `ClientIpResolver` chỉ tin `CF-Connecting-IP` từ loopback, `getEffectivePublicBaseUrl()` suy từ header request GV và chặn `localhost` QR.
@@ -105,6 +105,7 @@ Khi bắt đầu bất kỳ phiên làm việc mới nào, Agent **BẮT BUỘC*
 | **R7.1–R7.11** | Profile `tunnel`, `ClientIpResolver` loopback, chặn QR localhost, SPA cache, WS heartbeat, `/health`, `/diag`, `useServerClock`, `run-tunnel.*`, `geo-stats` | `resilient-web-app`, `security-review` | R11 | [x] Hoàn thành |
 | **R8 & R10** | Kiểm thử T1–T18, rà soát đóng bảng `ARCHITECTURE.md` §18, hoàn thiện tài liệu | `verification-loop`, `tdd-workflow` | R1–R7, R11 | [x] Hoàn thành (Unit test 26/26 pass, Vite build pass) |
 | **BA-T1..T5** | 4 Tính năng Giảng viên thực chiến (`NEW-019`..`NEW-022`) theo phân tích `BAanalyst.md` | `ba-intake`, `FE-impeccable`, `verification-loop` | R1–R12 | [x] Hoàn thành & xác minh |
+| **Phase S & M11 (11/2026)** | Lọc chéo 4 màn hình, bootstrap DB 1-click, `face-service` HTTP/1.1 + CLAHE, QR HTTPS sạch 1 link, `ExamEditor` luôn hiện đáp án + kiểm tra tuần tự 1→N, khoá sidebar `ExamRoom`, tự kết thúc đề khi `Chốt điểm` | `codebase-first`, `lean-flow`, `verification-loop` | Đợt R | [x] Hoàn thành & đồng bộ tài liệu (2026-11-25) |
 
 ---
 
@@ -189,7 +190,7 @@ Khi bắt đầu bất kỳ phiên làm việc mới nào, Agent **BẮT BUỘC*
    - Xác thực header `X-Face-Secret`; kiểm tra chất lượng ảnh (độ sáng, độ nét Laplacian, số khuôn mặt = 1), trích xuất vector đặc trưng chuẩn hoá L2 và tính độ tương đồng cosine. Khi chưa có file model `.onnx` tải ngoài, hỗ trợ hướng dẫn rõ trong `README.md` và cơ chế kiểm tra health/status minh bạch.
    - Phía Spring Boot: `FaceClient` dùng `Semaphore(maxConcurrency)` (vượt → `503 FACE_BUSY` + `Retry-After: 2`) và timeout 3 giây. Nếu `face-service` không phản hồi → trạng thái `UNAVAILABLE`, điểm danh/thi vẫn ghi nhận với `face_status = "FACE_MISSING"`.
 3. **Luồng nghiệp vụ `FaceVerificationService` & `StudentDeviceService` (R11.3–R11.9)**:
-   - Thực thi đúng bảng quyết định D7 (`app.device.cross-session-enforce=false` mặc định cho Quick Tunnel vs `true`).
+   - Thực thi đúng quyết định D20 cho thiết bị mới (`NEW_DEVICE` thông tin + ngoại lệ mở khoá cho SV `FACE_EXEMPT`).
    - Cung cấp các API `/api/v1/face/status`, `/api/v1/face/students`, `/api/v1/face/issues`, `/api/v1/face/issues/{kind}/{refId}/resolve`, `/api/v1/face/students/{studentCode}/reset`, `/api/v1/face/exemptions` (chỉ cho `TEACHER` sở hữu lớp học phần, `ADMIN` bị chặn `403`).
    - Cập nhật dịch vụ xuất báo cáo R1 (`AttendanceSessionExportService`) và R3 (`ExamReportExportService`) thêm cột **Khuôn mặt** và **Cờ** với nhãn tiếng Việt chuẩn, tuyệt đối không xuất ảnh/vector/điểm số.
    - Viết test tự động `NoFaceLeakIntegrationTest` (T18) quét toàn bộ `@RestController` và DTO đảm bảo không có trường ảnh/vector khuôn mặt nào lộ ra ngoài.

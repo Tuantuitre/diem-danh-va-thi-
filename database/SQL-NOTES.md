@@ -1,19 +1,19 @@
 # SQL-NOTES — ghi chú SQL (1 file duy nhất)
 
 ## Quy tắc (agent PHẢI tuân thủ)
-1. Chỉ có **2 file SQL**: `schema.sql` (chỉ cấu trúc/code) và `sample-data.sql` (chỉ dữ liệu mẫu). Mọi thay đổi **sửa tại chỗ** hai file này. Cấm `schema_v2.sql`, `1.sql`, `2.sql`, thư mục migration.
-2. Ứng dụng **không** tự tạo/sửa bảng và **không** tự nạp dữ liệu: `spring.jpa.hibernate.ddl-auto=validate`, không Flyway/Liquibase, không `data.sql`.
-3. Bạn (chủ dự án) tự chạy SQL thủ công. Agent chỉ giữ hai file khớp với entity JPA; không tự điền dữ liệu mẫu trừ khi được yêu cầu.
-4. Mỗi lần đổi schema: (a) sửa `schema.sql`; (b) thêm 1 dòng vào *Nhật ký thay đổi schema* bên dưới kèm câu `ALTER` để áp dụng lên DB đang có dữ liệu; (c) cập nhật skeleton `sample-data.sql` nếu cột/bảng mới cần dữ liệu mẫu; (d) ghi `CHANGELOG.md` (DB: có).
+1. Chỉ có **2 file SQL gốc**: `database/schema.sql` (chỉ cấu trúc) và `database/sample-data.sql` (chỉ dữ liệu mẫu), được đóng gói kèm bản sao đồng bộ trong `backend/src/main/resources/db/` để phục vụ khởi chạy 1-click. Mọi thay đổi **sửa tại chỗ**, cấm tạo `schema_v2.sql`, `1.sql`, `2.sql` hoặc thư mục migration rời.
+2. Giữ nguyên `spring.jpa.hibernate.ddl-auto=validate` (không dùng Flyway/Liquibase). Khi kết nối vào MySQL mới hoàn toàn (`createDatabaseIfNotExist=true`, bảng `users` chưa tồn tại), `SchemaPatch` **tự động thực thi** `db/schema.sql` + `db/sample-data.sql` trước khi Hibernate validate; còn trên DB đã có dữ liệu thì `SchemaPatch` áp dụng các khối vá `ALTER TABLE` idempotent.
+3. Chủ dự án vẫn có thể chạy SQL thủ công bất cứ lúc nào. Agent không tự chạy lệnh `DELETE` làm mất dữ liệu thật của người dùng.
+4. Mỗi lần đổi schema: (a) sửa `database/schema.sql` (và đồng bộ sang `backend/src/main/resources/db/schema.sql`); (b) thêm 1 dòng vào *Nhật ký thay đổi schema* bên dưới kèm câu `ALTER` cho DB đang có dữ liệu; (c) cập nhật `sample-data.sql` nếu cần; (d) ghi `CHANGELOG.md` (DB: có).
 
-## Kết nối
+## Kết nối mặc định (`application.properties`)
 | Mục | Giá trị |
 |---|---|
 | Host / Port | `localhost:3306` |
 | Database | `qr_attend_exam` |
 | User | `root` |
-| Password | `1234566` |
-| URL | `jdbc:mysql://localhost:3306/qr_attend_exam?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Ho_Chi_Minh&allowPublicKeyRetrieval=true&useSSL=false` |
+| Password | `123456` *(ghi đè qua biến môi trường `DB_PASSWORD` nếu máy dùng mật khẩu khác)* |
+| URL | `jdbc:mysql://localhost:3306/qr_attend_exam?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Ho_Chi_Minh&allowPublicKeyRetrieval=true&useSSL=false` |
 
 ## Cách chạy thủ công
 ```bash
@@ -36,6 +36,8 @@ Mật khẩu lưu **BCrypt**. Sinh hash bằng `tools/BcryptHashTool` (agent t�
 
 | Ngày | Thay đổi | Câu ALTER cho DB đang có dữ liệu |
 |---|---|---|
+| 2026-11-12 / cập nhật 2026-11-25 | **Tự động khởi tạo CSDL 1-click (`DatabaseConfig` + `SchemaPatch`)**: thêm `createDatabaseIfNotExist=true`, nhúng bản sao `db/schema.sql` & `db/sample-data.sql` vào `backend/src/main/resources/db/` để tự tạo đủ 24 bảng và nạp dữ liệu mẫu khi DB trống; chuẩn hoá đồng bộ cấu trúc `student_device`, `face_profile`, `face_check`, `face_exemption` trong tài liệu với `schema.sql`. | *(Không cần ALTER nếu DB đã qua Đợt R/S; DB rỗng tự động khởi tạo khi bật backend)* |
+| 2026-10-30 (Đợt S — S11) | `student`: thêm cột `cohort SMALLINT NULL` (Khóa học 1–99, phục vụ lọc chéo Học kỳ – Khóa – Lớp trên toàn hệ thống). Tự động áp dụng qua `SchemaPatch`. | `ALTER TABLE student ADD COLUMN cohort SMALLINT NULL AFTER email;` |
 | 2026-10-29 (Đợt S — S5) | Không đổi schema bảng. **Lưu ý dữ liệu cũ**: Hai lượt thi cũ (id 1 và 2) của SV `20231243` được tạo trước khi sửa lỗi transaction self-invocation, bảng `attempt_answer` rỗng nên không cứu được. Quản trị viên/Giảng viên tự xoá 2 lượt thi này trong SQLyog (hoặc cho SV thi lại lượt mới). Agent tuyệt đối không tự chạy lệnh `DELETE`. | *(Không cần ALTER)* |
 | 2026-10-28 (rev7, Đợt R — R1.8, D7, R12) | **Gỡ hẳn 3 cột vãng lai**: xoá các dòng `attendance_record` có `is_guest=1`, giữ nguyên dòng `exam_attempt` cũ, rồi `DROP COLUMN` cho `exam.allow_unlisted`, `attendance_record.is_guest`, `exam_attempt.is_guest`; `exam_attempt`: thêm `device_changed TINYINT(1) NOT NULL DEFAULT 0` (R12.2); `student_device`: bỏ các cột duyệt thiết bị (`status`, `approved_by`, `approved_at`). **Tự động chạy qua `SchemaPatch` khi khởi động.** | `DELETE FROM attendance_record WHERE is_guest = 1; ALTER TABLE attendance_record DROP COLUMN is_guest; ALTER TABLE exam_attempt DROP COLUMN is_guest, ADD COLUMN device_changed TINYINT(1) NOT NULL DEFAULT 0 AFTER first_join_ua; ALTER TABLE exam DROP COLUMN allow_unlisted;` |
 | 2026-10-28 (rev6, Đợt R) | `attendance_session`: thêm `qr_rotate_seconds` (30), `allow_manual_code` (1), `room_label`, `desktop_policy` (`PENDING`); `exam`: thêm `allow_manual_code`, `room_label`, `desktop_policy`, `face_recheck_count` (0), **bỏ** `allow_unlisted` (R1.3); `attendance_record`: nới `flags` VARCHAR(160), thêm `device_class`, `face_status`, `face_score`, `version` (0); `exam_attempt`: thêm `device_class`, `first_join_ip`, `first_join_ua`, `face_status`, `face_score`, `version` (0); `attempt_answer`: thêm `client_seq` (0); thêm 5 bảng mới `active_join_code`, `student_device`, `face_profile`, `face_check`, `face_exemption`. **Tất cả tự chạy khi khởi động qua `SchemaPatch`.** | `ALTER TABLE attendance_session ADD COLUMN qr_rotate_seconds INT NOT NULL DEFAULT 30 AFTER join_code, ADD COLUMN allow_manual_code TINYINT(1) NOT NULL DEFAULT 1 AFTER qr_rotate_seconds, ADD COLUMN room_label VARCHAR(80) NULL AFTER allow_manual_code, ADD COLUMN desktop_policy VARCHAR(10) NOT NULL DEFAULT 'PENDING' AFTER geo_max_accuracy_m; ALTER TABLE exam ADD COLUMN allow_manual_code TINYINT(1) NOT NULL DEFAULT 1 AFTER join_code, ADD COLUMN room_label VARCHAR(80) NULL AFTER allow_manual_code, ADD COLUMN desktop_policy VARCHAR(10) NOT NULL DEFAULT 'PENDING' AFTER geo_max_accuracy_m, ADD COLUMN face_recheck_count TINYINT NOT NULL DEFAULT 0 AFTER desktop_policy, DROP COLUMN allow_unlisted; ALTER TABLE attendance_record MODIFY COLUMN flags VARCHAR(160) NULL, ADD COLUMN device_class VARCHAR(10) NULL AFTER user_agent, ADD COLUMN face_status VARCHAR(16) NULL AFTER flags, ADD COLUMN face_score DECIMAL(5,4) NULL AFTER face_status, ADD COLUMN version BIGINT NOT NULL DEFAULT 0 AFTER updated_by; ALTER TABLE exam_attempt ADD COLUMN device_class VARCHAR(10) NULL AFTER user_agent, ADD COLUMN first_join_ip VARCHAR(45) NULL AFTER device_class, ADD COLUMN first_join_ua VARCHAR(255) NULL AFTER first_join_ip, ADD COLUMN face_status VARCHAR(16) NULL AFTER geo_override, ADD COLUMN face_score DECIMAL(5,4) NULL AFTER face_status, ADD COLUMN version BIGINT NOT NULL DEFAULT 0 AFTER grading_status; ALTER TABLE attempt_answer ADD COLUMN client_seq BIGINT NOT NULL DEFAULT 0 AFTER answered_at;` *(5 bảng mới xem `schema.sql` mục 7; ứng dụng tự cập nhật qua `SchemaPatch`)* |
